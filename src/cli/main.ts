@@ -5,14 +5,12 @@ import { notify, pending, record } from './deploy.js';
 import { init } from './init.js';
 import { screenshot } from './screenshot.js';
 import { deploy } from './ship-deploy.js';
-import { skillsCommand, staleSkillsWarning } from './skills.js';
 
 /** The CLI's help text. */
 const usage = `owvy-ship: changelog fragments, release media, deploy tags and Slack release posts
 
 Usage:
-  owvy-ship init                                   add owvy.config.ts, changelog/ and the agent skills
-  owvy-ship skills [--check] [--force]             install or update the agent skills (--check: fail when out of date)
+  owvy-ship init                                   add owvy.config.ts and changelog/
   owvy-ship changelog check <pr> [base] [head]     check a pull request's fragment and media
   owvy-ship changelog build [--dry-run] [<pr>...]  write merged fragments into changelog/HISTORY.md
   owvy-ship screenshot <pr> <path-or-url> [--size desktop|tablet|phone] [--name <file.png>]
@@ -37,7 +35,6 @@ const commands: Readonly<Record<string, Command>> = {
 	pending,
 	record,
 	screenshot,
-	skills: skillsCommand,
 };
 
 /** Runs the CLI with `argv` (without `node` and the script) and resolves to its exit code. */
@@ -56,24 +53,11 @@ export async function main(argv: readonly string[], context: Context): Promise<n
 		return 1;
 	}
 
-	let code = 0;
 	try {
 		await command(context, argv.slice(name.split(' ').length));
+		return 0;
 	} catch (error) {
 		context.error(error instanceof CommandError ? error.message : `owvy-ship: ${errorText(error)}`);
-		code = 1;
+		return 1;
 	}
-
-	if (name !== 'init' && name !== 'skills') {
-		try {
-			const warning = await staleSkillsWarning(context);
-			if (warning !== null) {
-				context.error(warning);
-			}
-		} catch {
-			// The command already reported what is wrong with the config.
-		}
-	}
-
-	return code;
 }

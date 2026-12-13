@@ -13,7 +13,6 @@ describe('parseConfig', () => {
 			releaseNote: { maxBulletLength: 100, maxBullets: 3, maxHeadlineLength: 60 },
 			repository: 'acme/app',
 			screenshots: { baseUrl: 'http://localhost:3000', browserPath: null, waitUntilHidden: null },
-			skills: { folders: ['.claude/skills', '.agents/skills'] },
 			warnWhenChanged: [],
 		});
 	});
@@ -80,7 +79,6 @@ describe('parseConfig', () => {
 				changelog: { maxBullets: 3 },
 				notify: { slack: { channel: '#ship', token: 'op://Acme/Slack/TOKEN' } },
 				screenshots: { waitUntilHidden: '.skeleton' },
-				skills: { folders: ['.cursor/skills'] },
 				warnWhenChanged: ['prisma/migrations/*/migration.sql', 'vercel.json'],
 			},
 			'acme/other',
@@ -88,7 +86,6 @@ describe('parseConfig', () => {
 		expect(config.changelog.maxBullets).toBe(3);
 		expect(config.screenshots.waitUntilHidden).toBe('.skeleton');
 		expect(config.notify.slack).toStrictEqual({ channel: '#ship', token: 'op://Acme/Slack/TOKEN' });
-		expect(config.skills.folders).toStrictEqual(['.cursor/skills']);
 		expect(config.warnWhenChanged).toStrictEqual(['prisma/migrations/*/migration.sql', 'vercel.json']);
 		expect(parseConfig({ notify: { slack: {} } }, 'a/b').notify.slack).toStrictEqual({
 			channel: '#release',
@@ -107,7 +104,6 @@ describe('parseConfig', () => {
 		expect(() => parseConfig({ environments: { app: { notify: true } } }, 'a/b')).toThrow(
 			'"ship.environments.app.notify" needs "ship.notify.slack".',
 		);
-		expect(() => parseConfig({ skills: { folders: [''] } }, 'a/b')).toThrow(/must be a list of folders/);
 		expect(() => parseConfig({ warnWhenChanged: { migrations: 'prisma/migrations/**' } }, 'a/b')).toThrow(
 			`"ship.warnWhenChanged" must be a list of paths, such as ['prisma/migrations/**'].`,
 		);
@@ -144,7 +140,7 @@ describe('parseConfig', () => {
 		expect(() => parseConfig({ environments: { app: 'npm run deploy' } }, 'a/b')).toThrow(
 			'"ship.environments.app" must be an object',
 		);
-		for (const section of ['changelog', 'media', 'releaseNote', 'screenshots', 'skills', 'notify']) {
+		for (const section of ['changelog', 'media', 'releaseNote', 'screenshots', 'notify']) {
 			expect(() => parseConfig({ [section]: { typo: 1 } }, 'a/b')).toThrow(`"ship.${section}.typo" is not an option.`);
 		}
 	});

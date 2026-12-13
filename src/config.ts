@@ -56,8 +56,6 @@ export interface ShipConfig {
 	/** `owner/name` on GitHub, read from the `origin` remote. */
 	readonly repository: string;
 	readonly screenshots: ScreenshotSettings;
-	/** Where the agent skills are installed, relative to the repository. */
-	readonly skills: { readonly folders: readonly string[] };
 	/**
 	 * Paths to warn about, as git pathspecs, such as
 	 * `['prisma/migrations/**', 'vercel.json']`. `pending` and `deploy` list
@@ -87,7 +85,6 @@ export interface ShipOptions {
 	readonly notify?: { readonly slack?: Partial<SlackSettings> };
 	readonly releaseNote?: Partial<ShipConfig['releaseNote']>;
 	readonly screenshots?: Partial<ScreenshotSettings>;
-	readonly skills?: { readonly folders?: readonly string[] };
 	/** Paths to warn about when they changed since the last deploy: `['prisma/migrations/**']`. */
 	readonly warnWhenChanged?: readonly string[];
 }
@@ -125,12 +122,8 @@ const shipKeys = Object.keys({
 	notify: true,
 	releaseNote: true,
 	screenshots: true,
-	skills: true,
 	warnWhenChanged: true,
 } satisfies Record<keyof ShipOptions, true>);
-
-/** Where agent skills go unless `ship.skills.folders` says otherwise. */
-export const defaultSkillFolders: readonly string[] = ['.claude/skills', '.agents/skills'];
 
 function readScreenshots(source: Json): ScreenshotSettings {
 	const screenshots = section(source, 'screenshots');
@@ -157,12 +150,6 @@ function readSlack(source: Json): SlackSettings | null {
 	}
 
 	return { channel: text(slack, 'channel', 'notify.slack.channel', defaults.slack.channel), token };
-}
-
-function readFolders(source: Json): string[] {
-	const skills = section(source, 'skills');
-	onlyKnownKeys(skills, ['folders'], 'skills');
-	return textList(skills['folders'] ?? defaultSkillFolders, 'skills.folders', 'folders');
 }
 
 /**
@@ -220,7 +207,6 @@ export function parseConfig(source: unknown, repository: string | null = null): 
 		},
 		repository: repository ?? 'unknown/repository',
 		screenshots: readScreenshots(source),
-		skills: { folders: readFolders(source) },
 		warnWhenChanged: textList(
 			source['warnWhenChanged'] ?? [],
 			'warnWhenChanged',
