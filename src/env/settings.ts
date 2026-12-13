@@ -1,14 +1,8 @@
+import * as z from 'zod/mini';
+
 import type { EnvSource, EnvTarget, EnvVariable } from './plugin.js';
 
-import {
-	ConfigError,
-	configFileName,
-	isObject,
-	type Json,
-	onlyKnownKeys,
-	optionalText,
-	section,
-} from '../config-values.js';
+import { configProblem, flag, isObject, namedRecord, optionalText, options, text } from '../config-values.js';
 
 /** A variable as written under `ship.envVariables`; every key is optional. */
 export interface VariableOptions {
@@ -37,62 +31,43 @@ export const isSource = (value: unknown): value is EnvSource => hasFunctions(val
 /** Whether `value` is an `EnvTarget` plugin object. */
 export const isTarget = (value: unknown): value is EnvTarget => hasFunctions(value, ['list', 'create', 'update']);
 
-/** `required` as a boolean, or a list that names only environments there are. */
-function readRequired(options: Json, where: string, environments: readonly string[]): boolean | string[] {
-	const value: unknown = options['required'] ?? false;
-	if (typeof value === 'boolean') {
-		return value;
-	}
+const trueFalseOrList = 'must be true, false or a list of environments';
+const environmentList = z.array(text());
+const requiredSchema = z._default(z.union([z.boolean(), environmentList], { error: trueFalseOrList }), false);
 
-	const list: readonly unknown[] = Array.isArray(value) ? value : [null];
-	const keys = list.filter((item) => typeof item === 'string');
-	if (keys.length !== list.length) {
-		throw new ConfigError(`${configFileName}: "ship.${where}.required" must be true, false or a list of environments.`);
-	}
+const variableSchema = options(
+	{ note: optionalText(), required: requiredSchema, secret: flag(true) } satisfies Record<
+		keyof VariableOptions,
+		z.core.SomeType
+	>,
+	{ notObject: 'must be an object, such as { required: true }' },
+);
 
-	const unknown = keys.find((key) => !environments.includes(key));
-	if (unknown !== undefined) {
-		throw new ConfigError(
-			`${configFileName}: "ship.${where}.required" names "${unknown}", which is not an environment. Use ${environments.length > 0 ? environments.join(', ') : 'a key of ship.environments'}.`,
-		);
-	}
+/** The `envVariables` schema, keyed by variable name. */
+export const envVariablesSchema: z.ZodMiniType<Record<string, Omit<DeclaredVariable, 'key'>>> = namedRecord(
+	/^[a-z_]\w*$/i,
+	'is not a valid variable name',
+	variableSchema,
+);
 
-	return keys;
-}
+/** The checked `ship.envVariables` as a list; a `required` list may only name `environments`. */
+export function readEnvVariables(
+	checked: Readonly<Record<string, Omit<DeclaredVariable, 'key'>>>,
+	environments: readonly string[],
+): DeclaredVariable[] {
+	return Object.entries(checked).map(([key, each]) => {
+		const unknown =
+			typeof each.required === 'boolean' ? undefined : each.required.find((name) => !environments.includes(name));
+		if (unknown !== undefined) {
+			const choices = environments.length > 0 ? environments.join(', ') : 'a key of ship.environments';
+			throw configProblem(
+				['envVariables', key, 'required'],
+				`names "${unknown}", which is not an environment. Use ${choices}`,
+			);
+		}
 
-const variableKeys = Object.keys({ note: true, required: true, secret: true } satisfies Record<
-	keyof VariableOptions,
-	true
->);
-
-function readVariable(key: string, value: unknown, environments: readonly string[]): DeclaredVariable {
-	const where = `envVariables.${key}`;
-	if (!/^[a-z_]\w*$/i.test(key)) {
-		throw new ConfigError(`${configFileName}: "ship.envVariables" has an invalid variable name "${key}".`);
-	}
-
-	if (!isObject(value)) {
-		throw new ConfigError(`${configFileName}: "ship.${where}" must be an object, such as { required: true }.`);
-	}
-
-	const options = value;
-	onlyKnownKeys(options, variableKeys, where);
-	const secret = options['secret'] ?? true;
-	if (typeof secret !== 'boolean') {
-		throw new ConfigError(`${configFileName}: "ship.${where}.secret" must be true or false.`);
-	}
-
-	return {
-		key,
-		note: optionalText(options, 'note', `${where}.note`),
-		required: readRequired(options, where, environments),
-		secret,
-	};
-}
-
-/** Reads `ship.envVariables`; a `required` list may only name `environments`. */
-export function readEnvVariables(source: Json, environments: readonly string[]): DeclaredVariable[] {
-	return Object.entries(section(source, 'envVariables')).map(([key, value]) => readVariable(key, value, environments));
+		return { key, ...each };
+	});
 }
 
 /**

@@ -14,7 +14,6 @@ describe('parseConfig', () => {
 			releaseNote: { maxBulletLength: 100, maxBullets: 3, maxHeadlineLength: 60 },
 			repository: 'acme/app',
 			screenshots: { baseUrl: 'http://localhost:3000', browserPath: null, waitUntilHidden: null },
-			skills: { folders: ['.claude/skills', '.agents/skills'] },
 			warnWhenChanged: [],
 		});
 	});
@@ -83,7 +82,6 @@ describe('parseConfig', () => {
 				changelog: { maxBullets: 3 },
 				notify: { slack: { channel: '#ship', token: 'op://Acme/Slack/TOKEN' } },
 				screenshots: { waitUntilHidden: '.skeleton' },
-				skills: { folders: ['.cursor/skills'] },
 				warnWhenChanged: ['prisma/migrations/*/migration.sql', 'vercel.json'],
 			},
 			'acme/other',
@@ -91,7 +89,6 @@ describe('parseConfig', () => {
 		expect(config.changelog.maxBullets).toBe(3);
 		expect(config.screenshots.waitUntilHidden).toBe('.skeleton');
 		expect(config.notify.slack).toStrictEqual({ channel: '#ship', token: 'op://Acme/Slack/TOKEN' });
-		expect(config.skills.folders).toStrictEqual(['.cursor/skills']);
 		expect(config.warnWhenChanged).toStrictEqual(['prisma/migrations/*/migration.sql', 'vercel.json']);
 		expect(parseConfig({ notify: { slack: {} } }, 'a/b').notify.slack).toStrictEqual({
 			channel: '#release',
@@ -110,12 +107,15 @@ describe('parseConfig', () => {
 		expect(() => parseConfig({ environments: { app: { notify: true } } }, 'a/b')).toThrow(
 			'"ship.environments.app.notify" needs "ship.notify.slack".',
 		);
-		expect(() => parseConfig({ skills: { folders: [''] } }, 'a/b')).toThrow(/must be a list of folders/);
 		expect(() => parseConfig({ warnWhenChanged: { migrations: 'prisma/migrations/**' } }, 'a/b')).toThrow(
 			`"ship.warnWhenChanged" must be a list of paths, such as ['prisma/migrations/**'].`,
 		);
-		expect(() => parseConfig({ warnWhenChanged: [' '] }, 'a/b')).toThrow(/must be a list of paths/);
-		expect(() => parseConfig({ environments: { 'a b': {} } }, 'a/b')).toThrow(/ship.environments "a b" may only use/);
+		expect(() => parseConfig({ warnWhenChanged: [' '] }, 'a/b')).toThrow(
+			'"ship.warnWhenChanged[0]" must be a non-empty string.',
+		);
+		expect(() => parseConfig({ environments: { 'a b': {} } }, 'a/b')).toThrow(
+			'"ship.environments.a b" may only use letters, digits, "-" and "_".',
+		);
 		expect(() => parseConfig({ environments: { app: { dependsOn: ['app'] } } }, 'a/b')).toThrow(
 			'"ship.environments.app.dependsOn" names "app"',
 		);
@@ -130,7 +130,16 @@ describe('parseConfig', () => {
 		);
 		expect(() =>
 			parseConfig({ environments: { app: { deploy: [{ env: { 'A-B': 'x' }, run: 'x' }] } } }, 'a/b'),
-		).toThrow('invalid variable name');
+		).toThrow('"ship.environments.app.deploy[0].env.A-B" is not a valid variable name.');
+	});
+
+	it('names every problem at once, one per line', () => {
+		expect(() => parseConfig({ defaultBranch: '', media: { maxFiles: 1.5 } }, 'a/b')).toThrow(
+			[
+				'owvy.config.ts: "ship.defaultBranch" must be a non-empty string.',
+				'owvy.config.ts: "ship.media.maxFiles" must be a whole number of at least 1.',
+			].join('\n'),
+		);
 	});
 
 	it('refuses a key it does not know, and names the closest one', () => {
@@ -147,7 +156,7 @@ describe('parseConfig', () => {
 		expect(() => parseConfig({ environments: { app: 'npm run deploy' } }, 'a/b')).toThrow(
 			'"ship.environments.app" must be an object',
 		);
-		for (const section of ['changelog', 'media', 'releaseNote', 'screenshots', 'skills', 'notify']) {
+		for (const section of ['changelog', 'media', 'releaseNote', 'screenshots', 'notify']) {
 			expect(() => parseConfig({ [section]: { typo: 1 } }, 'a/b')).toThrow(`"ship.${section}.typo" is not an option.`);
 		}
 	});

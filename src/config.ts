@@ -1,22 +1,24 @@
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import * as z from 'zod/mini';
 
 import {
 	ConfigError,
 	configFileName,
+	configProblem,
 	count,
+	group,
 	isObject,
-	type Json,
-	onlyKnownKeys,
 	optionalText,
-	secretPrefixes,
-	section,
-	text,
+	options,
+	parseWith,
+	secretReference,
 	textList,
+	textOr,
 } from './config-values.js';
-import { type DeclaredVariable, readEnvVariables, type VariableOptions } from './env/settings.js';
-import { type Environment, type EnvironmentOptions, readEnvironments } from './environments.js';
+import { type DeclaredVariable, envVariablesSchema, readEnvVariables, type VariableOptions } from './env/settings.js';
+import { type Environment, type EnvironmentOptions, environmentsSchema, readEnvironments } from './environments.js';
 
 export { configFileName } from './config-values.js';
 export type { Environment, EnvironmentOptions, Step, StepOption } from './environments.js';
@@ -59,8 +61,6 @@ export interface ShipConfig {
 	/** `owner/name` on GitHub, read from the `origin` remote. */
 	readonly repository: string;
 	readonly screenshots: ScreenshotSettings;
-	/** Where the agent skills are installed, relative to the repository. */
-	readonly skills: { readonly folders: readonly string[] };
 	/**
 	 * Paths to warn about, as git pathspecs, such as
 	 * `['prisma/migrations/**', 'vercel.json']`. `pending` and `deploy` list
@@ -92,7 +92,6 @@ export interface ShipOptions {
 	readonly notify?: { readonly slack?: Partial<SlackSettings> };
 	readonly releaseNote?: Partial<ShipConfig['releaseNote']>;
 	readonly screenshots?: Partial<ScreenshotSettings>;
-	readonly skills?: { readonly folders?: readonly string[] };
 	/** Paths to warn about when they changed since the last deploy: `['prisma/migrations/**']`. */
 	readonly warnWhenChanged?: readonly string[];
 }
@@ -113,63 +112,30 @@ export function defineConfig(config: OwvyConfig): OwvyConfig {
 /** Every name `loadConfig` looks for, in order. */
 const configFileNames = [configFileName, 'owvy.config.mts', 'owvy.config.js', 'owvy.config.mjs'];
 
-const defaults = {
-	changelog: { directory: 'changelog', maxBullets: 5 },
-	defaultBranch: 'main',
-	media: { maxClipBytes: 5_000_000, maxFiles: 3, maxImageBytes: 1_000_000 },
-	releaseNote: { maxBulletLength: 100, maxBullets: 3, maxHeadlineLength: 60 },
-	slack: { channel: '#release', token: 'env:SLACK_BOT_TOKEN' },
-} as const;
+const slackSchema = options({
+	channel: textOr('#release'),
+	token: z._default(secretReference(), 'env:SLACK_BOT_TOKEN'),
+});
 
-// Every option, so a new one can't be left out of the unknown-key check.
-const shipKeys = Object.keys({
-	changelog: true,
-	envVariables: true,
-	environments: true,
-	defaultBranch: true,
-	media: true,
-	notify: true,
-	releaseNote: true,
-	screenshots: true,
-	skills: true,
-	warnWhenChanged: true,
-} satisfies Record<keyof ShipOptions, true>);
+const optionalSlack = z._default(z.nullable(slackSchema), null);
 
-/** Where agent skills go unless `ship.skills.folders` says otherwise. */
-export const defaultSkillFolders: readonly string[] = ['.claude/skills', '.agents/skills'];
-
-function readScreenshots(source: Json): ScreenshotSettings {
-	const screenshots = section(source, 'screenshots');
-	onlyKnownKeys(screenshots, ['baseUrl', 'browserPath', 'waitUntilHidden'], 'screenshots');
-	return {
-		baseUrl: text(screenshots, 'baseUrl', 'screenshots.baseUrl', 'http://localhost:3000'),
-		browserPath: optionalText(screenshots, 'browserPath', 'screenshots.browserPath'),
-		waitUntilHidden: optionalText(screenshots, 'waitUntilHidden', 'screenshots.waitUntilHidden'),
-	};
-}
-
-function readSlack(source: Json): SlackSettings | null {
-	const notify = section(source, 'notify');
-	onlyKnownKeys(notify, ['slack'], 'notify');
-	if (notify['slack'] === undefined || notify['slack'] === null) {
-		return null;
-	}
-
-	const slack = section(notify, 'slack');
-	onlyKnownKeys(slack, ['channel', 'token'], 'notify.slack');
-	const token = text(slack, 'token', 'notify.slack.token', defaults.slack.token);
-	if (secretPrefixes.every((prefix) => !token.startsWith(prefix))) {
-		throw new ConfigError(`${configFileName}: "ship.notify.slack.token" must start with ${secretPrefixes.join(', ')}.`);
-	}
-
-	return { channel: text(slack, 'channel', 'notify.slack.channel', defaults.slack.channel), token };
-}
-
-function readFolders(source: Json): string[] {
-	const skills = section(source, 'skills');
-	onlyKnownKeys(skills, ['folders'], 'skills');
-	return textList(skills['folders'] ?? defaultSkillFolders, 'skills.folders', 'folders');
-}
+// Every option of ShipOptions has a schema (the `satisfies`), and an
+// option the schema doesn't know is an error with a "Did you mean".
+const shipSchema = options({
+	changelog: group({ directory: textOr('changelog'), maxBullets: count(5) }),
+	defaultBranch: textOr('main'),
+	envVariables: envVariablesSchema,
+	environments: environmentsSchema,
+	media: group({ maxClipBytes: count(5_000_000), maxFiles: count(3), maxImageBytes: count(1_000_000) }),
+	notify: group({ slack: optionalSlack }),
+	releaseNote: group({ maxBulletLength: count(100), maxBullets: count(3), maxHeadlineLength: count(60) }),
+	screenshots: group({
+		baseUrl: textOr('http://localhost:3000'),
+		browserPath: optionalText(),
+		waitUntilHidden: optionalText(),
+	}),
+	warnWhenChanged: textList("paths, such as ['prisma/migrations/**']"),
+} satisfies Record<keyof ShipOptions, z.core.SomeType>);
 
 /**
  * Checks the `ship` section of `owvy.config.ts` and fills in its defaults.
@@ -177,62 +143,18 @@ function readFolders(source: Json): string[] {
  * or null when it is unknown.
  */
 export function parseConfig(source: unknown, repository: string | null = null): ShipConfig {
-	if (!isObject(source)) {
-		throw new ConfigError(`${configFileName}: "ship" must be an object.`);
-	}
-
-	onlyKnownKeys(source, shipKeys, '');
-	const changelog = section(source, 'changelog');
-	onlyKnownKeys(changelog, Object.keys(defaults.changelog), 'changelog');
-	const media = section(source, 'media');
-	onlyKnownKeys(media, Object.keys(defaults.media), 'media');
-	const releaseNote = section(source, 'releaseNote');
-	onlyKnownKeys(releaseNote, Object.keys(defaults.releaseNote), 'releaseNote');
-
-	const environments = readEnvironments(source);
-	const slack = readSlack(source);
+	const ship = parseWith(shipSchema, source);
+	const environments = readEnvironments(ship.environments);
 	const silent = Object.entries(environments).find(([, environment]) => environment.notify);
-	if (slack === null && silent !== undefined) {
-		throw new ConfigError(`${configFileName}: "ship.environments.${silent[0]}.notify" needs "ship.notify.slack".`);
+	if (silent !== undefined && ship.notify.slack === null) {
+		throw configProblem(['environments', silent[0], 'notify'], 'needs "ship.notify.slack"');
 	}
 
 	return {
-		envVariables: readEnvVariables(source, Object.keys(environments)),
+		...ship,
+		envVariables: readEnvVariables(ship.envVariables, Object.keys(environments)),
 		environments,
-		changelog: {
-			directory: text(changelog, 'directory', 'changelog.directory', defaults.changelog.directory),
-			maxBullets: count(changelog, 'maxBullets', 'changelog.maxBullets', defaults.changelog.maxBullets),
-		},
-		defaultBranch: text(source, 'defaultBranch', 'defaultBranch', defaults.defaultBranch),
-		media: {
-			maxClipBytes: count(media, 'maxClipBytes', 'media.maxClipBytes', defaults.media.maxClipBytes),
-			maxFiles: count(media, 'maxFiles', 'media.maxFiles', defaults.media.maxFiles),
-			maxImageBytes: count(media, 'maxImageBytes', 'media.maxImageBytes', defaults.media.maxImageBytes),
-		},
-		notify: { slack },
-		releaseNote: {
-			maxBulletLength: count(
-				releaseNote,
-				'maxBulletLength',
-				'releaseNote.maxBulletLength',
-				defaults.releaseNote.maxBulletLength,
-			),
-			maxBullets: count(releaseNote, 'maxBullets', 'releaseNote.maxBullets', defaults.releaseNote.maxBullets),
-			maxHeadlineLength: count(
-				releaseNote,
-				'maxHeadlineLength',
-				'releaseNote.maxHeadlineLength',
-				defaults.releaseNote.maxHeadlineLength,
-			),
-		},
 		repository: repository ?? 'unknown/repository',
-		screenshots: readScreenshots(source),
-		skills: { folders: readFolders(source) },
-		warnWhenChanged: textList(
-			source['warnWhenChanged'] ?? [],
-			'warnWhenChanged',
-			"paths, such as ['prisma/migrations/**']",
-		),
 	};
 }
 
@@ -290,7 +212,7 @@ export function findEnvironment(config: ShipConfig, key: string): Environment {
 	const known = Object.keys(config.environments);
 	throw new ConfigError(
 		known.length === 0
-			? `No environments in ${configFileName}. Add one under ship.environments, such as production: { name: 'example.com', deploy: 'npm run deploy' }.`
+			? `No environments in ${configFileName}. Add one under ship.environments, such as production: { url: 'https://example.com', deploy: 'npm run deploy' }.`
 			: `Unknown environment "${key}". Use ${known.join(' or ')}.`,
 	);
 }

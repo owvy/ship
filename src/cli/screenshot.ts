@@ -58,7 +58,10 @@ async function checkRoom(directory: string, name: string, config: ShipConfig): P
  * pixel density when the sharp shot is over the size limit.
  */
 export async function screenshot(context: Context, commandArguments: readonly string[]): Promise<void> {
-	const { flags, positional, values } = parseArguments(commandArguments, ['--size', '--name', '--locale']);
+	const { flags, positional, values } = parseArguments(commandArguments, {
+		switches: ['--full-page'],
+		values: ['--size', '--name', '--locale'],
+	});
 	const [pullNumber, pagePath] = positional;
 	const size = values.get('--size') ?? 'desktop';
 	if (pullNumber === undefined || pagePath === undefined || !/^\d+$/.test(pullNumber) || !isViewportName(size)) {

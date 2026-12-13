@@ -21,7 +21,6 @@ import { loadConfig, parseConfig, type ShipConfig } from '../config.js';
 import { createGit } from '../io.js';
 import { buildChangelog } from './changelog.js';
 import { main } from './main.js';
-import { stamped } from './skills.js';
 
 const packageRoot = path.resolve(import.meta.dirname, '../..');
 const repo = { root: '' };
@@ -136,9 +135,9 @@ describe('owvy-ship', () => {
 		expect([await main(['init'], run), ...run.errors]).toStrictEqual([0]);
 		expect(readFileSync(path.join(repo.root, 'owvy.config.ts'), 'utf8')).toContain('defineConfig({');
 		expect(readFileSync(path.join(repo.root, 'changelog/HISTORY.md'), 'utf8')).toContain('<!-- changelog:entries -->');
-		expect(existsSync(path.join(repo.root, '.claude/skills/release-notes/SKILL.md'))).toBe(true);
+		expect(run.output.join('\n')).toContain('"prepare": "skills sync -y"');
 		expect(await main(['init'], run)).toBe(0);
-		expect(run.output.at(-6)).toContain('kept');
+		expect(run.output.filter((line) => line.startsWith('  kept'))).toHaveLength(4);
 	});
 
 	it("checks a pull request's fragment, other fragments and media", async () => {
@@ -283,7 +282,8 @@ describe('owvy-ship', () => {
 		write('changelog/pending/8.md', '- Added a page.\n');
 		write('changelog/pending/9.md', '- Still open.\n');
 		await expect(buildChangelog(run, ['7'], pulls)).rejects.toThrow('No fragment in changelog/pending/ for #7.');
-		await expect(buildChangelog(run, ['--all'], pulls)).rejects.toThrow('Usage: owvy-ship changelog build');
+		await expect(buildChangelog(run, ['--all'], pulls)).rejects.toThrow('Unknown flag --all. It takes: --dry-run.');
+		await expect(buildChangelog(run, ['latest'], pulls)).rejects.toThrow('Usage: owvy-ship changelog build');
 		await buildChangelog(run, ['--dry-run'], pulls);
 		expect(run.output.slice(-3)).toStrictEqual([
 			'Skipped #9: not merged.',
@@ -328,13 +328,20 @@ describe('owvy-ship', () => {
 		expect(await main(['screenshot', '7', '/', '--name', '../../outside.png'], run)).toBe(1);
 		expect(run.errors.at(-1)).toContain('--name must be a file name ending in .png');
 		expect(await main(['record', 'app', '-q'], run)).toBe(1);
+		expect(run.errors.at(-1)).toBe('Unknown flag -q. This command takes no flags.');
+		expect(await main(['record', 'app', '--', '-q'], run)).toBe(1);
 		expect(run.errors.at(-1)).toBe('The commit must be a commit, branch or tag, not "-q".');
 		write('changelog/pending/7.md', '- Added a page.\n');
-		expect(await main(['changelog', 'check', '7', '--output=/tmp/owvy-ship-test'], run)).toBe(1);
+		expect(await main(['changelog', 'check', '7', '--', '--output=/tmp/owvy-ship-test'], run)).toBe(1);
 		expect(run.errors.at(-1)).toBe('The base must be a commit, branch or tag, not "--output=/tmp/owvy-ship-test".');
-		expect(await main(['changelog', 'check', '7', 'HEAD', '-p'], run)).toBe(1);
+		expect(await main(['changelog', 'check', '7', 'HEAD', '--', '-p'], run)).toBe(1);
+		expect(run.errors.at(-1)).toBe('The head must be a commit, branch or tag, not "-p".');
 		expect(await main(['notify', 'app', '--failed', 'x', '--commit', '-p'], run)).toBe(1);
+		expect(run.errors.at(-1)).toBe('--commit needs a value.');
+		expect(await main(['notify', 'app', '--failed', 'x', '--commit=-p'], run)).toBe(1);
 		expect(run.errors.at(-1)).toBe('--commit must be a commit, branch or tag, not "-p".');
+		expect(await main(['pending', 'app', '--preveiw'], run)).toBe(1);
+		expect(run.errors.at(-1)).toBe('Unknown flag --preveiw. Did you mean --preview? It takes: --preview, --json.');
 	});
 
 	it('deploys a clean main, records it, and stops on a failed command', async () => {
@@ -488,41 +495,5 @@ describe('owvy-ship', () => {
 		commands.length = 0;
 		expect(await main(['deploy', 'hosted', '--yes'], run)).toBe(0);
 		expect(commands).toStrictEqual(['vercel whoami', 'echo long', 'vercel deploy --prod']);
-	});
-
-	it('installs the agent skills, updates stale ones, and keeps hand edits', async () => {
-		const run = context();
-		expect(await main(['skills'], run)).toBe(0);
-		for (const folder of ['.claude', '.agents']) {
-			for (const skill of ['release-notes', 'release-screenshots', 'ship-deploy']) {
-				expect(readFileSync(path.join(repo.root, folder, 'skills', skill, 'SKILL.md'), 'utf8')).toMatch(
-					/<!-- @owvy\/ship \S+ [\da-f]{12} -->\n$/,
-				);
-			}
-		}
-
-		expect(await main(['skills', '--check'], run)).toBe(0);
-
-		// An older version of the package installed a different text.
-		write('.claude/skills/ship-deploy/SKILL.md', stamped('# Old text\n', '0.0.1'));
-		// Someone edited this one by hand.
-		const notes = path.join(repo.root, '.claude/skills/release-notes/SKILL.md');
-		writeFileSync(notes, readFileSync(notes, 'utf8').replace('# Release notes', '# Our release notes'));
-
-		expect(await main(['pending', 'app'], run)).toBe(0);
-		expect(run.errors.at(-1)).toMatch(
-			/1 agent skill is from @owvy\/ship 0\.0\.1, older than this .*npx owvy-ship skills/,
-		);
-		expect(await main(['skills', '--check'], run)).toBe(1);
-
-		expect(await main(['skills'], run)).toBe(0);
-		expect(run.output).toContain('  updated  .claude/skills/ship-deploy/SKILL.md');
-		expect(run.output).toContain(
-			'  kept     .claude/skills/release-notes/SKILL.md (edited by hand; --force replaces it)',
-		);
-		expect(readFileSync(notes, 'utf8')).toContain('# Our release notes');
-
-		expect(await main(['skills', '--force'], run)).toBe(0);
-		expect(readFileSync(notes, 'utf8')).not.toContain('# Our release notes');
 	});
 });

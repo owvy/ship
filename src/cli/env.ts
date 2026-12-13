@@ -170,22 +170,27 @@ async function pull(
 /** `env check|sync|pull <env>`: an environment's variables from its `envFrom` source. */
 export async function envCommand(context: Context, commandArguments: readonly string[]): Promise<void> {
 	const [action = '', ...rest] = commandArguments;
-	const { flags, positional, values } = parseArguments(rest, ['--file']);
-	const config = await context.loadConfig();
 	switch (action) {
 		case 'check': {
-			await check(context, pickEnv(config, positional, 'env check <env>'));
+			const { positional } = parseArguments(rest);
+			await check(context, pickEnv(await context.loadConfig(), positional, 'env check <env>'));
 			break;
 		}
 
 		case 'pull': {
-			const env = pickEnv(config, positional, 'env pull <env> [--file .env.local] [--force]');
+			const { flags, positional, values } = parseArguments(rest, { switches: ['--force'], values: ['--file'] });
+			const env = pickEnv(await context.loadConfig(), positional, 'env pull <env> [--file .env.local] [--force]');
 			await pull(context, env, { file: values.get('--file') ?? '.env.local', force: flags.has('--force') });
 			break;
 		}
 
 		case 'sync': {
-			await sync(context, pickEnv(config, positional, 'env sync <env> [--yes]'), flags.has('--yes'));
+			const { flags, positional } = parseArguments(rest, { switches: ['--yes'] });
+			await sync(
+				context,
+				pickEnv(await context.loadConfig(), positional, 'env sync <env> [--yes]'),
+				flags.has('--yes'),
+			);
 			break;
 		}
 

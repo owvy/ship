@@ -48,7 +48,9 @@ describe('env plugins and envVariables', () => {
 		expect(() => parseConfig({ environments: { app: { envTo: source } } }, 'a/b')).toThrow(
 			'"ship.environments.app.envTo" must be a plugin, such as vercel({ ... }).',
 		);
-		expect(() => parseConfig({ envVariables: { 'A-B': {} } }, 'a/b')).toThrow('invalid variable name "A-B"');
+		expect(() => parseConfig({ envVariables: { 'A-B': {} } }, 'a/b')).toThrow(
+			'"ship.envVariables.A-B" is not a valid variable name.',
+		);
 		expect(() => parseConfig({ envVariables: { A: { required: 'app' } } }, 'a/b')).toThrow(
 			'"ship.envVariables.A.required" must be true, false or a list of environments.',
 		);

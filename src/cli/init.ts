@@ -5,8 +5,7 @@ import path from 'node:path';
 import type { Context } from './context.js';
 
 import { emptyHistory, historyPath } from '../changelog.js';
-import { configFileName, defaultSkillFolders } from '../config.js';
-import { installSkills } from './skills.js';
+import { configFileName } from '../config.js';
 
 async function writeNew(context: Context, relative: string, content: Buffer | string): Promise<void> {
 	const target = path.join(context.rootDirectory, relative);
@@ -43,8 +42,8 @@ export default defineConfig({
 `;
 
 /**
- * `init`: adds owvy.config.ts, the changelog folder and the agent skills
- * to a repository, leaving any that exist alone.
+ * `init`: adds owvy.config.ts and the changelog folder to a repository,
+ * leaving any file that exists alone.
  */
 export async function init(context: Context): Promise<void> {
 	context.print('Setting up @owvy/ship:');
@@ -52,21 +51,14 @@ export async function init(context: Context): Promise<void> {
 	await writeNew(context, historyPath('changelog'), emptyHistory());
 	await writeNew(context, 'changelog/pending/.gitkeep', '');
 	await writeNew(context, 'changelog/README.md', await readFile(path.join(context.packageRoot, 'templates/README.md')));
-	// A new owvy.config.ts imports @owvy/ship, which may not be installed
-	// yet, so the skills go to the default folders when it can't be loaded.
-	let folders = defaultSkillFolders;
-	try {
-		folders = (await context.loadConfig()).skills.folders;
-	} catch {
-		// Not loadable yet: the default folders.
-	}
-
-	await installSkills(context, { folders, force: false, update: false });
 	context.print(
 		[
 			'',
-			`Next: name your environments and their deploy commands in ${configFileName}, then add`,
-			'the changelog workflow to CI (see the @owvy/ship README).',
+			'Next:',
+			`  1. Name your environments and their deploy commands in ${configFileName}.`,
+			'  2. Add the changelog workflow to CI (see the @owvy/ship README).',
+			'  3. Install the agent skills: `npm install -D skills`, then add',
+			'     "prepare": "skills sync -y" to the scripts in package.json.',
 		].join('\n'),
 	);
 }
