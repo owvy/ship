@@ -17,6 +17,7 @@ import {
 	type SinceLastDeploy,
 	sortCommitsSinceDeploy,
 } from './deploy-tags.js';
+import { request } from './http.js';
 import { mediaDirectory, mediaProblems, readReleaseNote, releaseNoteName, releaseNoteProblems } from './media.js';
 
 const run = promisify(execFile);
@@ -222,7 +223,12 @@ export async function fetchPull(
 		headers['authorization'] = `Bearer ${options.token}`;
 	}
 
-	const response = await send(`https://api.github.com/repos/${repository}/pulls/${number}`, { headers });
+	const response = await request(
+		send,
+		`https://api.github.com/repos/${repository}/pulls/${number}`,
+		{ headers },
+		{ idempotent: true },
+	);
 	if (!response.ok) {
 		throw new Error(`GitHub returned ${response.status} while reading #${number}.`);
 	}
