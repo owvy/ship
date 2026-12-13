@@ -2,45 +2,49 @@ import { existsSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
-import type { ShipConfig } from '../config.js';
-import type { EnvValue, EnvVariable } from '../env/plugin.js';
+import type { EnvSource, EnvTarget, EnvValue, EnvVariable } from '../env/plugin.js';
 
+import { findEnvironment, type ShipConfig } from '../config.js';
 import { dotenvText, planSync } from '../env/plan.js';
-import { type EnvSettings, variablesFor } from '../env/settings.js';
+import { type DeclaredVariable, variablesFor } from '../env/settings.js';
 import { parseArguments } from './arguments.js';
 import { CommandError, type Context } from './context.js';
 
-function envSettings(config: ShipConfig): EnvSettings {
-	if (config.env === null) {
-		throw new CommandError(
-			'No ship.envSource in owvy.config.ts, such as onePassword({ vault }) or envFiles({ ... }); see the @owvy/ship README.',
-		);
-	}
-
-	return config.env;
-}
-
-function environmentArgument(positional: readonly string[], usage: string): string {
-	const [environment] = positional;
-	if (environment === undefined) {
+/** The environment named in `positional`, which must have an `env` source. */
+function pickEnv(config: ShipConfig, positional: readonly string[], usage: string): EnvContext {
+	const [key] = positional;
+	if (key === undefined) {
 		throw new CommandError(`Usage: owvy-ship ${usage}`);
 	}
 
-	return environment;
+	const environment = findEnvironment(config, key);
+	if (environment.env === null) {
+		throw new CommandError(
+			`${key} has no env source. Set ship.environments.${key}.env in owvy.config.ts, such as onePassword({ vault, item }).`,
+		);
+	}
+
+	return { declared: config.envVariables, key, source: environment.env, target: environment.syncEnv };
+}
+
+interface EnvContext {
+	readonly declared: readonly DeclaredVariable[];
+	readonly key: string;
+	readonly source: EnvSource;
+	readonly target: EnvTarget | null;
 }
 
 /** The environment's variables and values, after printing the declared ones the source lacks. */
 async function readValues(
 	context: Context,
-	settings: EnvSettings,
-	environment: string,
+	env: EnvContext,
 ): Promise<{ readonly missingRequired: boolean; readonly values: EnvValue[]; readonly variables: EnvVariable[] }> {
-	const found = await settings.source.read(context.plugins, environment);
-	const variables = variablesFor(settings, environment, found.keys());
+	const found = await env.source.read(context.plugins);
+	const variables = variablesFor(env.declared, env.key, found.keys());
 	const missing = variables.filter(({ key }) => (found.get(key) ?? '') === '');
 	printList(
 		context,
-		`Not in ${settings.source.describe(environment)}:`,
+		`Not in ${env.source.describe()}:`,
 		missing.map(({ key, required }) => (required ? `${key} REQUIRED` : key)),
 	);
 	const values = variables.flatMap((variable): EnvValue[] => {
@@ -63,24 +67,26 @@ function printList(context: Context, title: string, lines: readonly string[]): v
 }
 
 /** `env check <env>`: fails when the source lacks a required value. Changes nothing. */
-async function check(context: Context, settings: EnvSettings, environment: string): Promise<void> {
-	const { missingRequired, values } = await readValues(context, settings, environment);
+async function check(context: Context, env: EnvContext): Promise<void> {
+	const { missingRequired, values } = await readValues(context, env);
 	if (missingRequired) {
-		throw new CommandError(`\n${environment} is missing required values in ${settings.source.name} (above).`);
+		throw new CommandError(`\n${env.key} is missing required values in ${env.source.name} (above).`);
 	}
 
-	context.print(`\n${environment}: every required value is in ${settings.source.name} (${values.length} found).`);
+	context.print(`\n${env.key}: every required value is in ${env.source.name} (${values.length} found).`);
 }
 
 /** `env sync <env> [--yes]`: creates and updates the target's variables from the source, after asking. */
-async function sync(context: Context, settings: EnvSettings, environment: string, yes: boolean): Promise<void> {
-	const { target } = settings;
+async function sync(context: Context, env: EnvContext, yes: boolean): Promise<void> {
+	const { target } = env;
 	if (target === null) {
-		throw new CommandError('No ship.syncEnv in owvy.config.ts to sync to, such as vercel().');
+		throw new CommandError(
+			`${env.key} has nowhere to sync to. Set ship.environments.${env.key}.syncEnv in owvy.config.ts, such as vercel({ environment }).`,
+		);
 	}
 
-	const { values, variables } = await readValues(context, settings, environment);
-	const remote = await target.list(context.plugins, environment);
+	const { values, variables } = await readValues(context, env);
+	const remote = await target.list(context.plugins);
 	const plan = planSync({
 		ignore: target.ignore ?? [],
 		remote,
@@ -92,7 +98,7 @@ async function sync(context: Context, settings: EnvSettings, environment: string
 		`Left alone (fix them in ${target.name}, then run again):`,
 		plan.locked.map(({ key, reason }) => `${key}: ${reason}`),
 	);
-	printList(context, `In ${target.name} but not in ${settings.source.name} (never deleted):`, plan.undeclared);
+	printList(context, `In ${target.name} but not in ${env.source.name} (never deleted):`, plan.undeclared);
 	printList(context, `Create in ${target.name}:`, keys(plan.create));
 	printList(context, `Update in ${target.name}:`, keys(plan.update));
 	if (plan.create.length + plan.update.length === 0) {
@@ -100,18 +106,18 @@ async function sync(context: Context, settings: EnvSettings, environment: string
 		return;
 	}
 
-	const question = `\nWrite ${plan.create.length + plan.update.length} variables to ${target.name} (${environment})?`;
+	const question = `\nWrite ${plan.create.length + plan.update.length} variables to ${target.name} (${env.key})?`;
 	if (!yes && !(await context.confirm(question))) {
 		throw new CommandError('Stopped. Nothing was changed.');
 	}
 
 	if (plan.create.length > 0) {
-		await target.create(context.plugins, environment, plan.create);
+		await target.create(context.plugins, plan.create);
 		context.print(`Created ${plan.create.length}.`);
 	}
 
 	if (plan.update.length > 0) {
-		await target.update(context.plugins, environment, plan.update);
+		await target.update(context.plugins, plan.update);
 		context.print(`Updated ${plan.update.length}.`);
 	}
 
@@ -121,8 +127,8 @@ async function sync(context: Context, settings: EnvSettings, environment: string
 /** `env pull <env> [--file .env.local] [--force]`: writes the source's values to a local file git ignores. */
 async function pull(
 	context: Context,
-	settings: EnvSettings,
-	options: { readonly environment: string; readonly file: string; readonly force: boolean },
+	env: EnvContext,
+	options: { readonly file: string; readonly force: boolean },
 ): Promise<void> {
 	const file = path.resolve(context.rootDirectory, options.file);
 	if (existsSync(file) && !options.force) {
@@ -135,34 +141,30 @@ async function pull(
 		throw new CommandError(`${options.file} is not ignored by git. Add it to .gitignore first: it will hold secrets.`);
 	}
 
-	const { values } = await readValues(context, settings, options.environment);
+	const { values } = await readValues(context, env);
 	await writeFile(file, dotenvText(values), { mode: 0o600 });
 	context.print(`\nWrote ${values.length} variables to ${options.file}.`);
 }
 
-/** `env check|sync|pull <env>`: environment variables from `ship.envSource`. */
+/** `env check|sync|pull <env>`: an environment's variables from its `env` source. */
 export async function envCommand(context: Context, commandArguments: readonly string[]): Promise<void> {
 	const [action = '', ...rest] = commandArguments;
 	const { flags, positional, values } = parseArguments(rest, ['--file']);
-	const settings = envSettings(await context.loadConfig());
+	const config = await context.loadConfig();
 	switch (action) {
 		case 'check': {
-			await check(context, settings, environmentArgument(positional, 'env check <env>'));
+			await check(context, pickEnv(config, positional, 'env check <env>'));
 			break;
 		}
 
 		case 'pull': {
-			const environment = environmentArgument(positional, 'env pull <env> [--file .env.local] [--force]');
-			await pull(context, settings, {
-				environment,
-				file: values.get('--file') ?? '.env.local',
-				force: flags.has('--force'),
-			});
+			const env = pickEnv(config, positional, 'env pull <env> [--file .env.local] [--force]');
+			await pull(context, env, { file: values.get('--file') ?? '.env.local', force: flags.has('--force') });
 			break;
 		}
 
 		case 'sync': {
-			await sync(context, settings, environmentArgument(positional, 'env sync <env> [--yes]'), flags.has('--yes'));
+			await sync(context, pickEnv(config, positional, 'env sync <env> [--yes]'), flags.has('--yes'));
 			break;
 		}
 

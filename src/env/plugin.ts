@@ -25,13 +25,13 @@ export interface EnvValue {
 	readonly variable: EnvVariable;
 }
 
-/** Where values are kept, such as a password manager or `.env` files. */
+/** Where one environment's values are kept, such as a 1Password item or `.env` files. */
 export interface EnvSource {
-	/** Where `environment`'s values come from, for messages: `op://Acme/Live`. */
-	readonly describe: (environment: string) => string;
+	/** Where the values come from, for messages: `op://Acme/Live`. */
+	readonly describe: () => string;
 	readonly name: string;
-	/** Every value the source holds for `environment`, by variable name; empty ones left out. */
-	readonly read: (context: PluginContext, environment: string) => Promise<ReadonlyMap<string, string>>;
+	/** Every value the source holds, by variable name; empty ones left out. */
+	readonly read: (context: PluginContext) => Promise<ReadonlyMap<string, string>>;
 }
 
 /** A variable as a target holds it. */
@@ -43,17 +43,16 @@ export interface RemoteVariable {
 	readonly lockedBecause: string | null;
 }
 
-/** Where values go, such as a hosting provider. */
+/** Where one environment's values go, such as a Vercel environment. */
 export interface EnvTarget {
-	readonly create: (context: PluginContext, environment: string, values: readonly EnvValue[]) => Promise<void>;
-	/** What the target holds for `environment` now. */
+	readonly create: (context: PluginContext, values: readonly EnvValue[]) => Promise<void>;
 	/** Variables the host adds itself, which sync doesn't list as unknown. */
 	readonly ignore?: readonly string[];
-	readonly list: (context: PluginContext, environment: string) => Promise<readonly RemoteVariable[]>;
+	/** What the target holds now. */
+	readonly list: (context: PluginContext) => Promise<readonly RemoteVariable[]>;
 	readonly name: string;
 	readonly update: (
 		context: PluginContext,
-		environment: string,
 		values: readonly (EnvValue & { readonly id: string | null })[],
 	) => Promise<void>;
 }

@@ -14,7 +14,8 @@ export interface VariableOptions {
 	readonly secret?: boolean;
 }
 
-interface DeclaredVariable {
+/** A declared variable, as `ship.envVariables` has it. */
+export interface DeclaredVariable {
 	readonly key: string;
 	readonly note: string | null;
 	readonly only: readonly string[] | null;
@@ -22,19 +23,14 @@ interface DeclaredVariable {
 	readonly secret: boolean;
 }
 
-/** `envSource`, `syncEnv` and `envVariables` with defaults filled in. */
-export interface EnvSettings {
-	readonly source: EnvSource;
-	readonly target: EnvTarget | null;
-	readonly variables: readonly DeclaredVariable[];
-}
-
 const hasFunctions = (value: unknown, names: readonly string[]): boolean =>
 	isObject(value) && typeof value['name'] === 'string' && names.every((name) => typeof value[name] === 'function');
 
-const isSource = (value: unknown): value is EnvSource => hasFunctions(value, ['read', 'describe']);
+/** Whether `value` is an `EnvSource` plugin object. */
+export const isSource = (value: unknown): value is EnvSource => hasFunctions(value, ['read', 'describe']);
 
-const isTarget = (value: unknown): value is EnvTarget => hasFunctions(value, ['list', 'create', 'update']);
+/** Whether `value` is an `EnvTarget` plugin object. */
+export const isTarget = (value: unknown): value is EnvTarget => hasFunctions(value, ['list', 'create', 'update']);
 
 function keyList(source: Json, key: string, where: string): string[] | null {
 	const value: unknown = source[key];
@@ -73,28 +69,9 @@ function readVariable(key: string, value: unknown): DeclaredVariable {
 	};
 }
 
-/** Reads `envSource` (a plugin such as `onePassword()`), `syncEnv` (such as `vercel()`) and `envVariables`. */
-export function readEnvSettings(source: Json): EnvSettings | null {
-	const envSource = source['envSource'] ?? null;
-	const target = source['syncEnv'] ?? null;
-	const variables = Object.entries(section(source, 'envVariables'));
-	if (envSource === null) {
-		if (target !== null || variables.length > 0) {
-			throw new ConfigError(`${configFileName}: "ship.syncEnv" and "ship.envVariables" need "ship.envSource".`);
-		}
-
-		return null;
-	}
-
-	if (!isSource(envSource)) {
-		throw new ConfigError(`${configFileName}: "ship.envSource" must be a source plugin, such as onePassword({ ... }).`);
-	}
-
-	if (target !== null && !isTarget(target)) {
-		throw new ConfigError(`${configFileName}: "ship.syncEnv" must be a target plugin, such as vercel({ ... }).`);
-	}
-
-	return { source: envSource, target, variables: variables.map(([key, value]) => readVariable(key, value)) };
+/** Reads `ship.envVariables`. */
+export function readEnvVariables(source: Json): DeclaredVariable[] {
+	return Object.entries(section(source, 'envVariables')).map(([key, value]) => readVariable(key, value));
 }
 
 /**
@@ -102,9 +79,13 @@ export function readEnvSettings(source: Json): EnvSettings | null {
  * other one the source holds (`found`), as secrets. A variable declared
  * `only` for other environments is left out even when the source has it.
  */
-export function variablesFor(settings: EnvSettings, environment: string, found: Iterable<string>): EnvVariable[] {
-	const declared = new Map(settings.variables.map((variable) => [variable.key, variable]));
-	const variables: EnvVariable[] = settings.variables
+export function variablesFor(
+	declaredVariables: readonly DeclaredVariable[],
+	environment: string,
+	found: Iterable<string>,
+): EnvVariable[] {
+	const declared = new Map(declaredVariables.map((variable) => [variable.key, variable]));
+	const variables: EnvVariable[] = declaredVariables
 		.filter(({ only }) => only === null || only.includes(environment))
 		.map(({ key, note, required, secret }) => ({
 			key,

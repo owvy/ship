@@ -1,10 +1,10 @@
 import type { EnvSource, PluginContext } from '../env/plugin.js';
 
-/** Where the values are in 1Password. */
+/** Where an environment's values are in 1Password. */
 export interface OnePasswordOptions {
-	/** The item per environment key, such as `{ demo: 'Preview', production: 'Live' }`. Default: the key itself. */
-	readonly items?: Readonly<Record<string, string>>;
-	/** An item with values for every environment; an environment's own item wins over it. */
+	/** The item holding this environment's values, such as `Live`. */
+	readonly item: string;
+	/** An item with values every environment shares, such as `Global`; `item` wins over it. */
 	readonly sharedItem?: string;
 	readonly vault: string;
 }
@@ -33,13 +33,12 @@ function fieldsOf(json: string): Map<string, string> {
 }
 
 /**
- * Reads values from 1Password with its CLI (`op`, signed in or with
- * `OP_SERVICE_ACCOUNT_TOKEN`): every field of the environment's item whose
- * label looks like a variable (`API_KEY`), over those of `sharedItem`.
- * Nothing is ever written to 1Password.
+ * Reads an environment's values from 1Password with its CLI (`op`, signed
+ * in or with `OP_SERVICE_ACCOUNT_TOKEN`): every field of `item` whose label
+ * looks like a variable (`API_KEY`), over those of `sharedItem`. Nothing is
+ * ever written to 1Password.
  */
 export function onePassword(options: OnePasswordOptions): EnvSource {
-	const itemFor = (environment: string): string => options.items?.[environment] ?? environment;
 	const readItem = async (context: PluginContext, item: string): Promise<Map<string, string>> => {
 		try {
 			return fieldsOf(
@@ -54,14 +53,14 @@ export function onePassword(options: OnePasswordOptions): EnvSource {
 	};
 
 	return {
-		describe: (environment) => {
-			const own = `op://${options.vault}/${itemFor(environment)}`;
+		describe: () => {
+			const own = `op://${options.vault}/${options.item}`;
 			return options.sharedItem === undefined ? own : `${own} or op://${options.vault}/${options.sharedItem}`;
 		},
 		name: '1Password',
-		read: async (context, environment) => {
+		read: async (context) => {
 			const shared = options.sharedItem === undefined ? new Map() : await readItem(context, options.sharedItem);
-			return new Map([...shared, ...(await readItem(context, itemFor(environment)))]);
+			return new Map([...shared, ...(await readItem(context, options.item))]);
 		},
 	};
 }

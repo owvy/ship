@@ -74,16 +74,18 @@ The GitHub repository is read from the `origin` remote (or `GITHUB_REPOSITORY` i
 
 **Environments** are where the app deploys, keyed by the name you type: `npx owvy-ship deploy production`.
 
-| Option            | What it does                                                                                              | Default               |
-| ----------------- | --------------------------------------------------------------------------------------------------------- | --------------------- |
-| `name`            | How people know it, in messages and the Slack post.                                                       | the key               |
-| `dependsOn`       | Environments deployed first with the same commit, such as a demo before production.                       | none                  |
-| `beforeDeploy`    | Commands that must pass before anything changes, such as the full test suite.                             | none                  |
-| `deploy`          | The commands that deploy it, in order.                                                                    | none (can't `deploy`) |
-| `afterDeploy`     | Commands that check the live environment, such as read-only smoke tests. A failure can't undo the deploy. | none                  |
-| `rollbackHint`    | The command shown (never run) when `afterDeploy` fails.                                                   | none                  |
-| `confirmByTyping` | Ask the person to type the environment's key instead of answering yes.                                    | `false`               |
-| `notify`          | Post each deploy to the channels in `ship.notify`.                                                        | `false`               |
+| Option            | What it does                                                                                               | Default               |
+| ----------------- | ---------------------------------------------------------------------------------------------------------- | --------------------- |
+| `name`            | How people know it, in messages and the Slack post.                                                        | the key               |
+| `dependsOn`       | Environments deployed first with the same commit, such as a demo before production.                        | none                  |
+| `beforeDeploy`    | Commands that must pass before anything changes, such as the full test suite.                              | none                  |
+| `deploy`          | The commands that deploy it, in order.                                                                     | none (can't `deploy`) |
+| `afterDeploy`     | Commands that check the live environment, such as read-only smoke tests. A failure can't undo the deploy.  | none                  |
+| `rollbackHint`    | The command shown (never run) when `afterDeploy` fails.                                                    | none                  |
+| `confirmByTyping` | Ask the person to type the environment's key instead of answering yes.                                     | `false`               |
+| `env`             | Where its variables are kept: a source plugin, such as `onePassword({ ... })` (see Environment variables). | none                  |
+| `syncEnv`         | Where `env sync` copies them: a target plugin, such as `vercel({ ... })`.                                  | none                  |
+| `notify`          | Post each deploy to the channels in `ship.notify`.                                                         | `false`               |
 
 Each command is a string, or `{ run, env }` to give that command its own environment variables. An `env` value starting with `op://`, `env:` or `cmd:` is a secret, read before anything changes and never printed.
 
@@ -92,6 +94,7 @@ Each command is a string, or `{ run, env }` to give that command its own environ
 | Option                                                           | What it does                                                         | Default                                |
 | ---------------------------------------------------------------- | -------------------------------------------------------------------- | -------------------------------------- |
 | `notify.slack.channel`, `notify.slack.token`                     | Where releases are posted, and the bot token (a secret reference).   | `#release`, `env:SLACK_BOT_TOKEN`      |
+| `envVariables`                                                   | Variables that need more than a value (see Environment variables).   | none                                   |
 | `watch.<label>`                                                  | A git pathspec; `pending` lists new matching files under that label. | none                                   |
 | `screenshots.baseUrl`                                            | Where the app runs locally; page paths are opened from here.         | `http://localhost:3000`                |
 | `screenshots.waitUntilHidden`                                    | A CSS selector for loading placeholders to wait out.                 | none                                   |
@@ -166,22 +169,34 @@ npx owvy-ship announce-failure <env> --reason "Migrations failed" [--failed-at d
 
 ## Environment variables
 
-`envSource` is where your variables are kept; `syncEnv` is where `env sync` copies them.
+Each environment says where its variables are kept (`env`) and, if it has a host, where `env sync` copies them (`syncEnv`):
 
 ```ts
 // owvy.config.ts
 import { defineConfig } from '@owvy/ship';
-import { onePassword, vercel } from '@owvy/ship/plugins';
+import { envFiles, onePassword, vercel } from '@owvy/ship/plugins';
 
 export default defineConfig({
   ship: {
-    envSource: onePassword({ vault: 'Acme' }),
-    syncEnv: vercel(),
+    environments: {
+      local: {
+        env: envFiles('.env.example', '.env.secrets'),
+      },
+      preview: {
+        env: onePassword({ vault: 'Acme', item: 'Preview', sharedItem: 'Global' }),
+        syncEnv: vercel({ environment: 'preview' }),
+      },
+      production: {
+        env: onePassword({ vault: 'Acme', item: 'Live', sharedItem: 'Global' }),
+        syncEnv: vercel({ environment: 'production' }),
+        deploy: 'vercel deploy --prod',
+      },
+    },
   },
 });
 ```
 
-That's all it needs: every variable the source holds for an environment is synced, as a secret. Add `envVariables` only for the ones that need more than a value:
+Every variable the source holds is synced, as a secret. Add `envVariables` only for the ones that need more than a value:
 
 ```ts
 envVariables: {
@@ -201,28 +216,28 @@ envVariables: {
 ```sh
 npx owvy-ship env check production   # fails when a required value is missing (a good beforeDeploy)
 npx owvy-ship env sync production    # shows what it would create or update, asks, writes
-npx owvy-ship env pull production    # writes .env.local (it must be git-ignored); --file, --force
+npx owvy-ship env pull preview       # writes .env.local (it must be git-ignored); --file, --force
 ```
 
 The source is the truth: `sync` only creates and updates, never deletes. It lists what the host holds that the source doesn't, and leaves alone what it can't change safely (on Vercel: a variable shared by several environments, or tied to a Git branch). Values are never printed.
 
 ### Built-in plugins
 
-| Plugin                                            | What it does                                                                                                                                                                                              |
-| ------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `onePassword({ vault, items?, sharedItem? })`     | Reads the environment's item (named like the environment, or as `items` says) with the `op` CLI. Fields named like a variable (`API_KEY`) are the values; `sharedItem` adds values for every environment. |
-| `envFiles({ production: ['.env', '.env.prod'] })` | Reads `.env` files per environment; a later file wins.                                                                                                                                                    |
-| `vercel({ environments?, ignore?, token? })`      | Writes to the project `vercel link` saved, with `env:VERCEL_TOKEN`. `production`, `preview` and `development` map to themselves; map others with `environments: { demo: 'preview' }`.                     |
+| Plugin                                      | What it does                                                                                                                                                               |
+| ------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `onePassword({ vault, item, sharedItem? })` | Reads `item` with the `op` CLI (signed in, or `OP_SERVICE_ACCOUNT_TOKEN`). Fields named like a variable (`API_KEY`) are the values; `sharedItem`'s fields come underneath. |
+| `envFiles(...files)`                        | Reads `.env` files; a later file wins.                                                                                                                                     |
+| `vercel({ environment, ignore?, token? })`  | Writes to one Vercel environment of the project `vercel link` saved (or `VERCEL_PROJECT_ID`), with `env:VERCEL_TOKEN` (or `token: 'op://…'`).                              |
 
-For Karamelo's layout: `onePassword({ vault: 'Karamelo', items: { demo: 'Preview', app: 'Live' }, sharedItem: 'Global' })` and `vercel({ environments: { demo: 'preview', app: 'production' } })`.
+Share settings with a constant: `const vault = { vault: 'Acme', sharedItem: 'Global' }`, then `onePassword({ ...vault, item: 'Live' })`.
 
 A plugin is a plain object, so another vault or host needs nothing from this package. The `EnvSource` and `EnvTarget` types describe them:
 
 ```ts
-const doppler: EnvSource = {
+const doppler = (config: string): EnvSource => ({
   name: 'Doppler',
-  describe: (environment) => `Doppler config ${environment}`,
-  read: async (context, environment) => {
+  describe: () => `Doppler config ${config}`,
+  read: async (context) => {
     const json = await context.exec('doppler', [
       'secrets',
       'download',
@@ -230,11 +245,11 @@ const doppler: EnvSource = {
       '--format',
       'json',
       '--config',
-      environment,
+      config,
     ]);
     return new Map(Object.entries(JSON.parse(json) as Record<string, string>));
   },
-};
+});
 ```
 
 Everything is also exported for scripts: `releasePost`, `postRelease`, `readSinceLastDeploy`, `foldFragments` and the rest (see `dist/index.d.ts`).

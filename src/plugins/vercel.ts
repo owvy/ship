@@ -4,13 +4,10 @@ import path from 'node:path';
 
 import type { EnvTarget, EnvValue, PluginContext, RemoteVariable } from '../env/plugin.js';
 
-/** Which Vercel project, and which of its environments each of yours is. */
+/** Which Vercel project and environment. */
 export interface VercelOptions {
-	/**
-	 * Vercel's environment per environment key, such as `{ demo: 'preview' }`.
-	 * `production`, `preview` and `development` map to themselves.
-	 */
-	readonly environments?: Readonly<Record<string, string>>;
+	/** The Vercel environment: `production`, `preview` or `development`. */
+	readonly environment: string;
 	/** Variables Vercel adds itself, which sync doesn't list as unknown. */
 	readonly ignore?: readonly string[];
 	/** Default: `VERCEL_PROJECT_ID`, else the project `vercel link` saved in `.vercel/`. */
@@ -91,27 +88,14 @@ async function readProject(options: VercelOptions, rootDirectory: string): Promi
 }
 
 /**
- * Writes variables to a Vercel project with its REST API. Each value goes to
- * one Vercel environment; secrets are stored as `sensitive` (unreadable
+ * Writes an environment's variables to one Vercel environment of a project
+ * with the REST API; secrets are stored as `sensitive` (unreadable
  * afterwards), the rest as `encrypted`. A variable shared by several
  * environments or tied to a Git branch is left alone, since changing it
  * would change more than asked. Nothing is ever deleted.
  */
-const ownEnvironments: Readonly<Record<string, string>> = {
-	development: 'development',
-	preview: 'preview',
-	production: 'production',
-};
-
-export function vercel(options: VercelOptions = {}): EnvTarget {
-	const targetFor = (environment: string): string => {
-		const target = options.environments?.[environment] ?? ownEnvironments[environment];
-		if (target === undefined) {
-			throw new Error(`vercel() has no Vercel environment for "${environment}". Add it to environments.`);
-		}
-
-		return target;
-	};
+export function vercel(options: VercelOptions): EnvTarget {
+	const target = options.environment;
 
 	const request = async (context: PluginContext, method: string, suffix: string, body?: unknown): Promise<unknown> => {
 		const project = await readProject(options, context.rootDirectory);
@@ -137,8 +121,7 @@ export function vercel(options: VercelOptions = {}): EnvTarget {
 	};
 
 	return {
-		create: async (context, environment, values) => {
-			const target = targetFor(environment);
+		create: async (context, values) => {
 			await request(
 				context,
 				'POST',
@@ -152,8 +135,7 @@ export function vercel(options: VercelOptions = {}): EnvTarget {
 				})),
 			);
 		},
-		list: async (context, environment): Promise<RemoteVariable[]> => {
-			const target = targetFor(environment);
+		list: async (context): Promise<RemoteVariable[]> => {
 			return envsOf(await request(context, 'GET', ''))
 				.filter((entry) => entry.targets.includes(target))
 				.map((entry) => {
@@ -169,7 +151,7 @@ export function vercel(options: VercelOptions = {}): EnvTarget {
 		},
 		ignore: options.ignore ?? [],
 		name: 'Vercel',
-		update: async (context, _environment, values) => {
+		update: async (context, values) => {
 			for (const value of values) {
 				if (value.id === null) {
 					throw new Error(`Vercel gave no id for ${value.variable.key}.`);

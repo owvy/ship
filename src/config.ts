@@ -2,8 +2,6 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-import type { EnvSource, EnvTarget } from './env/plugin.js';
-
 import {
 	ConfigError,
 	configFileName,
@@ -15,7 +13,7 @@ import {
 	section,
 	text,
 } from './config-values.js';
-import { type EnvSettings, readEnvSettings, type VariableOptions } from './env/settings.js';
+import { type DeclaredVariable, readEnvVariables, type VariableOptions } from './env/settings.js';
 import { type Environment, type EnvironmentOptions, readEnvironments } from './environments.js';
 
 export { configFileName } from './config-values.js';
@@ -53,8 +51,8 @@ export interface ShipConfig {
 		readonly maxBullets: number;
 		readonly maxHeadlineLength: number;
 	};
-	/** Environment variables (`owvy-ship env`), or null without an `envSource`. */
-	readonly env: EnvSettings | null;
+	/** Variables that need more than a value, for `owvy-ship env`. */
+	readonly envVariables: readonly DeclaredVariable[];
 	readonly environments: Readonly<Record<string, Environment>>;
 	/** `owner/name` on GitHub, read from the `origin` remote. */
 	readonly repository: string;
@@ -83,8 +81,6 @@ export interface SlackSettings {
 /** What you may set under `ship` in `owvy.config.ts`; everything is optional. */
 export interface ShipOptions {
 	readonly changelog?: Partial<ShipConfig['changelog']>;
-	/** Where environment variables are kept, such as `onePassword({ ... })` or `envFiles({ ... })`. */
-	readonly envSource?: EnvSource;
 	/** Variables that need more than a value: required ones, public ones, notes. */
 	readonly envVariables?: Readonly<Record<string, VariableOptions>>;
 	readonly environments?: Readonly<Record<string, EnvironmentOptions>>;
@@ -94,8 +90,6 @@ export interface ShipOptions {
 	readonly releaseNote?: Partial<ShipConfig['releaseNote']>;
 	readonly screenshots?: Partial<ScreenshotSettings>;
 	readonly skills?: { readonly folders?: readonly string[] };
-	/** Where `owvy-ship env sync` copies the variables, such as `vercel({ ... })`. */
-	readonly syncEnv?: EnvTarget;
 	readonly watch?: Readonly<Record<string, string>>;
 }
 
@@ -196,7 +190,7 @@ export function parseConfig(source: unknown, repository: string | null = null): 
 	}
 
 	return {
-		env: readEnvSettings(source),
+		envVariables: readEnvVariables(source),
 		environments,
 		changelog: {
 			directory: text(changelog, 'directory', 'changelog.directory', defaults.changelog.directory),

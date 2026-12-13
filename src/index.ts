@@ -43,7 +43,7 @@ export {
 } from './deploy-tags.js';
 export { dotenvText, parseDotenv, planSync, type SyncPlan } from './env/plan.js';
 export type { EnvSource, EnvTarget, EnvValue, EnvVariable, PluginContext, RemoteVariable } from './env/plugin.js';
-export { type EnvSettings, type VariableOptions, variablesFor } from './env/settings.js';
+export { type DeclaredVariable, type VariableOptions, variablesFor } from './env/settings.js';
 export {
 	changedPendingFiles,
 	createGit,

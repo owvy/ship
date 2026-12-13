@@ -7,26 +7,17 @@ import type { EnvSource } from '../env/plugin.js';
 import { parseDotenv } from '../env/plan.js';
 
 /**
- * Reads values from `.env` files, by environment key:
- * `envFiles({ production: ['.env', '.env.production'] })`. A later file
- * wins over an earlier one; a missing file is an error.
+ * Reads an environment's values from `.env` files, relative to the
+ * repository: `envFiles('.env', '.env.production')`. A later file wins over
+ * an earlier one; a missing file is an error.
  */
-export function envFiles(files: Readonly<Record<string, string | readonly string[]>>): EnvSource {
-	const filesFor = (environment: string): readonly string[] => {
-		const named = files[environment];
-		if (named === undefined) {
-			throw new Error(`envFiles() has no files for "${environment}".`);
-		}
-
-		return typeof named === 'string' ? [named] : named;
-	};
-
+export function envFiles(...files: readonly string[]): EnvSource {
 	return {
-		describe: (environment) => filesFor(environment).join(', '),
+		describe: () => files.join(', '),
 		name: '.env files',
-		read: async (context, environment) => {
+		read: async (context) => {
 			const values = new Map<string, string>();
-			for (const name of filesFor(environment)) {
+			for (const name of files) {
 				const file = path.resolve(context.rootDirectory, name);
 				if (!existsSync(file)) {
 					throw new Error(`${name} doesn't exist.`);

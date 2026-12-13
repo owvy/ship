@@ -42,7 +42,7 @@ Nothing changes before step 3. When a command fails it posts one line saying so 
 
 ## Environment variables
 
-When the app has `envSource` in the `ship` section of `owvy.config.ts`, `npx owvy-ship env check <env>` says which values are missing from the source, and `env sync <env>` copies them to the host (`syncEnv`) after asking. Syncing changes what the live app reads on its next deploy, so run `sync` only when the person asked for it. Never print, paste or write a secret value yourself; `env pull` writes `.env.local` for local work.
+When an environment in `owvy.config.ts` has an `env` source, `npx owvy-ship env check <env>` says which values are missing from the source, and `env sync <env>` copies them to its host (`syncEnv`) after asking. Syncing changes what the live app reads on its next deploy, so run `sync` only when the person asked for it. Never print, paste or write a secret value yourself; `env pull` writes `.env.local` for local work.
 
 ## 3. After a deploy, or to fix a post
 

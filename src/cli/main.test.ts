@@ -260,7 +260,7 @@ describe('owvy-ship', () => {
 	it('checks, syncs and pulls environment variables through plugins', async () => {
 		const written: string[] = [];
 		const source: EnvSource = {
-			describe: (environment) => `vault/${environment}`,
+			describe: () => 'vault/Live',
 			name: 'Vault',
 			read: async () =>
 				new Map([
@@ -269,7 +269,7 @@ describe('owvy-ship', () => {
 				]),
 		};
 		const target: EnvTarget = {
-			create: async (_context, _environment, values) => {
+			create: async (_context, values) => {
 				written.push(...values.map(({ variable }) => `create ${variable.key}`));
 			},
 			list: async () => [
@@ -277,15 +277,21 @@ describe('owvy-ship', () => {
 				{ id: 'o1', key: 'OLD', lockedBecause: null },
 			],
 			name: 'Host',
-			update: async (_context, _environment, values) => {
+			update: async (_context, values) => {
 				written.push(...values.map(({ id, variable }) => `update ${variable.key} ${id ?? ''}`));
 			},
 		};
 		const config = (required: boolean): ShipConfig =>
-			parseConfig({ envSource: source, envVariables: { C: { required } }, syncEnv: target }, 'acme/app');
+			parseConfig(
+				{
+					environments: { app: { env: source, syncEnv: target }, local: { env: source } },
+					envVariables: { C: { required } },
+				},
+				'acme/app',
+			);
 		const run = { ...context(), loadConfig: async () => config(true) };
 		expect(await main(['env', 'check', 'app'], run)).toBe(1);
-		expect(run.output.join('\n')).toContain('Not in vault/app:\n  C REQUIRED');
+		expect(run.output.join('\n')).toContain('Not in vault/Live:\n  C REQUIRED');
 
 		const optional = { ...context(), loadConfig: async () => config(false) };
 		expect(await main(['env', 'check', 'app'], optional)).toBe(0);
@@ -296,12 +302,16 @@ describe('owvy-ship', () => {
 		expect(optional.output.join('\n')).toContain('In Host but not in Vault (never deleted):\n  OLD');
 		expect(optional.output.join('\n')).not.toContain('b value');
 
-		expect(await main(['env', 'pull', 'demo'], optional)).toBe(1);
+		expect(await main(['env', 'sync', 'local'], optional)).toBe(1);
+		expect(optional.errors.at(-1)).toContain('local has nowhere to sync to');
+		expect(await main(['env', 'check', 'nowhere'], optional)).toBe(1);
+		expect(optional.errors.at(-1)).toContain('Unknown environment "nowhere"');
+		expect(await main(['env', 'pull', 'local'], optional)).toBe(1);
 		expect(optional.errors.at(-1)).toContain('.env.local is not ignored by git');
 		write('.gitignore', '.env.local\n');
-		expect(await main(['env', 'pull', 'demo'], optional)).toBe(0);
+		expect(await main(['env', 'pull', 'local'], optional)).toBe(0);
 		expect(readFileSync(path.join(repo.root, '.env.local'), 'utf8')).toContain('B="b value"');
-		expect(await main(['env', 'pull', 'demo'], optional)).toBe(1);
+		expect(await main(['env', 'pull', 'local'], optional)).toBe(1);
 		expect(optional.errors.at(-1)).toContain('already exists');
 	});
 

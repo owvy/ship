@@ -52,8 +52,8 @@ describe('onePassword', () => {
 				return JSON.stringify(items[commandArguments[2] ?? '']);
 			},
 		});
-		const source = onePassword({ items: { production: 'Live' }, sharedItem: 'Global', vault: 'Acme' });
-		expect([...(await source.read(context, 'production'))]).toStrictEqual([
+		const source = onePassword({ item: 'Live', sharedItem: 'Global', vault: 'Acme' });
+		expect([...(await source.read(context))]).toStrictEqual([
 			['SHARED', 's'],
 			['A', 'a'],
 		]);
@@ -61,8 +61,8 @@ describe('onePassword', () => {
 			['item', 'get', 'Global', '--vault', 'Acme', '--format', 'json', '--reveal'],
 			['item', 'get', 'Live', '--vault', 'Acme', '--format', 'json', '--reveal'],
 		]);
-		expect(source.describe('production')).toBe('op://Acme/Live or op://Acme/Global');
-		expect(onePassword({ vault: 'Acme' }).describe('demo')).toBe('op://Acme/demo');
+		expect(source.describe()).toBe('op://Acme/Live or op://Acme/Global');
+		expect(onePassword({ item: 'Preview', vault: 'Acme' }).describe()).toBe('op://Acme/Preview');
 	});
 
 	it('says how to sign in when op fails', async () => {
@@ -71,7 +71,7 @@ describe('onePassword', () => {
 				throw new Error('not signed in');
 			},
 		});
-		await expect(onePassword({ vault: 'Acme' }).read(context, 'production')).rejects.toThrow('Sign in to the op CLI');
+		await expect(onePassword({ item: 'Live', vault: 'Acme' }).read(context)).rejects.toThrow('Sign in to the op CLI');
 	});
 });
 
@@ -80,14 +80,13 @@ describe('envFiles', () => {
 		const root = mkdtempSync(path.join(tmpdir(), 'owvy-env-'));
 		writeFileSync(path.join(root, '.env'), 'A=1\nB=2\nEMPTY=\n');
 		writeFileSync(path.join(root, '.env.production'), 'B=3\n');
-		const source = envFiles({ demo: '.env.demo', production: ['.env', '.env.production'] });
 		const context = pluginContext({ rootDirectory: root });
-		expect([...(await source.read(context, 'production'))]).toStrictEqual([
+		expect([...(await envFiles('.env', '.env.production').read(context))]).toStrictEqual([
 			['A', '1'],
 			['B', '3'],
 		]);
-		await expect(source.read(context, 'demo')).rejects.toThrow(".env.demo doesn't exist.");
-		await expect(source.read(context, 'staging')).rejects.toThrow('no files for "staging"');
+		await expect(envFiles('.env.demo').read(context)).rejects.toThrow(".env.demo doesn't exist.");
+		expect(envFiles('.env', '.env.production').describe()).toBe('.env, .env.production');
 	});
 });
 
@@ -116,18 +115,18 @@ describe('vercel', () => {
 			},
 			rootDirectory: root,
 		});
-		const target = vercel({ environments: { app: 'production' }, ignore: ['BLOB_STORE_ID'] });
+		const target = vercel({ environment: 'production', ignore: ['BLOB_STORE_ID'] });
 		expect(target.ignore).toStrictEqual(['BLOB_STORE_ID']);
-		expect(await target.list(context, 'app')).toStrictEqual([
+		expect(await target.list(context)).toStrictEqual([
 			{ id: 'e1', key: 'A', lockedBecause: null },
 			{ id: 'e2', key: 'B', lockedBecause: 'shared by production, preview' },
 			{ id: 'e3', key: 'C', lockedBecause: 'only for Git branch feature' },
 		]);
-		await target.create(context, 'app', [
+		await target.create(context, [
 			{ value: 'x', variable: variable('NEW', { note: 'Why.' }) },
 			{ value: 'pk', variable: variable('PUBLIC', { secret: false }) },
 		]);
-		await target.update(context, 'app', [{ id: 'e1', value: 'y', variable: variable('A') }]);
+		await target.update(context, [{ id: 'e1', value: 'y', variable: variable('A') }]);
 		expect(requests.slice(1)).toStrictEqual([
 			{
 				body: [
@@ -139,7 +138,6 @@ describe('vercel', () => {
 			},
 			{ body: { value: 'y' }, method: 'PATCH', url: 'https://api.vercel.com/v9/projects/prj_1/env/e1?teamId=team_1' },
 		]);
-		await expect(target.list(context, 'demo')).rejects.toThrow('no Vercel environment for "demo"');
-		expect((await vercel().list(context, 'preview')).map(({ key }) => key)).toStrictEqual(['B', 'D']);
+		expect((await vercel({ environment: 'preview' }).list(context)).map(({ key }) => key)).toStrictEqual(['B', 'D']);
 	});
 });

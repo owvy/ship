@@ -1,4 +1,7 @@
+import type { EnvSource, EnvTarget } from './env/plugin.js';
+
 import { ConfigError, configFileName, isObject, type Json, optionalText, section, text } from './config-values.js';
+import { isSource, isTarget } from './env/settings.js';
 
 /** One shell command of a deploy, with the environment variables it gets. */
 export interface Step {
@@ -27,12 +30,16 @@ export interface Environment {
 	readonly dependsOn: readonly string[];
 	/** The commands that deploy it, in order. Empty when it is deployed some other way. */
 	readonly deploy: readonly Step[];
+	/** Where its environment variables are kept, such as `onePassword({ ... })`, or null. */
+	readonly env: EnvSource | null;
 	/** How people know it, such as `karamelo.app`. */
 	readonly name: string;
 	/** Whether its deploys are posted to the channels in `ship.notify`. */
 	readonly notify: boolean;
 	/** How to undo a deploy, shown (never run) when `afterDeploy` fails, such as `vercel rollback`. */
 	readonly rollbackHint: string | null;
+	/** Where `owvy-ship env sync` copies its variables, such as `vercel({ ... })`, or null. */
+	readonly syncEnv: EnvTarget | null;
 }
 
 /** An environment as written in `owvy.config.ts`; every key is optional. */
@@ -42,9 +49,13 @@ export interface EnvironmentOptions {
 	readonly confirmByTyping?: boolean;
 	readonly dependsOn?: readonly string[];
 	readonly deploy?: StepOption | readonly StepOption[] | null;
+	/** Where its environment variables are kept, such as `onePassword({ vault, item })`. */
+	readonly env?: EnvSource;
 	readonly name?: string;
 	readonly notify?: boolean;
 	readonly rollbackHint?: string;
+	/** Where `owvy-ship env sync` copies its variables, such as `vercel({ environment })`. */
+	readonly syncEnv?: EnvTarget;
 }
 
 function readStep(value: unknown, where: string): Step {
@@ -95,6 +106,20 @@ function readDependsOn(source: Json, where: string): string[] {
 	return named;
 }
 
+function plugin<T>(source: Json, key: string, where: string, guard: (value: unknown) => value is T): T | null {
+	const value = source[key] ?? null;
+	if (value === null) {
+		return null;
+	}
+
+	if (!guard(value)) {
+		const example = key === 'env' ? 'onePassword({ ... })' : 'vercel({ ... })';
+		throw new ConfigError(`${configFileName}: "ship.${where}.${key}" must be a plugin, such as ${example}.`);
+	}
+
+	return value;
+}
+
 function readEnvironment(key: string, source: Json): Environment {
 	const where = `environments.${key}`;
 	return {
@@ -103,9 +128,11 @@ function readEnvironment(key: string, source: Json): Environment {
 		confirmByTyping: flag(source, 'confirmByTyping', where),
 		dependsOn: readDependsOn(source, where),
 		deploy: source['deploy'] === null ? [] : readSteps(source, 'deploy', where),
+		env: plugin(source, 'env', where, isSource),
 		name: text(source, 'name', `${where}.name`, key),
 		notify: flag(source, 'notify', where),
 		rollbackHint: optionalText(source, 'rollbackHint', `${where}.rollbackHint`),
+		syncEnv: plugin(source, 'syncEnv', where, isTarget),
 	};
 }
 
