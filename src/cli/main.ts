@@ -18,6 +18,7 @@ Usage:
   owvy-ship pending [env] [--preview] [--json]     what merged since the environment's last deploy
   owvy-ship deploy <env> [--yes | --confirm <env>] check, deploy, record, verify and post an environment
   owvy-ship deploy <env> --dry-run                 print what deploy would do, and do none of it
+  owvy-ship deploy <env> --skip-before-deploy      for an emergency fix: deploy without beforeDeploy
   owvy-ship record <env> [commit]                  tag a deploy as deploy/<env>/<time> and push it
   owvy-ship notify <env> [--yes]                   post what the last deploy shipped to Slack
   owvy-ship notify <env> --failed <reason> [--failed-at <env>] [--commit <ref>]

@@ -386,6 +386,24 @@ describe('owvy-ship', () => {
 		expect([...run.output, ...run.errors].join('\n')).not.toContain('s3cret');
 	});
 
+	it('skips beforeDeploy for an emergency fix, and says so in the question', async () => {
+		process.env['SHIP_TEST_TOKEN'] = 's3cret';
+		const questions: string[] = [];
+		const run = {
+			...context(),
+			ask: async (question: string) => {
+				questions.push(question);
+				return 'prod';
+			},
+		};
+		expect(await main(['deploy', 'prod', '--skip-before-deploy', '--dry-run'], run)).toBe(0);
+		expect(run.output.at(-1)).toContain('Before deploy: skipped (--skip-before-deploy):\n  1. echo check\n');
+		expect(await main(['deploy', 'prod', '--skip-before-deploy'], run)).toBe(1);
+		delete process.env['SHIP_TEST_TOKEN'];
+		expect(questions.at(-1)).toContain('to acme.app, then prod WITHOUT beforeDeploy (echo check)?');
+		expect(commands).toStrictEqual(['echo deploy', 'echo prod', 'fail verify']);
+	});
+
 	it('refuses a disabled environment, and one that depends on it, with the reason', async () => {
 		const run = context();
 		expect(await main(['deploy', 'paused', '--yes'], run)).toBe(1);

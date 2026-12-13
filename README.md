@@ -141,6 +141,7 @@ jobs:
 ```sh
 npx owvy-ship deploy <env>             # check, deploy, record, verify and post
 npx owvy-ship deploy <env> --dry-run   # print what it would do, and do none of it
+npx owvy-ship deploy <env> --skip-before-deploy   # an emergency fix: no beforeDeploy (the question says so)
 ```
 
 `deploy` refuses unless the checkout is a clean default branch that matches origin, then shows what ships (with any `warnWhenChanged` files that changed) and:

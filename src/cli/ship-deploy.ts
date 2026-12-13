@@ -157,9 +157,9 @@ async function verifySites(context: Context, ready: readonly ReadyEnvironment[],
 async function dryRun(
 	context: Context,
 	config: ShipConfig,
-	options: { chain: readonly [string, Environment][]; key: string; site: Environment },
+	options: { beforeDeploySkipped: boolean; chain: readonly [string, Environment][]; key: string; site: Environment },
 ): Promise<void> {
-	const { chain, key, site } = options;
+	const { beforeDeploySkipped, chain, key, site } = options;
 	const commands = chainCommands(chain);
 	const vercelIgnore = await vercelIgnoreProblem(context, commands);
 	const problems = [...(await checkoutProblems(context, config)), ...(vercelIgnore === null ? [] : [vercelIgnore])];
@@ -171,6 +171,7 @@ async function dryRun(
 	context.print(
 		`\n${formatDeployPlan({
 			beforeDeploy,
+			beforeDeploySkipped,
 			chain,
 			checks: [],
 			key,
@@ -183,7 +184,7 @@ async function dryRun(
 }
 
 /**
- * `deploy <env> [--yes | --confirm <env>] [--dry-run]`: on a clean, pushed default
+ * `deploy <env> [--yes | --confirm <env>] [--dry-run] [--skip-before-deploy]`: on a clean, pushed default
  * branch, makes the automatic checks and reads every secret, asks, runs `beforeDeploy`, then
  * deploys the environment's `dependsOn` and the environment itself (each
  * recorded as a deploy tag), runs `afterDeploy` and posts what shipped.
@@ -193,14 +194,15 @@ async function dryRun(
  */
 export async function deploy(context: Context, commandArguments: readonly string[]): Promise<void> {
 	const { flags, positional, values } = parseArguments(commandArguments, {
-		switches: ['--yes', '--dry-run'],
+		switches: ['--yes', '--dry-run', '--skip-before-deploy'],
 		values: ['--confirm'],
 	});
 	const config = await context.loadConfig();
 	const { key, site } = pickEnvironment(config, positional);
 	const chain = deployChain(config, key, site);
+	const beforeDeploySkipped = flags.has('--skip-before-deploy');
 	if (flags.has('--dry-run')) {
-		await dryRun(context, config, { chain, key, site });
+		await dryRun(context, config, { beforeDeploySkipped, chain, key, site });
 		return;
 	}
 
@@ -214,7 +216,8 @@ export async function deploy(context: Context, commandArguments: readonly string
 	);
 	const head = await context.git('rev-parse', 'HEAD');
 	await automaticChecks(context, chain);
-	const checks = await readySteps(uniqueSteps(chain.flatMap(([, each]) => each.beforeDeploy)));
+	const before = uniqueSteps(chain.flatMap(([, each]) => each.beforeDeploy));
+	const checks = beforeDeploySkipped ? [] : await readySteps(before);
 	const ready: ReadyEnvironment[] = [];
 	for (const [name, each] of chain) {
 		ready.push({ deploy: await readySteps(each.deploy), name, site: each, verify: await readySteps(each.afterDeploy) });
@@ -223,11 +226,14 @@ export async function deploy(context: Context, commandArguments: readonly string
 	const slack = await readySlack(context, config, site);
 	const commit = await context.git('log', '-1', '--format=%h %s');
 	const names = chain.map(([, each]) => each.name).join(', then ');
+	const skipped = beforeDeploySkipped ? before.map(({ run }) => run) : [];
+	const skippedList = skipped.join(', ');
+	const without = skipped.length > 0 ? ` WITHOUT beforeDeploy (${skippedList})` : '';
 	await confirmDeploy(context, {
 		chain,
 		flags,
 		key,
-		summary: `Deploy ${commit} to ${names}?`,
+		summary: `Deploy ${commit} to ${names}${without}?`,
 		typed: values.get('--confirm'),
 	});
 	if (checks.length > 0) {
