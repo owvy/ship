@@ -435,13 +435,21 @@ describe('owvy-ship', () => {
 		expect(await main(['deploy', 'app', '--yes'], run)).toBe(1);
 		expect(run.errors.at(-1)).toContain('Stopped before anything changed: app is missing required values in Vault');
 		expect(await main(['deploy', 'app', '--dry-run'], run)).toBe(0);
-		expect(run.output.at(-1)).toContain('  check every required variable of app in vault/Live\n');
+		expect(run.output.at(-1)).toContain(
+			'  check every required variable of app in vault/Live, and list what changes in Host\n',
+		);
+		expect(run.output.at(-1)).toContain(
+			'Deploy app:\n  1. write its variables from vault/Live to Host\n  2. echo ship\n',
+		);
 		expect(commands).toStrictEqual([]);
+		expect(written).toStrictEqual([]);
 
 		const optional = { ...context(), loadConfig: async () => config(false) };
 		expect(await main(['env', 'check', 'app'], optional)).toBe(0);
 		expect(await main(['deploy', 'app', '--yes'], optional)).toBe(0);
 		expect(commands).toStrictEqual(['echo ship']);
+		expect(written).toStrictEqual(['create A', 'update B b1']);
+		written.length = 0;
 		expect(await main(['env', 'sync', 'app'], optional)).toBe(1);
 		expect(written).toStrictEqual([]);
 		expect(await main(['env', 'sync', 'app', '--yes'], optional)).toBe(0);
@@ -485,6 +493,53 @@ describe('owvy-ship', () => {
 		delete process.env['SHIP_TEST_TOKEN'];
 		expect(questions.at(-1)).toContain('to acme.app, then prod WITHOUT beforeDeploy (echo check)?');
 		expect(commands).toStrictEqual(['echo deploy', 'echo prod', 'fail verify']);
+	});
+
+	it('keeps sync: false variables out of envTo, and stops a deploy when writing them fails', async () => {
+		const written: string[] = [];
+		const source: EnvSource = {
+			describe: () => 'vault/Live',
+			name: 'Vault',
+			read: async () =>
+				new Map([
+					['DATABASE_URL', 'pooled'],
+					['DATABASE_URL_UNPOOLED', 'direct'],
+				]),
+		};
+		const target = (failing: boolean): EnvTarget => ({
+			create: async (_context, values) => {
+				if (failing) {
+					throw new Error('Vercel POST answered 403: forbidden');
+				}
+
+				written.push(...values.map(({ variable }) => `create ${variable.key}`));
+			},
+			list: async () => [{ id: 'u1', key: 'DATABASE_URL_UNPOOLED', lockedBecause: null }],
+			name: 'Host',
+			update: async (_context, values) => {
+				written.push(...values.map(({ variable }) => `update ${variable.key}`));
+			},
+		});
+		const config = (failing: boolean): ShipConfig =>
+			parseConfig(
+				{
+					environments: { app: { deploy: 'echo ship', envFrom: source, envTo: target(failing) } },
+					envVariables: { DATABASE_URL_UNPOOLED: { sync: false } },
+				},
+				'acme/app',
+			);
+		const run = { ...context(), loadConfig: async () => config(false) };
+		expect(await main(['env', 'sync', 'app', '--yes'], run)).toBe(0);
+		expect(written).toStrictEqual(['create DATABASE_URL']);
+		expect(run.output.join('\n')).not.toContain('not in Vault');
+
+		const failing = { ...context(), loadConfig: async () => config(true) };
+		expect(await main(['deploy', 'app', '--yes'], failing)).toBe(1);
+		expect(failing.errors.at(-1)).toBe(
+			"app wasn't deployed: writing its variables to Host failed: Vercel POST answered 403: forbidden",
+		);
+		expect(commands).toStrictEqual([]);
+		expect(sh('tag', '--list')).toBe('');
 	});
 
 	it('refuses a disabled environment, and one that depends on it, with the reason', async () => {

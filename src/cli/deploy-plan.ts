@@ -35,6 +35,19 @@ const secretsOf = (steps: readonly Step[]): string[] =>
 			.map(([name, value]) => `  read ${name} for \`${step.run}\` from ${value}`),
 	);
 
+/** What deploying one environment does: its variables to `envTo`, its commands, then the tag. */
+function deploySection(name: string, each: Environment): string[] {
+	const sync =
+		each.envFrom === null || each.envTo === null
+			? []
+			: [{ env: {}, run: `write its variables from ${each.envFrom.describe()} to ${each.envTo.name}` }];
+	return [
+		`Deploy ${each.name}:`,
+		...numbered([...sync, ...each.deploy]),
+		`  then tag the commit deploy/${name}/<time>`,
+	];
+}
+
 /** The steps of `deploy` in order, as `deploy --dry-run` prints them. */
 export function formatDeployPlan(plan: DeployPlan): string {
 	const { beforeDeploySkipped, chain, checks, key, postsTo, problems, signIns, slackToken } = plan;
@@ -61,7 +74,7 @@ export function formatDeployPlan(plan: DeployPlan): string {
 	}
 
 	for (const [name, each] of chain) {
-		lines.push('', `Deploy ${each.name}:`, ...numbered(each.deploy), `  then tag the commit deploy/${name}/<time>`);
+		lines.push('', ...deploySection(name, each));
 	}
 
 	for (const [, each] of chain) {

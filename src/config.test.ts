@@ -131,6 +131,13 @@ describe('parseConfig', () => {
 		expect(() =>
 			parseConfig({ environments: { app: { deploy: [{ env: { 'A-B': 'x' }, run: 'x' }] } } }, 'a/b'),
 		).toThrow('"ship.environments.app.deploy[0].env.A-B" is not a valid variable name.');
+		const target = { create: async () => {}, list: async () => [], name: 'Host', update: async () => {} };
+		expect(() => parseConfig({ environments: { app: { envTo: target } } }, 'a/b')).toThrow(
+			'"ship.environments.app.envTo" needs envFrom: the variables it gets come from there, such as envFrom: onePassword({ ... }).',
+		);
+		expect(() => parseConfig({ envVariables: { A: { sync: 'no' } } }, 'a/b')).toThrow(
+			'"ship.envVariables.A.sync" must be true or false.',
+		);
 	});
 
 	it('names every problem at once, one per line', () => {

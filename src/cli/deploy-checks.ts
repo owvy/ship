@@ -6,7 +6,7 @@ import type { Environment, ShipConfig } from '../config.js';
 
 import { missingVercelIgnores, signInChecks } from '../sign-ins.js';
 import { CommandError, type Context } from './context.js';
-import { checkBeforeDeploy } from './env.js';
+import { type DeploySync, prepareForDeploy } from './env.js';
 
 /** The exit code a shell gives when it can't find the program. */
 const commandNotFound = 127;
@@ -53,9 +53,12 @@ export async function vercelIgnoreProblem(context: Context, commands: readonly s
 export function envChecks(chain: readonly (readonly [string, Environment])[]): string[] {
 	const checks: string[] = [];
 	for (const [key, each] of chain) {
-		if (each.envFrom !== null) {
-			checks.push(`check every required variable of ${key} in ${each.envFrom.describe()}`);
+		if (each.envFrom === null) {
+			continue;
 		}
+
+		const sync = each.envTo === null ? '' : `, and list what changes in ${each.envTo.name}`;
+		checks.push(`check every required variable of ${key} in ${each.envFrom.describe()}${sync}`);
 	}
 
 	return checks;
@@ -66,12 +69,14 @@ export function envChecks(chain: readonly (readonly [string, Environment])[]): s
  * run: `.vercelignore` keeps out what `.gitignore` does, each CLI the
  * commands call is signed in, so an expired sign-in fails now, not after
  * the long checks, and each `envFrom` source has every required value.
+ * Returns, by environment, the variables to write to its `envTo` before
+ * its deploy commands, read now so nothing needs you later.
  */
 export async function automaticChecks(
 	context: Context,
 	config: ShipConfig,
 	chain: readonly (readonly [string, Environment])[],
-): Promise<void> {
+): Promise<ReadonlyMap<string, DeploySync>> {
 	const commands = chainCommands(chain);
 	const problem = await vercelIgnoreProblem(context, commands);
 	if (problem !== null) {
@@ -92,9 +97,13 @@ export async function automaticChecks(
 		}
 	}
 
+	const syncs = new Map<string, DeploySync>();
 	for (const [key, each] of chain) {
-		if (each.envFrom !== null) {
-			await checkBeforeDeploy(context, config, key);
+		const sync = each.envFrom === null ? null : await prepareForDeploy(context, config, key);
+		if (sync !== null) {
+			syncs.set(key, sync);
 		}
 	}
+
+	return syncs;
 }

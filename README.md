@@ -48,7 +48,6 @@ export default defineConfig({
         dependsOn: ['demo'],
         beforeDeploy: ['npm run ci', 'npm run test:mutation'],
         deploy: [
-          'npm run env:sync -- production',
           { run: 'npx prisma migrate deploy', env: { DATABASE_URL: 'op://Acme/Live/DATABASE_URL_UNPOOLED' } },
           'vercel deploy --prod',
         ],
@@ -85,7 +84,7 @@ The GitHub repository is read from the `origin` remote (or `GITHUB_REPOSITORY` i
 | `rollbackHint`    | The command shown (never run) when `afterDeploy` fails.                                                                                         | none                    |
 | `confirmByTyping` | Ask the person to type the environment's key instead of answering yes.                                                                          | `false`                 |
 | `envFrom`         | Where its variables are kept: a source plugin, such as `onePassword({ ... })` (see Environment variables).                                      | none                    |
-| `envTo`           | Where `env sync` copies them: a target plugin, such as `vercel({ ... })`.                                                                       | none                    |
+| `envTo`           | Where `env sync` copies them, which `deploy` does by itself before the `deploy` commands: a target plugin, such as `vercel({ ... })`.           | none                    |
 | `notify`          | Post each deploy to the channels in `ship.notify`.                                                                                              | `false`                 |
 
 Each command is a string, or `{ run, env }` to give that command its own environment variables. An `env` value starting with `op://`, `env:` or `cmd:` is a secret, read before anything changes and never printed.
@@ -149,10 +148,10 @@ npx owvy-ship deploy <env> --skip-before-deploy   # an emergency fix: no beforeD
 
 `deploy` refuses unless the checkout is a clean default branch that matches origin, then shows what ships (with any `warnWhenChanged` files that changed) and:
 
-1. makes the automatic checks: when a command calls `vercel`, that `.vercelignore` keeps out every root entry of `.gitignore` (`vercel deploy` uploads the folder from disk) and that `vercel whoami` passes; when one calls `op`, that 1Password is unlocked; and for each environment with an `envFrom` source, that every required variable is there (`env check`). Then it reads every secret the commands need. A check of your own goes first in `beforeDeploy`. Any failure stops it in seconds, not after the tests;
+1. makes the automatic checks: when a command calls `vercel`, that `.vercelignore` keeps out every root entry of `.gitignore` (`vercel deploy` uploads the folder from disk) and that `vercel whoami` passes; when one calls `op`, that 1Password is unlocked; and for each environment with an `envFrom` source, that every required variable is there (`env check`) and, with `envTo`, what the sync will change. Then it reads every secret the commands need. A check of your own goes first in `beforeDeploy`. Any failure stops it in seconds, not after the tests;
 2. asks (`--yes` answers it; with `confirmByTyping` the key must be typed, or passed as `--confirm <env>`);
 3. runs `beforeDeploy` of the environment and of its `dependsOn`, and stops if one fails or the checkout changed while they ran;
-4. deploys each `dependsOn` environment, then this one: each `deploy` command in order, then a `deploy/<env>/<time>` tag;
+4. deploys each `dependsOn` environment, then this one: its variables to `envTo` (as read in step 1), each `deploy` command in order, then a `deploy/<env>/<time>` tag;
 5. runs `afterDeploy`; a failure can't undo the deploy, so it says so loudly with `rollbackHint`;
 6. posts the release to Slack when `notify` is on, or one line saying what failed.
 
@@ -209,6 +208,7 @@ envVariables: {
   APP_SECRET_KEY: { required: true, note: 'Never change it: stored tokens are encrypted with it.' },
   NEXT_PUBLIC_POSTHOG_TOKEN: { secret: false },
   RESEND_API_KEY: { required: ['production'] }, // missing on preview is fine
+  DATABASE_URL_UNPOOLED: { sync: false }, // only the migration command reads it
 },
 ```
 
@@ -217,10 +217,11 @@ envVariables: {
 | `required`      | `true`: every environment needs it. A list, such as `['production']`: only those do; elsewhere it's optional. The list may only name keys of `environments`. | `false` |
 | `secret`        | `false` for values that may be shown, such as public keys.                                                                                                   | `true`  |
 | `note`          | Why it exists or how to handle it; Vercel keeps it as the variable's comment.                                                                                | none    |
+| `sync`          | `false` keeps it out of `envTo`, for a value only deploy commands read, such as a migration URL. `env check` and `env pull` still see it.                    | `true`  |
 
 ```sh
 npx owvy-ship env check production   # fails when a required value is missing (deploy runs it by itself)
-npx owvy-ship env sync production    # shows what it would create or update, asks, writes
+npx owvy-ship env sync production    # shows what it would create or update, asks, writes (deploy does it by itself)
 npx owvy-ship env pull preview       # writes .env.local (it must be git-ignored); --file, --force
 ```
 

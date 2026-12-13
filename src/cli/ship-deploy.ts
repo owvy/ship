@@ -10,6 +10,7 @@ import { automaticChecks, chainCommands, checkoutProblems, envChecks, vercelIgno
 import { formatDeployPlan } from './deploy-plan.js';
 import { howItEnded, type ReadyStep, readySteps, runSteps, uniqueSteps } from './deploy-steps.js';
 import { channelName, lastDeployPost, pickEnvironment, recordDeploy, slackClient } from './deploy.js';
+import { type DeploySync, syncForDeploy } from './env.js';
 
 /** The Slack client, or null (after a warning) when the environment doesn't post or the token can't be read. */
 async function readySlack(context: Context, config: ShipConfig, site: Environment): Promise<SlackClient | null> {
@@ -118,6 +119,8 @@ interface ReadyEnvironment {
 	readonly deploy: readonly ReadyStep[];
 	readonly name: string;
 	readonly site: Environment;
+	/** The variables written to its `envTo` before `deploy`, or null without one. */
+	readonly sync: DeploySync | null;
 	readonly verify: readonly ReadyStep[];
 }
 
@@ -130,10 +133,20 @@ async function shipSites(
 ): Promise<void> {
 	const { failed, head, ready, site } = options;
 	for (const each of ready) {
+		const untouched = each.site === site ? '' : ` ${site.name} wasn't changed.`;
+		if (each.sync !== null) {
+			try {
+				await syncForDeploy(context, each.sync);
+			} catch (error) {
+				const reason = `writing its variables to ${each.sync.target.name} failed: ${errorText(error)}`;
+				await failed(each.site, reason);
+				throw new CommandError(`${each.site.name} wasn't deployed: ${reason}${untouched}`, { cause: error });
+			}
+		}
+
 		const step = await runSteps(context, each.name, each.deploy);
 		if (step !== null) {
 			await failed(each.site, `${howItEnded(step)}.`);
-			const untouched = each.site === site ? '' : ` ${site.name} wasn't changed.`;
 			throw new CommandError(`${howItEnded(step)}. ${each.site.name} may be half deployed; check it.${untouched}`);
 		}
 
@@ -215,12 +228,18 @@ export async function deploy(context: Context, commandArguments: readonly string
 		formatPendingReport(await readSinceLastDeploy(context.git, config, { head: 'HEAD', site: key }), site.name),
 	);
 	const head = await context.git('rev-parse', 'HEAD');
-	await automaticChecks(context, config, chain);
+	const syncs = await automaticChecks(context, config, chain);
 	const before = uniqueSteps(chain.flatMap(([, each]) => each.beforeDeploy));
 	const checks = beforeDeploySkipped ? [] : await readySteps(before);
 	const ready: ReadyEnvironment[] = [];
 	for (const [name, each] of chain) {
-		ready.push({ deploy: await readySteps(each.deploy), name, site: each, verify: await readySteps(each.afterDeploy) });
+		ready.push({
+			deploy: await readySteps(each.deploy),
+			name,
+			site: each,
+			sync: syncs.get(name) ?? null,
+			verify: await readySteps(each.afterDeploy),
+		});
 	}
 
 	const slack = await readySlack(context, config, site);

@@ -5,7 +5,7 @@ import path from 'node:path';
 import type { EnvSource, EnvTarget, EnvValue, EnvVariable } from '../env/plugin.js';
 
 import { errorText, findEnvironment, type ShipConfig } from '../config.js';
-import { dotenvText, planSync } from '../env/plan.js';
+import { dotenvText, planSync, type SyncPlan } from '../env/plan.js';
 import { type DeclaredVariable, variablesFor } from '../env/settings.js';
 import { parseArguments } from './arguments.js';
 import { CommandError, type Context } from './context.js';
@@ -76,40 +76,21 @@ async function check(context: Context, env: EnvContext): Promise<void> {
 	context.print(`\n${env.key}: every required value is in ${env.source.name} (${values.length} found).`);
 }
 
-/**
- * What `deploy` runs for each environment it ships that has an `envFrom`
- * source: the same as `env check`, so a required value that's missing (or a
- * locked 1Password) stops the deploy before anything changes.
- */
-export async function checkBeforeDeploy(context: Context, config: ShipConfig, key: string): Promise<void> {
-	const env = pickEnv(config, [key], 'env check <env>');
-	context.print(`\n==> Every required variable of ${key} in ${env.source.describe()}?`);
-	try {
-		await check(context, env);
-	} catch (error) {
-		throw new CommandError(
-			`Stopped before anything changed: ${errorText(error).trim()} Add them, or run \`owvy-ship env check ${key}\` to see the list again.`,
-			{ cause: error },
-		);
-	}
-}
-
-/** `env sync <env> [--yes]`: creates and updates the target's variables from the source, after asking. */
-async function sync(context: Context, env: EnvContext, yes: boolean): Promise<void> {
-	const { target } = env;
-	if (target === null) {
-		throw new CommandError(
-			`${env.key} has nowhere to sync to. Set ship.environments.${env.key}.envTo in owvy.config.ts, such as vercel({ environment }).`,
-		);
-	}
-
-	const { values, variables } = await readValues(context, env);
-	const remote = await target.list(context.plugins);
+/** What `env sync` would write to `target` from what `readValues` found, after printing it. */
+async function planWrites(
+	context: Context,
+	env: EnvContext,
+	target: EnvTarget,
+	read: { readonly values: readonly EnvValue[]; readonly variables: readonly EnvVariable[] },
+): Promise<SyncPlan> {
+	// `sync: false` variables stay out of the target, and aren't listed as unknown there.
+	const keptOut = new Set(env.declared.filter(({ sync }) => !sync).map(({ key }) => key));
+	const synced = read.values.filter(({ variable }) => !keptOut.has(variable.key));
 	const plan = planSync({
-		ignore: target.ignore ?? [],
-		remote,
-		values: new Map(values.map(({ value, variable }) => [variable.key, value])),
-		variables,
+		ignore: [...(target.ignore ?? []), ...keptOut],
+		remote: await target.list(context.plugins),
+		values: new Map(synced.map(({ value, variable }) => [variable.key, value])),
+		variables: read.variables.filter(({ key }) => !keptOut.has(key)),
 	});
 	printList(
 		context,
@@ -119,6 +100,88 @@ async function sync(context: Context, env: EnvContext, yes: boolean): Promise<vo
 	printList(context, `In ${target.name} but not in ${env.source.name} (never deleted):`, plan.undeclared);
 	printList(context, `Create in ${target.name}:`, keys(plan.create));
 	printList(context, `Update in ${target.name}:`, keys(plan.update));
+	return plan;
+}
+
+/** Writes `plan` to `target`. */
+async function writePlan(context: Context, target: EnvTarget, plan: SyncPlan): Promise<void> {
+	if (plan.create.length > 0) {
+		await target.create(context.plugins, plan.create);
+		context.print(`Created ${plan.create.length}.`);
+	}
+
+	if (plan.update.length === 0) {
+		return;
+	}
+
+	await target.update(context.plugins, plan.update);
+	context.print(`Updated ${plan.update.length}.`);
+}
+
+/** The variables `deploy` writes to an environment's `envTo` right before its deploy commands. */
+export interface DeploySync {
+	readonly key: string;
+	readonly plan: SyncPlan;
+	readonly target: EnvTarget;
+}
+
+/**
+ * What `deploy` does for each environment it ships that has an `envFrom`
+ * source, before anything changes: the same as `env check`, so a missing
+ * required value (or a locked 1Password) stops it now, and with `envTo`,
+ * what the sync will write, so every value is read in the first seconds.
+ * Returns that sync, or null without `envTo`.
+ */
+export async function prepareForDeploy(context: Context, config: ShipConfig, key: string): Promise<DeploySync | null> {
+	const env = pickEnv(config, [key], 'env check <env>');
+	context.print(`\n==> Every required variable of ${key} in ${env.source.describe()}?`);
+	let read: Awaited<ReturnType<typeof readValues>>;
+	try {
+		read = await readValues(context, env);
+	} catch (error) {
+		throw new CommandError(`Stopped before anything changed: ${errorText(error)}`, { cause: error });
+	}
+
+	if (read.missingRequired) {
+		throw new CommandError(
+			`Stopped before anything changed: ${key} is missing required values in ${env.source.name} (above). Add them, or run \`owvy-ship env check ${key}\` to see the list again.`,
+		);
+	}
+
+	const { target } = env;
+	if (target === null) {
+		context.print(`${key}: every required value is in ${env.source.name}.`);
+		return null;
+	}
+
+	try {
+		return { key, plan: await planWrites(context, env, target, read), target };
+	} catch (error) {
+		throw new CommandError(`Stopped before anything changed: ${errorText(error)}`, { cause: error });
+	}
+}
+
+/** Writes what `prepareForDeploy` planned. */
+export async function syncForDeploy(context: Context, planned: DeploySync): Promise<void> {
+	context.print(`\n==> Variables of ${planned.key} to ${planned.target.name}`);
+	if (planned.plan.create.length + planned.plan.update.length === 0) {
+		context.print('Nothing to change.');
+		return;
+	}
+
+	await writePlan(context, planned.target, planned.plan);
+}
+
+/** `env sync <env> [--yes]`: creates and updates the target's variables from the source, after asking. */
+async function runSync(context: Context, env: EnvContext, yes: boolean): Promise<void> {
+	const { target } = env;
+	if (target === null) {
+		throw new CommandError(
+			`${env.key} has nowhere to sync to. Set ship.environments.${env.key}.envTo in owvy.config.ts, such as vercel({ environment }).`,
+		);
+	}
+
+	const plan = await planWrites(context, env, target, await readValues(context, env));
 	if (plan.create.length + plan.update.length === 0) {
 		context.print('\nNothing to change.');
 		return;
@@ -129,16 +192,7 @@ async function sync(context: Context, env: EnvContext, yes: boolean): Promise<vo
 		throw new CommandError('Stopped. Nothing was changed.');
 	}
 
-	if (plan.create.length > 0) {
-		await target.create(context.plugins, plan.create);
-		context.print(`Created ${plan.create.length}.`);
-	}
-
-	if (plan.update.length > 0) {
-		await target.update(context.plugins, plan.update);
-		context.print(`Updated ${plan.update.length}.`);
-	}
-
+	await writePlan(context, target, plan);
 	context.print('Redeploy for the new values to take effect.');
 }
 
@@ -186,7 +240,7 @@ export async function envCommand(context: Context, commandArguments: readonly st
 
 		case 'sync': {
 			const { flags, positional } = parseArguments(rest, { switches: ['--yes'] });
-			await sync(
+			await runSync(
 				context,
 				pickEnv(await context.loadConfig(), positional, 'env sync <env> [--yes]'),
 				flags.has('--yes'),

@@ -119,6 +119,8 @@ async function readProject(options: VercelOptions, rootDirectory: string): Promi
  */
 export function vercel(options: VercelOptions): EnvTarget {
 	const target = options.environment;
+	// Read once: a deploy lists the variables early and writes them after the long checks, when 1Password may be locked again.
+	let token: Promise<string> | undefined;
 
 	const callVercel = async (
 		context: PluginContext,
@@ -127,7 +129,8 @@ export function vercel(options: VercelOptions): EnvTarget {
 		body?: unknown,
 	): Promise<unknown> => {
 		const project = await readProject(options, context.rootDirectory);
-		const token = await context.readSecret(options.token ?? 'env:VERCEL_TOKEN');
+		token ??= context.readSecret(options.token ?? 'env:VERCEL_TOKEN');
+		const bearer = await token;
 		const version = method === 'PATCH' ? 'v9' : 'v10';
 		const url = new URL(
 			`https://api.vercel.com/${version}/projects/${encodeURIComponent(project.projectId)}/env${suffix}`,
@@ -142,7 +145,7 @@ export function vercel(options: VercelOptions): EnvTarget {
 			url,
 			{
 				...(body !== undefined && { body: JSON.stringify(body) }),
-				headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+				headers: { Authorization: `Bearer ${bearer}`, 'Content-Type': 'application/json' },
 				method,
 			},
 			{ idempotent: method !== 'POST' },

@@ -12,6 +12,8 @@ export interface VariableOptions {
 	readonly required?: boolean | readonly string[];
 	/** `false` for values that may be shown, such as public keys. Default `true`. */
 	readonly secret?: boolean;
+	/** `false` keeps it out of `envTo`, for a value only deploy commands read, such as a migration URL. Default `true`. */
+	readonly sync?: boolean;
 }
 
 /** A declared variable, as `ship.envVariables` has it. */
@@ -20,6 +22,7 @@ export interface DeclaredVariable {
 	readonly note: string | null;
 	readonly required: boolean | readonly string[];
 	readonly secret: boolean;
+	readonly sync: boolean;
 }
 
 const hasFunctions = (value: unknown, names: readonly string[]): boolean =>
@@ -36,7 +39,7 @@ const environmentList = z.array(text());
 const requiredSchema = z._default(z.union([z.boolean(), environmentList], { error: trueFalseOrList }), false);
 
 const variableSchema = options(
-	{ note: optionalText(), required: requiredSchema, secret: flag(true) } satisfies Record<
+	{ note: optionalText(), required: requiredSchema, secret: flag(true), sync: flag(true) } satisfies Record<
 		keyof VariableOptions,
 		z.core.SomeType
 	>,

@@ -164,6 +164,13 @@ export function readEnvironments(
 			);
 		}
 
+		if (each.envTo !== null && each.envFrom === null) {
+			throw configProblem(
+				['environments', key, 'envTo'],
+				'needs envFrom: the variables it gets come from there, such as envFrom: onePassword({ ... })',
+			);
+		}
+
 		environments[key] = { ...each, name: each.url === null ? key : new URL(each.url).host };
 	}
 

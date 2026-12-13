@@ -126,7 +126,12 @@ describe('vercel', () => {
 		mkdirSync(path.join(root, '.vercel'));
 		writeFileSync(path.join(root, '.vercel', 'project.json'), JSON.stringify({ orgId: 'team_1', projectId: 'prj_1' }));
 		const requests: { body: unknown; method: string; url: string }[] = [];
+		let tokenReads = 0;
 		const context = pluginContext({
+			readSecret: async () => {
+				tokenReads += 1;
+				return 'vercel-token';
+			},
 			fetch: async (input, init) => {
 				const body = typeof init?.body === 'string' ? (JSON.parse(init.body) as unknown) : null;
 				requests.push({
@@ -157,6 +162,7 @@ describe('vercel', () => {
 			{ value: 'pk', variable: variable('PUBLIC', { secret: false }) },
 		]);
 		await target.update(context, [{ id: 'e1', value: 'y', variable: variable('A') }]);
+		expect(tokenReads).toBe(1);
 		expect(requests.slice(1)).toStrictEqual([
 			{
 				body: [
