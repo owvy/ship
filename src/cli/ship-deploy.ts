@@ -77,6 +77,12 @@ function deployChain(config: ShipConfig, key: string, site: Environment): [strin
 	const chain: [string, Environment][] = site.dependsOn.map((other) => [other, findEnvironment(config, other)]);
 	chain.push([key, site]);
 	for (const [name, each] of chain) {
+		if (each.disabled !== null) {
+			throw new CommandError(
+				`${each.name} is disabled (${each.disabled}). Remove ship.environments.${name}.disabled in owvy.config.ts to deploy it again.`,
+			);
+		}
+
 		if (each.deploy.length === 0) {
 			throw new CommandError(
 				`${each.name} has no deploy commands. Set ship.environments.${name}.deploy in owvy.config.ts.`,

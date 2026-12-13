@@ -29,6 +29,7 @@ describe('parseConfig', () => {
 						beforeDeploy: 'npm test',
 						confirmByTyping: true,
 						dependsOn: ['demo'],
+						disabled: 'Neon migration',
 						deploy: ['vercel env pull', { env: { DATABASE_URL: 'op://Acme/Live/url' }, run: 'prisma migrate deploy' }],
 						rollbackHint: 'vercel rollback',
 					},
@@ -42,6 +43,7 @@ describe('parseConfig', () => {
 			confirmByTyping: false,
 			dependsOn: [],
 			deploy: [{ env: {}, run: 'vercel deploy' }],
+			disabled: null,
 			env: null,
 			name: 'demo',
 			notify: false,
@@ -58,8 +60,15 @@ describe('parseConfig', () => {
 				{ env: {}, run: 'vercel env pull' },
 				{ env: { DATABASE_URL: 'op://Acme/Live/url' }, run: 'prisma migrate deploy' },
 			],
+			disabled: 'Neon migration',
 			rollbackHint: 'vercel rollback',
 		});
+		expect(parseConfig({ environments: { app: { disabled: true } } }, 'a/b').environments['app']?.disabled).toBe(
+			'no reason given',
+		);
+		expect(() => parseConfig({ environments: { app: { disabled: '' } } }, 'a/b')).toThrow(
+			'"ship.environments.app.disabled" must be true, false or the reason.',
+		);
 	});
 
 	it('reads overrides', () => {

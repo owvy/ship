@@ -39,6 +39,11 @@ export interface Environment {
 	readonly dependsOn: readonly string[];
 	/** The commands that deploy it, in order. Empty when it is deployed some other way. */
 	readonly deploy: readonly Step[];
+	/**
+	 * Why it can't be deployed for now, or null when it can. `deploy` refuses
+	 * it, and any environment that `dependsOn` it, and prints this reason.
+	 */
+	readonly disabled: string | null;
 	/** Where its environment variables are kept, such as `onePassword({ ... })`, or null. */
 	readonly env: EnvSource | null;
 	/** How people know it, such as `karamelo.app`. */
@@ -64,6 +69,8 @@ export interface EnvironmentOptions {
 	readonly confirmByTyping?: boolean;
 	readonly dependsOn?: readonly string[];
 	readonly deploy?: StepOption | readonly StepOption[] | null;
+	/** `true`, or better the reason, to stop deploys for now: `disabled: 'Neon migration until Friday'`. */
+	readonly disabled?: boolean | string;
 	/** Where its environment variables are kept, such as `onePassword({ vault, item })`. */
 	readonly env?: EnvSource;
 	readonly name?: string;
@@ -144,6 +151,7 @@ const environmentKeys = Object.keys({
 	confirmByTyping: true,
 	dependsOn: true,
 	deploy: true,
+	disabled: true,
 	env: true,
 	name: true,
 	notify: true,
@@ -151,6 +159,23 @@ const environmentKeys = Object.keys({
 	rollbackHint: true,
 	syncEnv: true,
 } satisfies Record<keyof EnvironmentOptions, true>);
+
+function readDisabled(source: Json, where: string): string | null {
+	const value = source['disabled'] ?? false;
+	if (value === false) {
+		return null;
+	}
+
+	if (value === true) {
+		return 'no reason given';
+	}
+
+	if (typeof value !== 'string' || value.trim() === '') {
+		throw new ConfigError(`${configFileName}: "ship.${where}.disabled" must be true, false or the reason.`);
+	}
+
+	return value;
+}
 
 function readEnvironment(key: string, source: Json): Environment {
 	const where = `environments.${key}`;
@@ -161,6 +186,7 @@ function readEnvironment(key: string, source: Json): Environment {
 		confirmByTyping: flag(source, 'confirmByTyping', where),
 		dependsOn: readDependsOn(source, where),
 		deploy: source['deploy'] === null ? [] : readSteps(source, 'deploy', where),
+		disabled: readDisabled(source, where),
 		env: plugin(source, 'env', where, isSource),
 		name: text(source, 'name', `${where}.name`, key),
 		notify: flag(source, 'notify', where),

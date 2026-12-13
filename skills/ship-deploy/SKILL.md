@@ -34,6 +34,7 @@ It refuses unless the checkout is a clean main branch that matches origin. Then,
 Nothing changes before step 4. When a command fails it posts one line saying so and stops.
 
 - It asks in the terminal. Pass `--yes` only after the person has said to deploy that environment in this conversation. An environment with `confirmByTyping` needs `--confirm <env>` instead: pass it only when the person named that exact environment.
+- An environment with `disabled` can't be deployed. Tell the person the reason it prints; don't remove `disabled` unless they ask.
 - A failed sign-in check or `preflight` usually means a sign-in expired (`vercel login`, unlocking 1Password): tell the person which one; don't sign in for them.
 - `beforeDeploy` can take a long time (a full test suite). Run the deploy in the foreground and let it finish; don't run those commands yourself first.
 - A failed `afterDeploy` means the environment is live with a problem. Tell the person at once and quote the `rollbackHint` it prints; don't roll back unless they say so.
