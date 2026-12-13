@@ -2,6 +2,8 @@
 export interface SignInCheck {
 	readonly command: string;
 	readonly fix: string;
+	/** How to install the CLI, for when the shell can't find it. */
+	readonly install: string;
 	readonly tool: string;
 }
 
@@ -9,12 +11,14 @@ const knownTools: readonly (SignInCheck & { readonly program: string })[] = [
 	{
 		command: 'vercel whoami',
 		fix: 'Run `vercel login`, then deploy again.',
+		install: 'npm install -g vercel',
 		tool: 'Vercel CLI',
 		program: 'vercel',
 	},
 	{
 		command: 'op vault list --format json > /dev/null',
 		fix: 'Unlock the 1Password app (or run `op signin`), then deploy again.',
+		install: 'brew install 1password-cli',
 		tool: '1Password CLI',
 		program: 'op',
 	},
@@ -32,7 +36,7 @@ export function signInChecks(commands: readonly string[]): SignInCheck[] {
 	const words = programsCalled(commands);
 	return knownTools
 		.filter(({ program }) => words.has(program))
-		.map(({ command, fix, tool }) => ({ command, fix, tool }));
+		.map(({ command, fix, install, tool }) => ({ command, fix, install, tool }));
 }
 
 const rootEntries = (ignoreFile: string): string[] =>
