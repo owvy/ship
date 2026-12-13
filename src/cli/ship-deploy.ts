@@ -2,6 +2,7 @@ import { type Environment, errorText, findEnvironment, type ShipConfig } from '.
 import { formatPendingReport } from '../deploy-tags.js';
 import { readSinceLastDeploy } from '../io.js';
 import { failureMessage } from '../release-post.js';
+import { signInChecks } from '../sign-ins.js';
 import { postLine, postRelease, type SlackClient } from '../slack.js';
 import { parseArguments } from './arguments.js';
 import { CommandError, type Context, repositoryUrl } from './context.js';
@@ -86,6 +87,19 @@ async function runBefore(context: Context, label: string, steps: readonly ReadyS
 	const failed = await runSteps(context, label, steps);
 	if (failed !== null) {
 		throw new CommandError(`Stopped before anything changed: \`${failed.run}\` exited with ${failed.code} (above).`);
+	}
+}
+
+/** Checks the sign-in of every CLI the commands call (Vercel, 1Password), so an expired one fails now, not after the checks. */
+async function checkSignIns(context: Context, chain: readonly [string, Environment][]): Promise<void> {
+	const commands = chain.flatMap(([, each]) =>
+		[...each.preflight, ...each.beforeDeploy, ...each.deploy, ...each.afterDeploy].map(({ run }) => run),
+	);
+	for (const check of signInChecks(commands)) {
+		context.print(`\n==> Signed in to the ${check.tool}?`);
+		if ((await context.runCommand(check.command)) !== 0) {
+			throw new CommandError(`Stopped before anything changed: the ${check.tool} isn't signed in. ${check.fix}`);
+		}
 	}
 }
 
@@ -189,6 +203,7 @@ export async function deploy(context: Context, commandArguments: readonly string
 		formatPendingReport(await readSinceLastDeploy(context.git, config, { head: 'HEAD', site: key }), site.name),
 	);
 	const head = await context.git('rev-parse', 'HEAD');
+	await checkSignIns(context, chain);
 	const preflight = uniqueSteps(chain.flatMap(([, each]) => each.preflight));
 	await runBefore(context, 'Preflight', await readySteps(preflight));
 	const checks = await readySteps(uniqueSteps(chain.flatMap(([, each]) => each.beforeDeploy)));

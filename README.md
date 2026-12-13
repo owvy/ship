@@ -46,7 +46,6 @@ export default defineConfig({
       production: {
         name: 'acme.app',
         dependsOn: ['demo'],
-        preflight: ['vercel whoami'],
         beforeDeploy: ['npm run ci', 'npm run test:mutation'],
         deploy: [
           'npm run env:sync -- production',
@@ -75,17 +74,17 @@ The GitHub repository is read from the `origin` remote (or `GITHUB_REPOSITORY` i
 
 **Environments** are where the app deploys, keyed by the name you type: `npx owvy-ship deploy production`.
 
-| Option            | What it does                                                                                                                | Default               |
-| ----------------- | --------------------------------------------------------------------------------------------------------------------------- | --------------------- |
-| `name`            | How people know it, in messages and the Slack post.                                                                         | the key               |
-| `dependsOn`       | Environments deployed first with the same commit, such as a demo before production.                                         | none                  |
-| `preflight`       | Quick commands that must pass first, such as `vercel whoami`, so an expired sign-in fails in seconds, not after the checks. | none                  |
-| `beforeDeploy`    | Commands that must pass before anything changes, such as the full test suite. They run after the question.                  | none                  |
-| `deploy`          | The commands that deploy it, in order.                                                                                      | none (can't `deploy`) |
-| `afterDeploy`     | Commands that check the live environment, such as read-only smoke tests. A failure can't undo the deploy.                   | none                  |
-| `rollbackHint`    | The command shown (never run) when `afterDeploy` fails.                                                                     | none                  |
-| `confirmByTyping` | Ask the person to type the environment's key instead of answering yes.                                                      | `false`               |
-| `notify`          | Post each deploy to the channels in `ship.notify`.                                                                          | `false`               |
+| Option            | What it does                                                                                                       | Default               |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------ | --------------------- |
+| `name`            | How people know it, in messages and the Slack post.                                                                | the key               |
+| `dependsOn`       | Environments deployed first with the same commit, such as a demo before production.                                | none                  |
+| `preflight`       | Your own quick checks that must pass first. Vercel and 1Password sign-ins are already checked for you (see below). | none                  |
+| `beforeDeploy`    | Commands that must pass before anything changes, such as the full test suite. They run after the question.         | none                  |
+| `deploy`          | The commands that deploy it, in order.                                                                             | none (can't `deploy`) |
+| `afterDeploy`     | Commands that check the live environment, such as read-only smoke tests. A failure can't undo the deploy.          | none                  |
+| `rollbackHint`    | The command shown (never run) when `afterDeploy` fails.                                                            | none                  |
+| `confirmByTyping` | Ask the person to type the environment's key instead of answering yes.                                             | `false`               |
+| `notify`          | Post each deploy to the channels in `ship.notify`.                                                                 | `false`               |
 
 Each command is a string, or `{ run, env }` to give that command its own environment variables. An `env` value starting with `op://`, `env:` or `cmd:` is a secret, read before anything changes and never printed.
 
@@ -146,7 +145,7 @@ npx owvy-ship deploy <env>   # check, deploy, record, verify and post
 
 `deploy` refuses unless the checkout is a clean main branch that matches origin, then shows what ships and:
 
-1. runs `preflight` (quick sign-in checks such as `vercel whoami`) and reads every secret the commands need, and stops if one fails;
+1. checks the sign-ins of the CLIs your commands use (`vercel whoami` when a command calls `vercel`, `op vault list` when one calls `op`), runs `preflight`, and reads every secret the commands need, and stops if one fails, so an expired login fails in seconds, not after the tests;
 2. asks (`--yes` answers it; with `confirmByTyping` the key must be typed, or passed as `--confirm <env>`);
 3. runs `beforeDeploy` of the environment and of its `dependsOn`, and stops if one fails or the checkout changed while they ran;
 4. deploys each `dependsOn` environment, then this one: each `deploy` command in order, then a `deploy/<env>/<time>` tag;
