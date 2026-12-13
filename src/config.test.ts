@@ -9,6 +9,7 @@ describe('parseConfig', () => {
 			migrations: null,
 			releaseNote: { maxBulletLength: 100, maxBullets: 3, maxHeadlineLength: 60 },
 			repository: 'acme/app',
+			screenshots: { baseUrl: 'http://localhost:3000', chromiumPath: null, hosts: {}, loadingSelector: null },
 			sites: {},
 			slack: { channel: '#release', token: 'env:SLACK_BOT_TOKEN' },
 		});
@@ -19,14 +20,14 @@ describe('parseConfig', () => {
 			changelog: { maxBullets: 3 },
 			migrations: 'prisma/migrations/*/migration.sql',
 			repository: 'acme/other',
-			sites: { app: { announce: true, name: 'acme.app' }, demo: {} },
+			sites: { app: { announce: true, name: 'acme.app' }, demo: { deploy: 'npm run deploy -- demo' } },
 			slack: { channel: '#ship', token: 'op://Acme/Slack/TOKEN' },
 		});
 		expect(config.changelog.maxBullets).toBe(3);
 		expect(config.repository).toBe('acme/other');
 		expect(config.sites).toStrictEqual({
-			app: { announce: true, name: 'acme.app' },
-			demo: { announce: false, name: 'demo' },
+			app: { announce: true, deploy: null, name: 'acme.app' },
+			demo: { announce: false, deploy: 'npm run deploy -- demo', name: 'demo' },
 		});
 		expect(config.slack).toStrictEqual({ channel: '#ship', token: 'op://Acme/Slack/TOKEN' });
 	});

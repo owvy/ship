@@ -34,7 +34,7 @@
   },
   "files": [
     "dist",
-    "skill",
+    "skills",
     "templates",
     "README.md",
     "CHANGELOG.md",
@@ -63,5 +63,13 @@
     "typescript": "~6.0.0",
     "vitest": "^5.1.0"
   },
-  "prettier": "@owvy/config/prettier"
+  "prettier": "@owvy/config/prettier",
+  "peerDependencies": {
+    "playwright": ">=1.40.0"
+  },
+  "peerDependenciesMeta": {
+    "playwright": {
+      "optional": true
+    }
+  }
 }

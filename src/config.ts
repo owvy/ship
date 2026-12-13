@@ -6,8 +6,25 @@ import { pathToFileURL } from 'node:url';
 export interface Site {
 	/** Whether a deploy of this site posts to Slack. */
 	readonly announce: boolean;
+	/**
+	 * Shell command that deploys this site, run by `owvy-ship deploy`, such
+	 * as `npm run deploy -- app`. Null when the site is deployed some other way.
+	 */
+	readonly deploy: string | null;
 	/** How people know it, such as `karamelo.app`. */
 	readonly name: string;
+}
+
+/** Where `owvy-ship screenshot` opens pages. */
+export interface ScreenshotSettings {
+	/** Base URL of the app running locally. */
+	readonly baseUrl: string;
+	/** Chromium to use instead of Playwright's own, or null. */
+	readonly chromiumPath: string | null;
+	/** Other base URLs by name, for apps with several hosts (`--host staff`). */
+	readonly hosts: Readonly<Record<string, string>>;
+	/** A CSS selector for loading placeholders; the shot waits until none is left. */
+	readonly loadingSelector: string | null;
 }
 
 /** The `ship` settings of `owvy.config.ts`, with defaults filled in. */
@@ -37,6 +54,7 @@ export interface ShipConfig {
 	};
 	/** `owner/name` on GitHub. */
 	readonly repository: string;
+	readonly screenshots: ScreenshotSettings;
 	readonly sites: Readonly<Record<string, Site>>;
 	readonly slack: {
 		/** Channel the release bot posts to; the bot must be a member. */
@@ -58,6 +76,7 @@ export interface ShipOptions {
 	readonly releaseNote?: Partial<ShipConfig['releaseNote']>;
 	/** `owner/name` on GitHub; read from the `origin` remote when left out. */
 	readonly repository?: string;
+	readonly screenshots?: Partial<ScreenshotSettings>;
 	readonly sites?: Readonly<Record<string, Partial<Site>>>;
 	readonly slack?: Partial<ShipConfig['slack']>;
 }
@@ -130,6 +149,31 @@ function count(source: Json, key: string, where: string, fallback: number): numb
 	return value;
 }
 
+function optionalText(source: Json, key: string, where: string): string | null {
+	const value = source[key] ?? null;
+	if (value !== null && (typeof value !== 'string' || value.trim() === '')) {
+		throw new ConfigError(`${configFileName}: "ship.${where}" must be a non-empty string or null.`);
+	}
+
+	return value;
+}
+
+function readScreenshots(source: Json): ScreenshotSettings {
+	const screenshots = section(source, 'screenshots');
+	const hosts: Record<string, string> = {};
+	const entries = Object.entries(section(screenshots, 'hosts'));
+	for (const [name, value] of entries) {
+		hosts[name] = text({ value }, 'value', `screenshots.hosts.${name}`, '');
+	}
+
+	return {
+		baseUrl: text(screenshots, 'baseUrl', 'screenshots.baseUrl', 'http://localhost:3000'),
+		chromiumPath: optionalText(screenshots, 'chromiumPath', 'screenshots.chromiumPath'),
+		hosts,
+		loadingSelector: optionalText(screenshots, 'loadingSelector', 'screenshots.loadingSelector'),
+	};
+}
+
 function readSites(source: Json): Record<string, Site> {
 	const sites: Record<string, Site> = {};
 	const entries = Object.entries(section(source, 'sites'));
@@ -144,7 +188,11 @@ function readSites(source: Json): Record<string, Site> {
 			throw new ConfigError(`${configFileName}: "ship.sites.${key}.announce" must be true or false.`);
 		}
 
-		sites[key] = { announce, name: text(site, 'name', `sites.${key}.name`, key) };
+		sites[key] = {
+			announce,
+			deploy: optionalText(site, 'deploy', `sites.${key}.deploy`),
+			name: text(site, 'name', `sites.${key}.name`, key),
+		};
 	}
 
 	return sites;
@@ -207,6 +255,7 @@ export function parseConfig(source: unknown, repository = '-'): ShipConfig {
 			),
 		},
 		repository: named,
+		screenshots: readScreenshots(source),
 		sites: readSites(source),
 		slack: { channel: text(slack, 'channel', 'slack.channel', defaults.slack.channel), token },
 	};

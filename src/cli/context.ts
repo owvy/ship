@@ -1,7 +1,9 @@
+import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline/promises';
 
 import { loadConfig, type ShipConfig } from '../config.js';
 import { createGit, type Git } from '../io.js';
+import { type LaunchBrowser, launchChromium } from './browser.js';
 
 /** What a command may use; tests pass their own. */
 export interface Context {
@@ -9,12 +11,15 @@ export interface Context {
 	readonly confirm: (question: string) => Promise<boolean>;
 	readonly error: (text: string) => void;
 	readonly git: Git;
+	readonly launchBrowser: LaunchBrowser;
 	readonly loadConfig: () => Promise<ShipConfig>;
 	readonly now: () => Date;
 	/** Where this package is installed, for its skill and templates. */
 	readonly packageRoot: string;
 	readonly print: (text: string) => void;
 	readonly rootDirectory: string;
+	/** Runs a shell command in the repository with this terminal; resolves to its exit code. */
+	readonly runCommand: (command: string) => Promise<number>;
 }
 
 /** Thrown for a failure whose message says everything; the CLI prints it and exits 1. */
@@ -42,11 +47,20 @@ export function processContext(rootDirectory: string, packageRoot: string): Cont
 		confirm: confirmInTerminal,
 		error: (text) => process.stderr.write(`${text}\n`),
 		git,
+		launchBrowser: launchChromium,
 		loadConfig: async () => loadConfig(rootDirectory, async () => git('remote', 'get-url', 'origin')),
 		now: () => new Date(),
 		packageRoot,
 		print: (text) => process.stdout.write(`${text}\n`),
 		rootDirectory,
+		runCommand: async (command) =>
+			new Promise((resolve, reject) => {
+				const child = spawn(command, { cwd: rootDirectory, shell: true, stdio: 'inherit' });
+				child.on('error', reject);
+				child.on('exit', (code, signal) => {
+					resolve(code ?? (signal === null ? 1 : 128));
+				});
+			}),
 	};
 }
 

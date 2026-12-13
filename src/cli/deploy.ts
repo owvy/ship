@@ -3,42 +3,11 @@ import { deployTagName, deployTagPrefix, formatPendingReport, latestDeployTag } 
 import { readSecret, readShipped, readSinceLastDeploy } from '../io.js';
 import { failureMessage, formatReleasePreview, type ReleasePost, releasePost } from '../release-post.js';
 import { postLine, postRelease, type SlackClient } from '../slack.js';
+import { parseArguments } from './arguments.js';
 import { CommandError, type Context, repositoryUrl } from './context.js';
 
-/** Flags and the arguments left once they are taken out. */
-interface Parsed {
-	readonly flags: ReadonlySet<string>;
-	readonly positional: readonly string[];
-	readonly values: ReadonlyMap<string, string>;
-}
-
-/** Splits `--flag`, `--name value` and positional arguments; `valued` lists the flags that take a value. */
-function parseArguments(commandArguments: readonly string[], valued: readonly string[] = []): Parsed {
-	const flags = new Set<string>();
-	const values = new Map<string, string>();
-	const positional: string[] = [];
-	for (let index = 0; index < commandArguments.length; index += 1) {
-		const argument = commandArguments[index] ?? '';
-		if (!argument.startsWith('--')) {
-			positional.push(argument);
-		} else if (valued.includes(argument)) {
-			const value = commandArguments[index + 1];
-			if (value === undefined) {
-				throw new CommandError(`${argument} needs a value.`);
-			}
-
-			values.set(argument, value);
-			index += 1;
-		} else {
-			flags.add(argument);
-		}
-	}
-
-	return { flags, positional, values };
-}
-
 /** The site named first in `positional`, or the only one configured. */
-function pickSite(config: ShipConfig, positional: readonly string[]): { key: string; site: Site } {
+export function pickSite(config: ShipConfig, positional: readonly string[]): { key: string; site: Site } {
 	const [named] = positional;
 	const keys = Object.keys(config.sites);
 	const key = named ?? (keys.length === 1 ? keys[0] : undefined);
@@ -91,18 +60,29 @@ export async function record(context: Context, commandArguments: readonly string
 	const { positional } = parseArguments(commandArguments);
 	const config = await context.loadConfig();
 	const { key, site } = pickSite(config, positional);
-	const sha = await context.git('rev-parse', `${positional[1] ?? 'HEAD'}^0`);
+	await recordDeploy(context, key, site, await context.git('rev-parse', `${positional[1] ?? 'HEAD'}^0`));
+}
+
+/** Tags `sha` as deployed to `site` and pushes the tag; resolves to the tag. */
+export async function recordDeploy(context: Context, key: string, site: Site, sha: string): Promise<string> {
 	const tag = deployTagName(key, context.now());
 	await context.git('tag', '--annotate', '--message', `Deployed to ${site.name}`, tag, sha);
 	await context.git('push', '--quiet', 'origin', tag);
 	context.print(`Recorded the deploy of ${site.name} as ${tag}.`);
+	return tag;
 }
 
-async function slackClient(config: ShipConfig): Promise<SlackClient> {
+/** Slack, with the bot token read from where the config says. */
+export async function slackClient(config: ShipConfig): Promise<SlackClient> {
 	return { channel: config.slack.channel, token: await readSecret(config.slack.token) };
 }
 
-async function lastDeployPost(context: Context, config: ShipConfig, key: string, site: Site): Promise<ReleasePost> {
+export async function lastDeployPost(
+	context: Context,
+	config: ShipConfig,
+	key: string,
+	site: Site,
+): Promise<ReleasePost> {
 	const prefix = deployTagPrefix(key);
 	await context.git('fetch', '--quiet', 'origin', `+refs/tags/${prefix}*:refs/tags/${prefix}*`);
 	const last = latestDeployTag((await context.git('tag', '--list', `${prefix}*`)).split('\n'), key);

@@ -21,6 +21,7 @@ export {
 	type OwvyConfig,
 	parseConfig,
 	repositoryFromRemote,
+	type ScreenshotSettings,
 	type ShipConfig,
 	type ShipOptions,
 	type Site,
@@ -66,4 +67,5 @@ export {
 	type ShippedPullRequest,
 	slackText,
 } from './release-post.js';
+export { isViewportName, screenshotFileName, screenshotUrl, type ViewportName, viewports } from './screenshot.js';
 export { postLine, postRelease, type SlackClient } from './slack.js';

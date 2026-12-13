@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
+import type { Browser } from './browser.js';
 import type { Context } from './context.js';
 
 import { loadConfig } from '../config.js';
@@ -12,6 +13,20 @@ import { main } from './main.js';
 
 const packageRoot = path.resolve(import.meta.dirname, '../..');
 const repo = { root: '' };
+const commands: string[] = [];
+const visited: { scale: number; url: string; viewport: { height: number; width: number } }[] = [];
+const fakeBrowser: Browser = {
+	close: async () => {},
+	newPage: async ({ deviceScaleFactor, viewport }) => ({
+		goto: async (url) => {
+			visited.push({ scale: deviceScaleFactor, url, viewport });
+			return url.includes('missing') ? { ok: () => false, status: () => 404 } : { ok: () => true, status: () => 200 };
+		},
+		locator: () => ({ first: () => ({ waitFor: async () => {} }) }),
+		// A sharp shot is over the 1 MB limit, so the command retakes it at normal density.
+		screenshot: async () => new Uint8Array(deviceScaleFactor === 2 ? 1_500_000 : 1000),
+	}),
+};
 
 function sh(...gitArguments: string[]): string {
 	return execFileSync('git', gitArguments, { cwd: repo.root, encoding: 'utf8' }).trim();
@@ -38,6 +53,7 @@ function context(): Context & { errors: string[]; output: string[] } {
 		},
 		errors,
 		git,
+		launchBrowser: async () => fakeBrowser,
 		loadConfig: async () => loadConfig(repo.root, async () => git('remote', 'get-url', 'origin')),
 		now: () => new Date('2026-12-13T10:20:30Z'),
 		output,
@@ -46,6 +62,10 @@ function context(): Context & { errors: string[]; output: string[] } {
 			output.push(text);
 		},
 		rootDirectory: repo.root,
+		runCommand: async (command) => {
+			commands.push(command);
+			return command.includes('fail') ? 3 : 0;
+		},
 	};
 }
 
@@ -61,7 +81,7 @@ beforeEach(() => {
 		'owvy.config.ts',
 		[
 			'const config: { ship: Record<string, unknown> } = {',
-			"\tship: { repository: 'acme/app', sites: { app: { name: 'acme.app', announce: true } } },",
+			"\tship: { repository: 'acme/app', sites: { app: { name: 'acme.app', announce: true, deploy: 'echo deploy' }, bad: { deploy: 'fail' } } },",
 			'};',
 			'export default config;',
 			'',
@@ -72,6 +92,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+	commands.length = 0;
+	visited.length = 0;
 	rmSync(path.dirname(repo.root), { force: true, recursive: true });
 });
 
@@ -91,7 +113,7 @@ describe('owvy-ship', () => {
 	it('sets a repository up without overwriting anything', async () => {
 		rmSync(path.join(repo.root, 'owvy.config.ts'));
 		const run = context();
-		expect(await main(['init'], run)).toBe(0);
+		expect([await main(['init'], run), ...run.errors]).toStrictEqual([0]);
 		expect(readFileSync(path.join(repo.root, 'owvy.config.ts'), 'utf8')).toContain('defineConfig({');
 		expect(readFileSync(path.join(repo.root, 'changelog/HISTORY.md'), 'utf8')).toContain('<!-- changelog:entries -->');
 		expect(existsSync(path.join(repo.root, '.claude/skills/release-notes/SKILL.md'))).toBe(true);
@@ -120,7 +142,7 @@ describe('owvy-ship', () => {
 
 	it('records deploys and reports what merged since', async () => {
 		const run = context();
-		expect(await main(['pending'], run)).toBe(0);
+		expect(await main(['pending', 'app'], run)).toBe(0);
 		expect(run.output.at(-1)).toContain('No deploy of acme.app is recorded yet.');
 
 		expect(await main(['record', 'app'], run)).toBe(0);
@@ -146,5 +168,67 @@ describe('owvy-ship', () => {
 		await main(['record', 'app'], run);
 		expect(await main(['announce', 'app'], run)).toBe(0);
 		expect(run.output.at(-1)).toBe('Not posted. (Pass --yes to post without asking.)');
+	});
+
+	it('saves a release screenshot, smaller when the sharp one is too big', async () => {
+		const run = context();
+		expect(await main(['screenshot', '7', '/dashboard/calendar', '--size', 'tablet'], run)).toBe(0);
+		expect(visited).toStrictEqual([
+			{ scale: 2, url: 'http://localhost:3000/dashboard/calendar', viewport: { height: 1024, width: 1180 } },
+			{ scale: 1, url: 'http://localhost:3000/dashboard/calendar', viewport: { height: 1024, width: 1180 } },
+		]);
+		expect(readFileSync(path.join(repo.root, 'changelog/media/7/dashboard-calendar-tablet.png'))).toHaveLength(1000);
+
+		expect(await main(['screenshot', '7', '/missing'], run)).toBe(1);
+		expect(run.errors.at(-1)).toBe('http://localhost:3000/missing answered 404. Is the app running?');
+		expect(await main(['screenshot', '7', '/x', '--host', 'staff'], run)).toBe(1);
+		expect(run.errors.at(-1)).toContain('No hosts in owvy.config.ts');
+	});
+
+	it('refuses a fourth picture', async () => {
+		for (const name of ['a.png', 'b.png', 'c.png']) {
+			write(`changelog/media/7/${name}`, 'x');
+		}
+
+		const run = context();
+		expect(await main(['screenshot', '7', '/'], run)).toBe(1);
+		expect(run.errors.at(-1)).toContain('already has 3 pictures');
+		expect(await main(['screenshot', '7', '/', '--name', 'a.png'], run)).toBe(0);
+	});
+
+	it('deploys a clean main, records it, and stops on a failed command', async () => {
+		const run = context();
+		write('dirty.txt', 'x');
+		expect(await main(['deploy', 'app', '--yes'], run)).toBe(1);
+		expect(run.errors.at(-1)).toBe('Commit or stash your changes first.');
+		rmSync(path.join(repo.root, 'dirty.txt'));
+
+		expect(await main(['deploy', 'app'], run)).toBe(1);
+		expect(run.errors.at(-1)).toBe('Stopped. Nothing was changed.');
+		expect(commands).toStrictEqual([]);
+
+		expect(await main(['deploy', 'app', '--yes'], run)).toBe(0);
+		expect(commands).toStrictEqual(['echo deploy']);
+		expect(sh('tag', '--list', 'deploy/app/*')).toBe('deploy/app/2026-12-13-102030');
+		expect(run.errors.join('\n')).toContain('No #release post this time: SLACK_BOT_TOKEN is not set.');
+
+		expect(await main(['deploy', 'bad', '--yes'], run)).toBe(1);
+		expect(run.errors.at(-1)).toContain('`fail` exited with 3.');
+		expect(sh('tag', '--list', 'deploy/bad/*')).toBe('');
+	});
+
+	it('installs the agent skills, and updates them on request', async () => {
+		mkdirSync(path.join(repo.root, '.agents/skills'), { recursive: true });
+		const run = context();
+		expect(await main(['skills'], run)).toBe(0);
+		for (const folder of ['.claude', '.agents']) {
+			for (const skill of ['release-notes', 'release-screenshots', 'ship-deploy']) {
+				expect(existsSync(path.join(repo.root, folder, 'skills', skill, 'SKILL.md'))).toBe(true);
+			}
+		}
+
+		write('.claude/skills/ship-deploy/SKILL.md', 'old');
+		expect(await main(['skills'], run)).toBe(0);
+		expect(run.output).toContain('  updated  .claude/skills/ship-deploy/SKILL.md');
 	});
 });

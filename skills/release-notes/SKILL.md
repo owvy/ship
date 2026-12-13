@@ -34,7 +34,7 @@ Save, in `changelog/media/<number>/`:
 - See today's appointments
 ```
 
-Take screenshots of the app running locally on demo or seeded data, never on production or with a real customer's data. Look at each screenshot before saving it. Keep them few and small: they are committed with the pull request.
+Take them with `npx owvy-ship screenshot <number> <path>` on the app running locally with demo or seeded data, never on production or with a real customer's data (the `release-screenshots` skill has the steps). Look at each one before committing it. Keep them few and small: they are committed with the pull request.
 
 A pull request that changes nothing on screen saves no media.
 

@@ -1,14 +1,12 @@
 import { existsSync } from 'node:fs';
-import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 import type { Context } from './context.js';
 
 import { emptyHistory, historyPath } from '../changelog.js';
 import { configFileName, readOrEmpty, repositoryFromRemote } from '../config.js';
-
-/** Where `init` puts the Claude skill, relative to the repository. */
-const skillPath = '.claude/skills/release-notes/SKILL.md';
+import { installSkills } from './skills.js';
 
 async function writeNew(context: Context, relative: string, content: Buffer | string): Promise<void> {
 	const target = path.join(context.rootDirectory, relative);
@@ -30,16 +28,17 @@ export default defineConfig({
 	ship: {
 		repository: '${repository}',
 		sites: {
-			production: { name: 'example.com', announce: true },
+			production: { name: 'example.com', announce: true, deploy: 'npm run deploy' },
 		},
 		slack: { channel: '#release', token: 'env:SLACK_BOT_TOKEN' },
+		screenshots: { baseUrl: 'http://localhost:3000' },
 	},
 });
 `;
 }
 
 /**
- * `init`: adds owvy.config.ts, the changelog folder and the Claude skill
+ * `init`: adds owvy.config.ts, the changelog folder and the agent skills
  * to a repository, leaving any that exist alone.
  */
 export async function init(context: Context): Promise<void> {
@@ -50,20 +49,12 @@ export async function init(context: Context): Promise<void> {
 	await writeNew(context, historyPath('changelog'), emptyHistory());
 	await writeNew(context, 'changelog/pending/.gitkeep', '');
 	await writeNew(context, 'changelog/README.md', await readFile(path.join(context.packageRoot, 'templates/README.md')));
-	const skill = path.join(context.rootDirectory, skillPath);
-	if (existsSync(skill)) {
-		context.print(`  kept     ${skillPath}`);
-	} else {
-		await mkdir(path.dirname(skill), { recursive: true });
-		await copyFile(path.join(context.packageRoot, 'skill/SKILL.md'), skill);
-		context.print(`  created  ${skillPath}`);
-	}
-
+	await installSkills(context, { overwrite: false });
 	context.print(
 		[
 			'',
-			`Next: name your sites in ${configFileName}, then add the changelog workflow and a`,
-			'`changelog check` step to CI (see the @owvy/ship README).',
+			`Next: name your sites and their deploy commands in ${configFileName}, then add`,
+			'the changelog workflow to CI (see the @owvy/ship README).',
 		].join('\n'),
 	);
 }
