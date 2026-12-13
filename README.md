@@ -202,16 +202,15 @@ Every variable the source holds is synced, as a secret. Add `envVariables` only 
 envVariables: {
   APP_SECRET_KEY: { required: true, note: 'Never change it: stored tokens are encrypted with it.' },
   NEXT_PUBLIC_POSTHOG_TOKEN: { secret: false },
-  RESEND_WEBHOOK_SECRET: { only: ['production'], required: ['production'] },
+  RESEND_API_KEY: { required: ['production'] }, // missing on preview is fine
 },
 ```
 
-| Variable option | What it does                                                                  | Default     |
-| --------------- | ----------------------------------------------------------------------------- | ----------- |
-| `required`      | `true`: every environment needs it. A list: only those environments do.       | `false`     |
-| `only`          | The environments that get it.                                                 | all of them |
-| `secret`        | `false` for values that may be shown, such as public keys.                    | `true`      |
-| `note`          | Why it exists or how to handle it; Vercel keeps it as the variable's comment. | none        |
+| Variable option | What it does                                                                                                  | Default |
+| --------------- | ------------------------------------------------------------------------------------------------------------- | ------- |
+| `required`      | `true`: every environment needs it. A list, such as `['production']`: only those do; elsewhere it's optional. | `false` |
+| `secret`        | `false` for values that may be shown, such as public keys.                                                    | `true`  |
+| `note`          | Why it exists or how to handle it; Vercel keeps it as the variable's comment.                                 | none    |
 
 ```sh
 npx owvy-ship env check production   # fails when a required value is missing (a good beforeDeploy)

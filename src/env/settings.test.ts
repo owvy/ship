@@ -16,16 +16,17 @@ describe('env plugins and envVariables', () => {
 				envVariables: {
 					APP_KEY: { note: 'Never change it.', required: true },
 					PUBLIC_ID: { secret: false },
-					WEBHOOK_SECRET: { only: ['production'], required: ['production'] },
+					WEBHOOK_SECRET: { required: ['production'] },
 				},
 			},
 			'a/b',
 		);
 		expect(config.environments['production']?.env).toBe(source);
 		expect(config.environments['production']?.syncEnv).toBe(target);
-		expect(variablesFor(config.envVariables, 'demo', ['ZETA', 'APP_KEY', 'WEBHOOK_SECRET', 'ALPHA'])).toStrictEqual([
+		expect(variablesFor(config.envVariables, 'demo', ['ZETA', 'APP_KEY', 'ALPHA'])).toStrictEqual([
 			{ key: 'APP_KEY', note: 'Never change it.', required: true, secret: true },
 			{ key: 'PUBLIC_ID', note: null, required: false, secret: false },
+			{ key: 'WEBHOOK_SECRET', note: null, required: false, secret: true },
 			{ key: 'ALPHA', note: null, required: false, secret: true },
 			{ key: 'ZETA', note: null, required: false, secret: true },
 		]);
@@ -45,8 +46,8 @@ describe('env plugins and envVariables', () => {
 			'"ship.environments.app.syncEnv" must be a plugin, such as vercel({ ... }).',
 		);
 		expect(() => parseConfig({ envVariables: { 'A-B': {} } }, 'a/b')).toThrow('invalid variable name "A-B"');
-		expect(() => parseConfig({ envVariables: { A: { only: 'app' } } }, 'a/b')).toThrow(
-			'"ship.envVariables.A.only" must be a list of names.',
+		expect(() => parseConfig({ envVariables: { A: { required: 'app' } } }, 'a/b')).toThrow(
+			'"ship.envVariables.A.required" must be a list of names.',
 		);
 	});
 });

@@ -6,8 +6,6 @@ import { ConfigError, configFileName, isObject, type Json, optionalText, section
 export interface VariableOptions {
 	/** Why it exists or how to handle it; kept as the comment where the target has one. */
 	readonly note?: string;
-	/** Only these environments get it; all of them when left out. */
-	readonly only?: readonly string[];
 	/** `true`: every environment needs it; a list: only those do. */
 	readonly required?: boolean | readonly string[];
 	/** `false` for values that may be shown, such as public keys. Default `true`. */
@@ -18,7 +16,6 @@ export interface VariableOptions {
 export interface DeclaredVariable {
 	readonly key: string;
 	readonly note: string | null;
-	readonly only: readonly string[] | null;
 	readonly required: boolean | readonly string[];
 	readonly secret: boolean;
 }
@@ -63,7 +60,6 @@ function readVariable(key: string, value: unknown): DeclaredVariable {
 	return {
 		key,
 		note: optionalText(options, 'note', `${where}.note`),
-		only: keyList(options, 'only', where),
 		required: required ?? false,
 		secret,
 	};
@@ -75,9 +71,8 @@ export function readEnvVariables(source: Json): DeclaredVariable[] {
 }
 
 /**
- * The variables of `environment`: the declared ones it gets, then every
- * other one the source holds (`found`), as secrets. A variable declared
- * `only` for other environments is left out even when the source has it.
+ * The variables of `environment`: the declared ones, then every other one
+ * the source holds (`found`), as secrets.
  */
 export function variablesFor(
 	declaredVariables: readonly DeclaredVariable[],
@@ -85,14 +80,12 @@ export function variablesFor(
 	found: Iterable<string>,
 ): EnvVariable[] {
 	const declared = new Map(declaredVariables.map((variable) => [variable.key, variable]));
-	const variables: EnvVariable[] = declaredVariables
-		.filter(({ only }) => only === null || only.includes(environment))
-		.map(({ key, note, required, secret }) => ({
-			key,
-			note,
-			required: required === true || (Array.isArray(required) && required.includes(environment)),
-			secret,
-		}));
+	const variables: EnvVariable[] = declaredVariables.map(({ key, note, required, secret }) => ({
+		key,
+		note,
+		required: required === true || (Array.isArray(required) && required.includes(environment)),
+		secret,
+	}));
 	const others = [...found].filter((key) => !declared.has(key)).toSorted((a, b) => a.localeCompare(b));
 	for (const key of others) {
 		variables.push({ key, note: null, required: false, secret: true });
