@@ -1,10 +1,10 @@
-import type { EnvSource, EnvVariable, PluginContext } from '../env/plugin.js';
+import type { EnvSource, PluginContext } from '../env/plugin.js';
 
 /** Where the values are in 1Password. */
 export interface OnePasswordOptions {
-	/** The item per environment, by environment key: `{ demo: 'Preview', app: 'Live' }`. */
-	readonly items: Readonly<Record<string, string>>;
-	/** The item holding `shared` variables, the same in every environment. */
+	/** The item per environment key, such as `{ demo: 'Preview', production: 'Live' }`. Default: the key itself. */
+	readonly items?: Readonly<Record<string, string>>;
+	/** An item with values for every environment; an environment's own item wins over it. */
 	readonly sharedItem?: string;
 	readonly vault: string;
 }
@@ -12,7 +12,10 @@ export interface OnePasswordOptions {
 const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
 	typeof value === 'object' && value !== null && !Array.isArray(value);
 
-/** The non-empty fields of an item, as `op item get --format json` prints it, by label. */
+/** A field label that names an environment variable: `API_KEY`, not `notesPlain` or `password`. */
+const variableName = /^[A-Z_][\dA-Z_]*$/;
+
+/** The non-empty variable fields of an item, as `op item get --format json` prints it. */
 function fieldsOf(json: string): Map<string, string> {
 	const item: unknown = JSON.parse(json);
 	const list: unknown = isRecord(item) ? item['fields'] : undefined;
@@ -21,7 +24,7 @@ function fieldsOf(json: string): Map<string, string> {
 	for (const field of entries) {
 		const label = isRecord(field) ? field['label'] : undefined;
 		const value = isRecord(field) ? field['value'] : undefined;
-		if (typeof label === 'string' && typeof value === 'string' && value !== '') {
+		if (typeof value === 'string' && value !== '' && typeof label === 'string' && variableName.test(label)) {
 			fields.set(label, value);
 		}
 	}
@@ -31,62 +34,34 @@ function fieldsOf(json: string): Map<string, string> {
 
 /**
  * Reads values from 1Password with its CLI (`op`, signed in or with
- * `OP_SERVICE_ACCOUNT_TOKEN`): one item per environment, a field named
- * exactly like each variable, and `shared` variables in `sharedItem`. Each
- * item is read once, and nothing is ever written to 1Password.
+ * `OP_SERVICE_ACCOUNT_TOKEN`): every field of the environment's item whose
+ * label looks like a variable (`API_KEY`), over those of `sharedItem`.
+ * Nothing is ever written to 1Password.
  */
 export function onePassword(options: OnePasswordOptions): EnvSource {
-	const itemFor = (environment: string, variable: EnvVariable): string => {
-		const item = variable.shared ? options.sharedItem : options.items[environment];
-		if (item === undefined) {
+	const itemFor = (environment: string): string => options.items?.[environment] ?? environment;
+	const readItem = async (context: PluginContext, item: string): Promise<Map<string, string>> => {
+		try {
+			return fieldsOf(
+				await context.exec('op', ['item', 'get', item, '--vault', options.vault, '--format', 'json', '--reveal']),
+			);
+		} catch (error) {
 			throw new Error(
-				variable.shared
-					? `${variable.key} is shared, but onePassword() has no sharedItem.`
-					: `onePassword() has no item for "${environment}". Add it to items.`,
+				`Could not read "${item}" from the 1Password vault "${options.vault}". Sign in to the op CLI (or set OP_SERVICE_ACCOUNT_TOKEN) and check \`op item list --vault "${options.vault}"\`.`,
+				{ cause: error },
 			);
 		}
-
-		return item;
 	};
 
 	return {
-		describe: (environment, variable) => `op://${options.vault}/${itemFor(environment, variable)}/${variable.key}`,
+		describe: (environment) => {
+			const own = `op://${options.vault}/${itemFor(environment)}`;
+			return options.sharedItem === undefined ? own : `${own} or op://${options.vault}/${options.sharedItem}`;
+		},
 		name: '1Password',
-		read: async (context: PluginContext, environment, variables) => {
-			const names = [...new Set(variables.map((variable) => itemFor(environment, variable)))];
-			const items = new Map<string, Map<string, string>>();
-			for (const name of names) {
-				let json: string;
-				try {
-					json = await context.exec('op', [
-						'item',
-						'get',
-						name,
-						'--vault',
-						options.vault,
-						'--format',
-						'json',
-						'--reveal',
-					]);
-				} catch (error) {
-					throw new Error(
-						`Could not read "${name}" from the 1Password vault "${options.vault}". Sign in to the op CLI (or set OP_SERVICE_ACCOUNT_TOKEN) and check \`op item list --vault "${options.vault}"\`.`,
-						{ cause: error },
-					);
-				}
-
-				items.set(name, fieldsOf(json));
-			}
-
-			const values = new Map<string, string>();
-			for (const variable of variables) {
-				const value = items.get(itemFor(environment, variable))?.get(variable.key);
-				if (value !== undefined) {
-					values.set(variable.key, value);
-				}
-			}
-
-			return values;
+		read: async (context, environment) => {
+			const shared = options.sharedItem === undefined ? new Map() : await readItem(context, options.sharedItem);
+			return new Map([...shared, ...(await readItem(context, itemFor(environment)))]);
 		},
 	};
 }

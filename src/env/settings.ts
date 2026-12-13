@@ -2,7 +2,7 @@ import type { EnvSource, EnvTarget, EnvVariable } from './plugin.js';
 
 import { ConfigError, configFileName, isObject, type Json, optionalText, section } from '../config-values.js';
 
-/** A variable as written under `ship.env.variables`; every key is optional. */
+/** A variable as written under `ship.envVariables`; every key is optional. */
 export interface VariableOptions {
 	/** Why it exists or how to handle it; kept as the comment where the target has one. */
 	readonly note?: string;
@@ -12,17 +12,6 @@ export interface VariableOptions {
 	readonly required?: boolean | readonly string[];
 	/** `false` for values that may be shown, such as public keys. Default `true`. */
 	readonly secret?: boolean;
-	/** The same value in every environment. */
-	readonly shared?: boolean;
-}
-
-/** `ship.env` as written in `owvy.config.ts`. */
-export interface EnvOptions {
-	/** Keys the target may hold that sync shouldn't list as undeclared, such as ones the host adds itself. */
-	readonly ignore?: readonly string[];
-	readonly source: EnvSource;
-	readonly target?: EnvTarget;
-	readonly variables: Readonly<Record<string, VariableOptions>>;
 }
 
 interface DeclaredVariable {
@@ -31,12 +20,10 @@ interface DeclaredVariable {
 	readonly only: readonly string[] | null;
 	readonly required: boolean | readonly string[];
 	readonly secret: boolean;
-	readonly shared: boolean;
 }
 
-/** `ship.env` with defaults filled in, or null when the config has none. */
+/** `envSource`, `syncEnv` and `envVariables` with defaults filled in. */
 export interface EnvSettings {
-	readonly ignore: readonly string[];
 	readonly source: EnvSource;
 	readonly target: EnvTarget | null;
 	readonly variables: readonly DeclaredVariable[];
@@ -64,70 +51,71 @@ function keyList(source: Json, key: string, where: string): string[] | null {
 	return keys;
 }
 
-function flag(source: Json, key: string, where: string, fallback: boolean): boolean {
-	const value = source[key] ?? fallback;
-	if (typeof value !== 'boolean') {
-		throw new ConfigError(`${configFileName}: "ship.${where}.${key}" must be true or false.`);
-	}
-
-	return value;
-}
-
 function readVariable(key: string, value: unknown): DeclaredVariable {
-	const where = `env.variables.${key}`;
+	const where = `envVariables.${key}`;
 	if (!/^[a-z_]\w*$/i.test(key)) {
-		throw new ConfigError(`${configFileName}: "ship.env.variables" has an invalid variable name "${key}".`);
+		throw new ConfigError(`${configFileName}: "ship.envVariables" has an invalid variable name "${key}".`);
 	}
 
 	const options = isObject(value) ? value : {};
+	const secret = options['secret'] ?? true;
+	if (typeof secret !== 'boolean') {
+		throw new ConfigError(`${configFileName}: "ship.${where}.secret" must be true or false.`);
+	}
+
 	const required = typeof options['required'] === 'boolean' ? options['required'] : keyList(options, 'required', where);
 	return {
 		key,
 		note: optionalText(options, 'note', `${where}.note`),
 		only: keyList(options, 'only', where),
 		required: required ?? false,
-		secret: flag(options, 'secret', where, true),
-		shared: flag(options, 'shared', where, false),
+		secret,
 	};
 }
 
-/** Reads `ship.env`; the source and target are plugin objects, such as `onePassword()` and `vercel()`. */
+/** Reads `envSource` (a plugin such as `onePassword()`), `syncEnv` (such as `vercel()`) and `envVariables`. */
 export function readEnvSettings(source: Json): EnvSettings | null {
-	if (source['env'] === undefined) {
+	const envSource = source['envSource'] ?? null;
+	const target = source['syncEnv'] ?? null;
+	const variables = Object.entries(section(source, 'envVariables'));
+	if (envSource === null) {
+		if (target !== null || variables.length > 0) {
+			throw new ConfigError(`${configFileName}: "ship.syncEnv" and "ship.envVariables" need "ship.envSource".`);
+		}
+
 		return null;
 	}
 
-	const env = section(source, 'env');
-	const envSource = env['source'];
 	if (!isSource(envSource)) {
-		throw new ConfigError(
-			`${configFileName}: "ship.env.source" must be a source plugin, such as onePassword({ ... }).`,
-		);
+		throw new ConfigError(`${configFileName}: "ship.envSource" must be a source plugin, such as onePassword({ ... }).`);
 	}
 
-	const target = env['target'] ?? null;
 	if (target !== null && !isTarget(target)) {
-		throw new ConfigError(`${configFileName}: "ship.env.target" must be a target plugin, such as vercel({ ... }).`);
+		throw new ConfigError(`${configFileName}: "ship.syncEnv" must be a target plugin, such as vercel({ ... }).`);
 	}
 
-	const variables = Object.entries(section(env, 'variables'));
-	return {
-		ignore: keyList(env, 'ignore', 'env') ?? [],
-		source: envSource,
-		target,
-		variables: variables.map(([key, value]) => readVariable(key, value)),
-	};
+	return { source: envSource, target, variables: variables.map(([key, value]) => readVariable(key, value)) };
 }
 
-/** The declared variables that apply to `environment`, with `required` settled for it. */
-export function variablesFor(settings: EnvSettings, environment: string): EnvVariable[] {
-	return settings.variables
+/**
+ * The variables of `environment`: the declared ones it gets, then every
+ * other one the source holds (`found`), as secrets. A variable declared
+ * `only` for other environments is left out even when the source has it.
+ */
+export function variablesFor(settings: EnvSettings, environment: string, found: Iterable<string>): EnvVariable[] {
+	const declared = new Map(settings.variables.map((variable) => [variable.key, variable]));
+	const variables: EnvVariable[] = settings.variables
 		.filter(({ only }) => only === null || only.includes(environment))
-		.map(({ key, note, required, secret, shared }) => ({
+		.map(({ key, note, required, secret }) => ({
 			key,
 			note,
 			required: required === true || (Array.isArray(required) && required.includes(environment)),
 			secret,
-			shared,
 		}));
+	const others = [...found].filter((key) => !declared.has(key)).toSorted((a, b) => a.localeCompare(b));
+	for (const key of others) {
+		variables.push({ key, note: null, required: false, secret: true });
+	}
+
+	return variables;
 }

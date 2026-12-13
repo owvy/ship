@@ -2,15 +2,9 @@ import { describe, expect, it } from 'vitest';
 
 import type { EnvVariable } from './plugin.js';
 
-import { dotenvText, planSync } from './plan.js';
+import { dotenvText, parseDotenv, planSync } from './plan.js';
 
-const variable = (key: string, required = false): EnvVariable => ({
-	key,
-	note: null,
-	required,
-	secret: true,
-	shared: false,
-});
+const variable = (key: string, required = false): EnvVariable => ({ key, note: null, required, secret: true });
 
 describe('planSync', () => {
 	it('creates, updates, leaves locked ones alone, and lists the rest without deleting', () => {
@@ -38,13 +32,24 @@ describe('planSync', () => {
 	});
 });
 
-describe('dotenvText', () => {
-	it('quotes values that need it', () => {
-		expect(
-			dotenvText([
-				{ value: 'postgres://u@h:5432/db', variable: variable('URL') },
-				{ value: 'a b "c"', variable: variable('TEXT') },
-			]),
-		).toBe('# Written by owvy-ship env pull. Don\'t commit it.\nURL=postgres://u@h:5432/db\nTEXT="a b \\"c\\""\n');
+describe('dotenvText and parseDotenv', () => {
+	it('round-trip values, quoting the ones that need it', () => {
+		const values = [
+			{ value: 'postgres://u@h:5432/db', variable: variable('URL') },
+			{ value: 'a b "c" \\ d\ne', variable: variable('TEXT') },
+		];
+		const text = dotenvText(values);
+		expect(text).toBe(
+			'# Written by owvy-ship env pull. Don\'t commit it.\nURL=postgres://u@h:5432/db\nTEXT="a b \\"c\\" \\\\ d\\ne"\n',
+		);
+		expect([...parseDotenv(text)]).toStrictEqual(values.map(({ value, variable: { key } }) => [key, value]));
+	});
+
+	it('reads export, single quotes and comments', () => {
+		expect([...parseDotenv("# note\nexport A=1 # one\nB='$x # y'\nnot a line\n C = 3 \n")]).toStrictEqual([
+			['A', '1'],
+			['B', '$x # y'],
+			['C', '3'],
+		]);
 	});
 });

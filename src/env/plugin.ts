@@ -8,7 +8,7 @@ export interface PluginContext {
 	readonly rootDirectory: string;
 }
 
-/** One declared variable, as it applies to one environment. */
+/** One variable as it applies to one environment. */
 export interface EnvVariable {
 	readonly key: string;
 	/** Why it exists or how to handle it, for targets that keep a comment. */
@@ -17,8 +17,6 @@ export interface EnvVariable {
 	readonly required: boolean;
 	/** False for values that may be shown, such as public keys; targets hide secrets. */
 	readonly secret: boolean;
-	/** The same value in every environment. */
-	readonly shared: boolean;
 }
 
 /** A variable with the value the source holds for it. */
@@ -27,17 +25,13 @@ export interface EnvValue {
 	readonly variable: EnvVariable;
 }
 
-/** Where values are kept, such as a password manager. */
+/** Where values are kept, such as a password manager or `.env` files. */
 export interface EnvSource {
-	/** Where `variable` is looked up, for messages: `op://Vault/Item/KEY`. */
-	readonly describe: (environment: string, variable: EnvVariable) => string;
+	/** Where `environment`'s values come from, for messages: `op://Acme/Live`. */
+	readonly describe: (environment: string) => string;
 	readonly name: string;
-	/** The values the source has for `variables` in `environment`; a missing or empty one is left out. */
-	readonly read: (
-		context: PluginContext,
-		environment: string,
-		variables: readonly EnvVariable[],
-	) => Promise<ReadonlyMap<string, string>>;
+	/** Every value the source holds for `environment`, by variable name; empty ones left out. */
+	readonly read: (context: PluginContext, environment: string) => Promise<ReadonlyMap<string, string>>;
 }
 
 /** A variable as a target holds it. */
@@ -53,6 +47,8 @@ export interface RemoteVariable {
 export interface EnvTarget {
 	readonly create: (context: PluginContext, environment: string, values: readonly EnvValue[]) => Promise<void>;
 	/** What the target holds for `environment` now. */
+	/** Variables the host adds itself, which sync doesn't list as unknown. */
+	readonly ignore?: readonly string[];
 	readonly list: (context: PluginContext, environment: string) => Promise<readonly RemoteVariable[]>;
 	readonly name: string;
 	readonly update: (

@@ -166,7 +166,7 @@ npx owvy-ship announce-failure <env> --reason "Migrations failed" [--failed-at d
 
 ## Environment variables
 
-`ship.env` keeps the host's environment variables in step with where you keep them: a **source** plugin reads the values, a **target** plugin writes them. You list each variable once.
+`envSource` is where your variables are kept; `syncEnv` is where `env sync` copies them.
 
 ```ts
 // owvy.config.ts
@@ -175,45 +175,54 @@ import { onePassword, vercel } from '@owvy/ship/plugins';
 
 export default defineConfig({
   ship: {
-    env: {
-      source: onePassword({ vault: 'Acme', items: { demo: 'Preview', production: 'Live' }, sharedItem: 'Global' }),
-      target: vercel({ environments: { demo: 'preview', production: 'production' } }),
-      variables: {
-        APP_SECRET_KEY: { required: true, note: 'Never change it: stored tokens are encrypted with it.' },
-        NEXT_PUBLIC_POSTHOG_TOKEN: { shared: true, secret: false },
-        RESEND_WEBHOOK_SECRET: { only: ['production'], required: ['production'] },
-      },
-      ignore: ['BLOB_STORE_ID'], // keys the host adds itself
-    },
+    envSource: onePassword({ vault: 'Acme' }),
+    syncEnv: vercel(),
   },
 });
+```
+
+That's all it needs: every variable the source holds for an environment is synced, as a secret. Add `envVariables` only for the ones that need more than a value:
+
+```ts
+envVariables: {
+  APP_SECRET_KEY: { required: true, note: 'Never change it: stored tokens are encrypted with it.' },
+  NEXT_PUBLIC_POSTHOG_TOKEN: { secret: false },
+  RESEND_WEBHOOK_SECRET: { only: ['production'], required: ['production'] },
+},
 ```
 
 | Variable option | What it does                                                                  | Default     |
 | --------------- | ----------------------------------------------------------------------------- | ----------- |
 | `required`      | `true`: every environment needs it. A list: only those environments do.       | `false`     |
 | `only`          | The environments that get it.                                                 | all of them |
-| `shared`        | The same value in every environment (for 1Password: kept in `sharedItem`).    | `false`     |
 | `secret`        | `false` for values that may be shown, such as public keys.                    | `true`      |
 | `note`          | Why it exists or how to handle it; Vercel keeps it as the variable's comment. | none        |
 
 ```sh
-npx owvy-ship env check production      # fails when a required value is missing (a good beforeDeploy)
-npx owvy-ship env sync production       # shows what it would create or update in the target, asks, writes
-npx owvy-ship env pull demo             # writes .env.local (it must be git-ignored); --file, --force
+npx owvy-ship env check production   # fails when a required value is missing (a good beforeDeploy)
+npx owvy-ship env sync production    # shows what it would create or update, asks, writes
+npx owvy-ship env pull production    # writes .env.local (it must be git-ignored); --file, --force
 ```
 
-The source is the truth: `sync` only creates and updates, never deletes. It lists variables the target holds that the config doesn't declare, and leaves alone ones it can't change safely (on Vercel: shared by several environments, or tied to a Git branch). Values are never printed.
+The source is the truth: `sync` only creates and updates, never deletes. It lists what the host holds that the source doesn't, and leaves alone what it can't change safely (on Vercel: a variable shared by several environments, or tied to a Git branch). Values are never printed.
 
-Built in: `onePassword()` reads one item per environment with the `op` CLI (signed in, or `OP_SERVICE_ACCOUNT_TOKEN`), each field named like its variable. `vercel()` writes to the project `vercel link` saved (or `VERCEL_PROJECT_ID`, `VERCEL_ORG_ID`) with a token from `env:VERCEL_TOKEN` (or `token: 'op://…'`); secrets are stored as `sensitive`.
+### Built-in plugins
 
-A plugin is a plain object, so another password manager or host needs nothing from this package. The `EnvSource` and `EnvTarget` types describe them:
+| Plugin                                            | What it does                                                                                                                                                                                              |
+| ------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `onePassword({ vault, items?, sharedItem? })`     | Reads the environment's item (named like the environment, or as `items` says) with the `op` CLI. Fields named like a variable (`API_KEY`) are the values; `sharedItem` adds values for every environment. |
+| `envFiles({ production: ['.env', '.env.prod'] })` | Reads `.env` files per environment; a later file wins.                                                                                                                                                    |
+| `vercel({ environments?, ignore?, token? })`      | Writes to the project `vercel link` saved, with `env:VERCEL_TOKEN`. `production`, `preview` and `development` map to themselves; map others with `environments: { demo: 'preview' }`.                     |
+
+For Karamelo's layout: `onePassword({ vault: 'Karamelo', items: { demo: 'Preview', app: 'Live' }, sharedItem: 'Global' })` and `vercel({ environments: { demo: 'preview', app: 'production' } })`.
+
+A plugin is a plain object, so another vault or host needs nothing from this package. The `EnvSource` and `EnvTarget` types describe them:
 
 ```ts
 const doppler: EnvSource = {
   name: 'Doppler',
-  describe: (environment, variable) => `doppler ${environment} ${variable.key}`,
-  read: async (context, environment, variables) => {
+  describe: (environment) => `Doppler config ${environment}`,
+  read: async (context, environment) => {
     const json = await context.exec('doppler', [
       'secrets',
       'download',

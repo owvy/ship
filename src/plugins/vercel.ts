@@ -6,8 +6,13 @@ import type { EnvTarget, EnvValue, PluginContext, RemoteVariable } from '../env/
 
 /** Which Vercel project, and which of its environments each of yours is. */
 export interface VercelOptions {
-	/** Vercel's environment per environment key: `{ demo: 'preview', app: 'production' }`. */
-	readonly environments: Readonly<Record<string, string>>;
+	/**
+	 * Vercel's environment per environment key, such as `{ demo: 'preview' }`.
+	 * `production`, `preview` and `development` map to themselves.
+	 */
+	readonly environments?: Readonly<Record<string, string>>;
+	/** Variables Vercel adds itself, which sync doesn't list as unknown. */
+	readonly ignore?: readonly string[];
 	/** Default: `VERCEL_PROJECT_ID`, else the project `vercel link` saved in `.vercel/`. */
 	readonly projectId?: string;
 	/** Default: `VERCEL_ORG_ID`, else the one `vercel link` saved. */
@@ -92,9 +97,15 @@ async function readProject(options: VercelOptions, rootDirectory: string): Promi
  * environments or tied to a Git branch is left alone, since changing it
  * would change more than asked. Nothing is ever deleted.
  */
-export function vercel(options: VercelOptions): EnvTarget {
+const ownEnvironments: Readonly<Record<string, string>> = {
+	development: 'development',
+	preview: 'preview',
+	production: 'production',
+};
+
+export function vercel(options: VercelOptions = {}): EnvTarget {
 	const targetFor = (environment: string): string => {
-		const target = options.environments[environment];
+		const target = options.environments?.[environment] ?? ownEnvironments[environment];
 		if (target === undefined) {
 			throw new Error(`vercel() has no Vercel environment for "${environment}". Add it to environments.`);
 		}
@@ -156,6 +167,7 @@ export function vercel(options: VercelOptions): EnvTarget {
 					return { id: entry.id, key: entry.key, lockedBecause };
 				});
 		},
+		ignore: options.ignore ?? [],
 		name: 'Vercel',
 		update: async (context, _environment, values) => {
 			for (const value of values) {

@@ -13,7 +13,7 @@ import { CommandError, type Context } from './context.js';
 function envSettings(config: ShipConfig): EnvSettings {
 	if (config.env === null) {
 		throw new CommandError(
-			'No ship.env in owvy.config.ts. Add a source (such as onePassword()) and the variables; see the @owvy/ship README.',
+			'No ship.envSource in owvy.config.ts, such as onePassword({ vault }) or envFiles({ ... }); see the @owvy/ship README.',
 		);
 	}
 
@@ -29,28 +29,25 @@ function environmentArgument(positional: readonly string[], usage: string): stri
 	return environment;
 }
 
-/** The values the source has, after printing what it lacks. Resolves to the values and whether a required one is missing. */
+/** The environment's variables and values, after printing the declared ones the source lacks. */
 async function readValues(
 	context: Context,
 	settings: EnvSettings,
 	environment: string,
-): Promise<{ readonly missingRequired: boolean; readonly values: EnvValue[] }> {
-	const variables = variablesFor(settings, environment);
-	const found = await settings.source.read(context.plugins, environment, variables);
+): Promise<{ readonly missingRequired: boolean; readonly values: EnvValue[]; readonly variables: EnvVariable[] }> {
+	const found = await settings.source.read(context.plugins, environment);
+	const variables = variablesFor(settings, environment, found.keys());
 	const missing = variables.filter(({ key }) => (found.get(key) ?? '') === '');
 	printList(
 		context,
-		`Not in ${settings.source.name}:`,
-		missing.map((variable) => {
-			const where = settings.source.describe(environment, variable);
-			return variable.required ? `${variable.key} REQUIRED (${where})` : `${variable.key} (${where})`;
-		}),
+		`Not in ${settings.source.describe(environment)}:`,
+		missing.map(({ key, required }) => (required ? `${key} REQUIRED` : key)),
 	);
 	const values = variables.flatMap((variable): EnvValue[] => {
 		const value = found.get(variable.key);
 		return value === undefined || value === '' ? [] : [{ value, variable }];
 	});
-	return { missingRequired: missing.some(({ required }) => required), values };
+	return { missingRequired: missing.some(({ required }) => required), values, variables };
 }
 
 const keys = (entries: readonly { readonly variable: EnvVariable }[]): string[] =>
@@ -79,23 +76,23 @@ async function check(context: Context, settings: EnvSettings, environment: strin
 async function sync(context: Context, settings: EnvSettings, environment: string, yes: boolean): Promise<void> {
 	const { target } = settings;
 	if (target === null) {
-		throw new CommandError('No ship.env.target in owvy.config.ts to sync to, such as vercel({ ... }).');
+		throw new CommandError('No ship.syncEnv in owvy.config.ts to sync to, such as vercel().');
 	}
 
-	const { values } = await readValues(context, settings, environment);
+	const { values, variables } = await readValues(context, settings, environment);
 	const remote = await target.list(context.plugins, environment);
 	const plan = planSync({
-		ignore: settings.ignore,
+		ignore: target.ignore ?? [],
 		remote,
 		values: new Map(values.map(({ value, variable }) => [variable.key, value])),
-		variables: variablesFor(settings, environment),
+		variables,
 	});
 	printList(
 		context,
 		`Left alone (fix them in ${target.name}, then run again):`,
 		plan.locked.map(({ key, reason }) => `${key}: ${reason}`),
 	);
-	printList(context, `In ${target.name} but not declared (never deleted):`, plan.undeclared);
+	printList(context, `In ${target.name} but not in ${settings.source.name} (never deleted):`, plan.undeclared);
 	printList(context, `Create in ${target.name}:`, keys(plan.create));
 	printList(context, `Update in ${target.name}:`, keys(plan.update));
 	if (plan.create.length + plan.update.length === 0) {
@@ -143,7 +140,7 @@ async function pull(
 	context.print(`\nWrote ${values.length} variables to ${options.file}.`);
 }
 
-/** `env check|sync|pull <env>`: environment variables from `ship.env.source`. */
+/** `env check|sync|pull <env>`: environment variables from `ship.envSource`. */
 export async function envCommand(context: Context, commandArguments: readonly string[]): Promise<void> {
 	const [action = '', ...rest] = commandArguments;
 	const { flags, positional, values } = parseArguments(rest, ['--file']);

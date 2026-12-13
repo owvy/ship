@@ -57,7 +57,47 @@ export function planSync(options: {
 export function dotenvText(values: readonly EnvValue[]): string {
 	const lines = values.map(({ value, variable }) => {
 		const plain = /^[\w./:@+-]*$/.test(value);
-		return `${variable.key}=${plain ? value : JSON.stringify(value)}`;
+		const quoted = value.replaceAll(/["\\]/g, String.raw`\$&`).replaceAll('\n', String.raw`\n`);
+		return plain ? `${variable.key}=${value}` : `${variable.key}="${quoted}"`;
 	});
 	return `# Written by owvy-ship env pull. Don't commit it.\n${lines.join('\n')}\n`;
+}
+
+/**
+ * The variables of a `.env` file: `KEY=value` lines, with an optional
+ * `export`, double quotes (with `\\n` escapes) or single quotes (literal);
+ * `#` starts a comment outside quotes.
+ */
+export function parseDotenv(source: string): Map<string, string> {
+	const values = new Map<string, string>();
+	for (const line of source.split('\n')) {
+		const equals = line.indexOf('=');
+		const key = line
+			.slice(0, Math.max(equals, 0))
+			.trim()
+			.replace(/^export /, '')
+			.trim();
+		if (equals === -1 || !/^[a-z_]\w*$/i.test(key)) {
+			continue;
+		}
+
+		values.set(key, dotenvValue(line.slice(equals + 1).trim()));
+	}
+
+	return values;
+}
+
+function dotenvValue(raw: string): string {
+	const quote = raw[0];
+	const end = raw.lastIndexOf(quote ?? '');
+	if (quote === '"' && end > 0) {
+		return raw.slice(1, end).replaceAll(/\\(["\\n])/g, (_, char: string) => (char === 'n' ? '\n' : char));
+	}
+
+	if (quote === "'" && end > 0) {
+		return raw.slice(1, end);
+	}
+
+	const comment = raw.indexOf(' #');
+	return (comment === -1 ? raw : raw.slice(0, comment)).trim();
 }

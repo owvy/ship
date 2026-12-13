@@ -260,7 +260,7 @@ describe('owvy-ship', () => {
 	it('checks, syncs and pulls environment variables through plugins', async () => {
 		const written: string[] = [];
 		const source: EnvSource = {
-			describe: (environment, { key }) => `vault/${environment}/${key}`,
+			describe: (environment) => `vault/${environment}`,
 			name: 'Vault',
 			read: async () =>
 				new Map([
@@ -282,10 +282,10 @@ describe('owvy-ship', () => {
 			},
 		};
 		const config = (required: boolean): ShipConfig =>
-			parseConfig({ env: { source, target, variables: { A: {}, B: {}, C: { required } } } }, 'acme/app');
+			parseConfig({ envSource: source, envVariables: { C: { required } }, syncEnv: target }, 'acme/app');
 		const run = { ...context(), loadConfig: async () => config(true) };
 		expect(await main(['env', 'check', 'app'], run)).toBe(1);
-		expect(run.output.join('\n')).toContain('C REQUIRED (vault/app/C)');
+		expect(run.output.join('\n')).toContain('Not in vault/app:\n  C REQUIRED');
 
 		const optional = { ...context(), loadConfig: async () => config(false) };
 		expect(await main(['env', 'check', 'app'], optional)).toBe(0);
@@ -293,7 +293,7 @@ describe('owvy-ship', () => {
 		expect(written).toStrictEqual([]);
 		expect(await main(['env', 'sync', 'app', '--yes'], optional)).toBe(0);
 		expect(written).toStrictEqual(['create A', 'update B b1']);
-		expect(optional.output.join('\n')).toContain('In Host but not declared (never deleted):\n  OLD');
+		expect(optional.output.join('\n')).toContain('In Host but not in Vault (never deleted):\n  OLD');
 		expect(optional.output.join('\n')).not.toContain('b value');
 
 		expect(await main(['env', 'pull', 'demo'], optional)).toBe(1);
