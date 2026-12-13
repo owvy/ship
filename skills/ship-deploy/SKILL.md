@@ -24,7 +24,7 @@ npx owvy-ship deploy <env>
 
 It refuses unless the checkout is a clean main branch that matches origin. Then, from the environment's config:
 
-1. runs its `preflight` (quick sign-in checks) and reads every secret its commands need, and stops if one fails;
+1. checks the Vercel and 1Password sign-ins when its commands use `vercel` or `op`, runs its `preflight`, and reads every secret its commands need, and stops if one fails;
 2. asks;
 3. runs its `beforeDeploy` (and that of its `dependsOn`), and stops if one fails or the checkout changed meanwhile;
 4. deploys each `dependsOn` environment, then this one: runs each `deploy` command in order and tags the commit `deploy/<env>/<UTC time>`;
@@ -34,7 +34,7 @@ It refuses unless the checkout is a clean main branch that matches origin. Then,
 Nothing changes before step 4. When a command fails it posts one line saying so and stops.
 
 - It asks in the terminal. Pass `--yes` only after the person has said to deploy that environment in this conversation. An environment with `confirmByTyping` needs `--confirm <env>` instead: pass it only when the person named that exact environment.
-- A failed `preflight` usually means a sign-in expired (`vercel login`, unlocking 1Password): tell the person which one; don't sign in for them.
+- A failed sign-in check or `preflight` usually means a sign-in expired (`vercel login`, unlocking 1Password): tell the person which one; don't sign in for them.
 - `beforeDeploy` can take a long time (a full test suite). Run the deploy in the foreground and let it finish; don't run those commands yourself first.
 - A failed `afterDeploy` means the environment is live with a problem. Tell the person at once and quote the `rollbackHint` it prints; don't roll back unless they say so.
 - Slack never fails a deploy. A missing token or a failed post is a warning: report it and offer `announce` (below).

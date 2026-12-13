@@ -16,6 +16,7 @@ import { stamped } from './skills.js';
 const packageRoot = path.resolve(import.meta.dirname, '../..');
 const repo = { root: '' };
 const commands: string[] = [];
+const signedOut = new Set<string>();
 const environments: Readonly<Record<string, string>>[] = [];
 const visited: { scale: number; url: string; viewport: { height: number; width: number } }[] = [];
 const fakeBrowser: Browser = {
@@ -70,7 +71,7 @@ function context(): Context & { errors: string[]; output: string[] } {
 		runCommand: async (command, env = {}) => {
 			commands.push(command);
 			environments.push(env);
-			return command.includes('fail') ? 3 : 0;
+			return command.includes('fail') || signedOut.has(command) ? 3 : 0;
 		},
 	};
 }
@@ -88,7 +89,7 @@ beforeEach(() => {
 		'owvy.config.ts',
 		[
 			'const config: { ship: Record<string, unknown> } = {',
-			"\tship: { notify: { slack: {} }, environments: { app: { name: 'acme.app', notify: true, deploy: 'echo deploy' }, bad: { deploy: 'fail' }, prod: { dependsOn: ['app'], confirmByTyping: true, preflight: 'echo signed-in', beforeDeploy: 'echo check', deploy: { run: 'echo prod', env: { TOKEN: 'env:SHIP_TEST_TOKEN' } }, afterDeploy: 'fail verify', rollbackHint: 'vercel rollback' }, late: { preflight: 'fail login', beforeDeploy: 'echo long', deploy: 'echo late' } } },",
+			"\tship: { notify: { slack: {} }, environments: { app: { name: 'acme.app', notify: true, deploy: 'echo deploy' }, bad: { deploy: 'fail' }, prod: { dependsOn: ['app'], confirmByTyping: true, preflight: 'echo signed-in', beforeDeploy: 'echo check', deploy: { run: 'echo prod', env: { TOKEN: 'env:SHIP_TEST_TOKEN' } }, afterDeploy: 'fail verify', rollbackHint: 'vercel rollback' }, late: { preflight: 'fail login', beforeDeploy: 'echo long', deploy: 'echo late' }, hosted: { beforeDeploy: 'echo long', deploy: 'vercel deploy --prod' } } },",
 			'};',
 			'export default config;',
 			'',
@@ -101,6 +102,7 @@ beforeEach(() => {
 afterEach(() => {
 	commands.length = 0;
 	environments.length = 0;
+	signedOut.clear();
 	visited.length = 0;
 	rmSync(path.dirname(repo.root), { force: true, recursive: true });
 });
@@ -319,6 +321,21 @@ describe('owvy-ship', () => {
 		expect(readFileSync(path.join(repo.root, '.env.local'), 'utf8')).toContain('B="b value"');
 		expect(await main(['env', 'pull', 'local'], optional)).toBe(1);
 		expect(optional.errors.at(-1)).toContain('already exists');
+	});
+
+	it('checks the sign-in of the CLIs the commands use before anything else', async () => {
+		const run = context();
+		signedOut.add('vercel whoami');
+		expect(await main(['deploy', 'hosted', '--yes'], run)).toBe(1);
+		expect(run.errors.at(-1)).toBe(
+			"Stopped before anything changed: the Vercel CLI isn't signed in. Run `vercel login`, then deploy again.",
+		);
+		expect(commands).toStrictEqual(['vercel whoami']);
+
+		signedOut.clear();
+		commands.length = 0;
+		expect(await main(['deploy', 'hosted', '--yes'], run)).toBe(0);
+		expect(commands).toStrictEqual(['vercel whoami', 'echo long', 'vercel deploy --prod']);
 	});
 
 	it('installs the agent skills, updates stale ones, and keeps hand edits', async () => {
