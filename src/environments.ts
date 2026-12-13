@@ -19,7 +19,7 @@ export type StepOption = string | { readonly env?: Readonly<Record<string, strin
 export interface Environment {
 	/** Commands that check the live environment after the deploy, such as read-only smoke tests. */
 	readonly afterDeploy: readonly Step[];
-	/** Commands that must pass before anything changes, such as the full test suite. */
+	/** Commands that must pass before anything changes, such as the full test suite. Run after the question. */
 	readonly beforeDeploy: readonly Step[];
 	/** Whether the person must type the environment's key to go on, instead of answering yes. */
 	readonly confirmByTyping: boolean;
@@ -29,6 +29,12 @@ export interface Environment {
 	readonly deploy: readonly Step[];
 	/** How people know it, such as `karamelo.app`. */
 	readonly name: string;
+	/**
+	 * Quick commands that must pass first, before the question and the long
+	 * checks, such as `vercel whoami` or `op whoami`: a sign-in that expired
+	 * fails here, not halfway through.
+	 */
+	readonly preflight: readonly Step[];
 	/** Whether its deploys are posted to the channels in `ship.notify`. */
 	readonly notify: boolean;
 	/** How to undo a deploy, shown (never run) when `afterDeploy` fails, such as `vercel rollback`. */
@@ -44,6 +50,7 @@ export interface EnvironmentOptions {
 	readonly deploy?: StepOption | readonly StepOption[] | null;
 	readonly name?: string;
 	readonly notify?: boolean;
+	readonly preflight?: StepOption | readonly StepOption[];
 	readonly rollbackHint?: string;
 }
 
@@ -105,6 +112,7 @@ function readEnvironment(key: string, source: Json): Environment {
 		deploy: source['deploy'] === null ? [] : readSteps(source, 'deploy', where),
 		name: text(source, 'name', `${where}.name`, key),
 		notify: flag(source, 'notify', where),
+		preflight: readSteps(source, 'preflight', where),
 		rollbackHint: optionalText(source, 'rollbackHint', `${where}.rollbackHint`),
 	};
 }

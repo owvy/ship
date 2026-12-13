@@ -43,6 +43,7 @@ describe('parseConfig', () => {
 			deploy: [{ env: {}, run: 'vercel deploy' }],
 			name: 'demo',
 			notify: false,
+			preflight: [],
 			rollbackHint: null,
 		});
 		expect(environments['production']).toMatchObject({
