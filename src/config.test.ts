@@ -16,6 +16,42 @@ describe('parseConfig', () => {
 		});
 	});
 
+	it('reads deploy phases, with env per step', () => {
+		const { sites } = parseConfig(
+			{
+				sites: {
+					app: {
+						checks: 'npm test',
+						confirm: 'type',
+						deploy: ['vercel env pull', { env: { DATABASE_URL: 'op://Acme/Live/url' }, run: 'prisma migrate deploy' }],
+						first: 'demo',
+						rollback: 'vercel rollback',
+						verify: ['npm run smoke'],
+					},
+					demo: { deploy: 'vercel deploy' },
+				},
+			},
+			'a/b',
+		);
+		expect(sites['app']).toMatchObject({
+			checks: [{ env: {}, run: 'npm test' }],
+			confirm: 'type',
+			deploy: [
+				{ env: {}, run: 'vercel env pull' },
+				{ env: { DATABASE_URL: 'op://Acme/Live/url' }, run: 'prisma migrate deploy' },
+			],
+			first: 'demo',
+			rollback: 'vercel rollback',
+			verify: [{ env: {}, run: 'npm run smoke' }],
+		});
+		expect(() => parseConfig({ sites: { app: { first: 'app' } } }, 'a/b')).toThrow('"ship.sites.app.first"');
+		expect(() => parseConfig({ sites: { a: { first: 'b' }, b: { first: 'a' } } }, 'a/b')).toThrow('.first"');
+		expect(() => parseConfig({ sites: { app: { confirm: 'maybe' } } }, 'a/b')).toThrow('"ship.sites.app.confirm"');
+		expect(() => parseConfig({ sites: { app: { deploy: [{ env: { 'A-B': 'x' }, run: 'x' }] } } }, 'a/b')).toThrow(
+			'invalid variable name',
+		);
+	});
+
 	it('reads sites and overrides', () => {
 		const config = parseConfig({
 			changelog: { maxBullets: 3 },
@@ -28,8 +64,26 @@ describe('parseConfig', () => {
 		expect(config.changelog.maxBullets).toBe(3);
 		expect(config.repository).toBe('acme/other');
 		expect(config.sites).toStrictEqual({
-			app: { announce: true, deploy: null, name: 'acme.app' },
-			demo: { announce: false, deploy: 'npm run deploy -- demo', name: 'demo' },
+			app: {
+				announce: true,
+				checks: [],
+				confirm: 'yes',
+				deploy: [],
+				first: null,
+				name: 'acme.app',
+				rollback: null,
+				verify: [],
+			},
+			demo: {
+				announce: false,
+				checks: [],
+				confirm: 'yes',
+				deploy: [{ env: {}, run: 'npm run deploy -- demo' }],
+				first: null,
+				name: 'demo',
+				rollback: null,
+				verify: [],
+			},
 		});
 		expect(config.notify.slack).toStrictEqual({ channel: '#ship', token: 'op://Acme/Slack/TOKEN' });
 		expect(config.skills.folders).toStrictEqual(['.cursor/skills']);

@@ -28,7 +28,13 @@ export default defineConfig({
 	ship: {
 		repository: '${repository}',
 		sites: {
-			production: { name: 'example.com', announce: true, deploy: 'npm run deploy' },
+			production: {
+				name: 'example.com',
+				checks: ['npm test'], // must pass before anything changes
+				deploy: ['npm run deploy'], // commands that ship it, in order
+				verify: [], // commands that check the live site
+				announce: true,
+			},
 		},
 		notify: {
 			slack: { channel: '#release', token: 'env:SLACK_BOT_TOKEN' },

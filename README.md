@@ -40,8 +40,21 @@ export default defineConfig({
   ship: {
     repository: 'acme/app', // default: read from the origin remote
     sites: {
-      demo: { name: 'acme.dev', deploy: 'npm run deploy -- demo' },
-      app: { name: 'acme.app', deploy: 'npm run deploy -- app', announce: true }, // announce: posts to Slack
+      demo: { name: 'acme.dev', deploy: 'vercel deploy' },
+      app: {
+        name: 'acme.app',
+        first: 'demo', // ship the demo with the same commit first
+        checks: ['npm run ci', 'npm run test:mutation'], // must pass before anything changes
+        deploy: [
+          'npm run env:sync -- production',
+          { run: 'npx prisma migrate deploy', env: { DATABASE_URL: 'op://Acme/Live/DATABASE_URL_UNPOOLED' } },
+          'vercel deploy --prod',
+        ],
+        verify: ['npm run test:smoke'], // checks the live site
+        rollback: 'vercel rollback', // shown when verify fails
+        confirm: 'type', // type "app" to go on
+        announce: true, // posts to Slack
+      },
     },
     notify: {
       slack: {
@@ -68,7 +81,9 @@ export default defineConfig({
 | `releaseNote.maxBullets`, `maxBulletLength`, `maxHeadlineLength`  | `3`, `100`, `60`                                                             |
 | `notify.slack.channel`, `notify.slack.token`                      | `#release`, `env:SLACK_BOT_TOKEN` (no Slack when `notify.slack` is left out) |
 | `screenshots.baseUrl`, `hosts`, `loadingSelector`, `chromiumPath` | `http://localhost:3000`, none, none, Playwright's own                        |
-| `sites.<key>.deploy`                                              | none (no `owvy-ship deploy` for that site)                                   |
+| `sites.<key>.deploy`, `checks`, `verify`                          | none; each a command, `{ run, env }`, or a list of them                      |
+| `sites.<key>.first`, `rollback`                                   | none                                                                         |
+| `sites.<key>.confirm`                                             | `'yes'` (or `'type'`)                                                        |
 | `sites.<key>.announce`                                            | `false`                                                                      |
 | `skills.folders`                                                  | `['.claude/skills', '.agents/skills']`                                       |
 | `watch.<label>`                                                   | none (a git pathspec; `pending` lists matching new files under that label)   |
@@ -112,7 +127,16 @@ jobs:
 npx owvy-ship deploy <site>   # run the site's deploy command, then record it and post it
 ```
 
-`deploy` refuses unless the checkout is a clean main branch that matches origin, shows what ships, and asks (`--yes` skips the question). When the site's `deploy` command succeeds it tags the commit and posts to Slack; when it fails it posts one line saying so. Slack problems only warn: they never fail a deploy.
+`deploy` refuses unless the checkout is a clean main branch that matches origin, then shows what ships and:
+
+1. runs the `checks` of the site and of its `first` site, and stops if one fails or the checkout changed while they ran;
+2. reads every secret reference in the steps' `env`, and stops if one can't be read;
+3. asks (`--yes` skips it; a site with `confirm: 'type'` needs its key typed, or `--confirm <site>`);
+4. ships the `first` site, then the site: each `deploy` command in order, then a `deploy/<site>/<time>` tag;
+5. runs `verify`; a failure can't undo the deploy, so it says so loudly and names `rollback`;
+6. posts the release to Slack, or one line saying what failed.
+
+Nothing changes before step 3. A step's `env` goes to that command only: secrets are never printed or written. Anything specific to one app (wiping a demo database, pushing a deploy branch) stays a command of its own in `deploy`. Slack problems only warn: they never fail a deploy.
 
 The steps are also commands of their own, for a deploy script that does more:
 

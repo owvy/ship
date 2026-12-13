@@ -2,18 +2,21 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-/** One place an app deploys to, keyed by the name used on the command line. */
-export interface Site {
-	/** Whether a deploy of this site posts to Slack. */
-	readonly announce: boolean;
-	/**
-	 * Shell command that deploys this site, run by `owvy-ship deploy`, such
-	 * as `npm run deploy -- app`. Null when the site is deployed some other way.
-	 */
-	readonly deploy: string | null;
-	/** How people know it, such as `karamelo.app`. */
-	readonly name: string;
-}
+import {
+	ConfigError,
+	configFileName,
+	count,
+	isObject,
+	type Json,
+	optionalText,
+	secretPrefixes,
+	section,
+	text,
+} from './config-values.js';
+import { readSites, type Site, type SiteOptions } from './sites.js';
+
+export { configFileName } from './config-values.js';
+export type { Site, SiteOptions, Step, StepOption } from './sites.js';
 
 /** Where `owvy-ship screenshot` opens pages. */
 export interface ScreenshotSettings {
@@ -84,7 +87,7 @@ export interface ShipOptions {
 	/** `owner/name` on GitHub; read from the `origin` remote when left out. */
 	readonly repository?: string;
 	readonly screenshots?: Partial<ScreenshotSettings>;
-	readonly sites?: Readonly<Record<string, Partial<Site>>>;
+	readonly sites?: Readonly<Record<string, SiteOptions>>;
 	readonly skills?: { readonly folders?: readonly string[] };
 	readonly watch?: Readonly<Record<string, string>>;
 }
@@ -102,9 +105,6 @@ export function defineConfig(config: OwvyConfig): OwvyConfig {
 	return config;
 }
 
-/** The config file `loadConfig` reads first, at the repository root. */
-export const configFileName = 'owvy.config.ts';
-
 /** Every name `loadConfig` looks for, in order. */
 const configFileNames = [configFileName, 'owvy.config.mts', 'owvy.config.js', 'owvy.config.mjs'];
 
@@ -118,58 +118,6 @@ const defaults = {
 
 /** Where agent skills go unless `ship.skills.folders` says otherwise. */
 export const defaultSkillFolders: readonly string[] = ['.claude/skills', '.agents/skills'];
-
-/** How a secret reference may start: 1Password, an environment variable, or a command. */
-const secretPrefixes = ['op://', 'env:', 'cmd:'] as const;
-
-type Json = Readonly<Record<string, unknown>>;
-
-const isObject = (value: unknown): value is Json =>
-	typeof value === 'object' && value !== null && !Array.isArray(value);
-
-class ConfigError extends Error {
-	override readonly name = 'ConfigError';
-}
-
-function section(source: Json, key: string): Json {
-	const value = source[key];
-	if (value === undefined) {
-		return {};
-	}
-
-	if (!isObject(value)) {
-		throw new ConfigError(`${configFileName}: "ship.${key}" must be an object.`);
-	}
-
-	return value;
-}
-
-function text(source: Json, key: string, where: string, fallback: string): string {
-	const value = source[key] ?? fallback;
-	if (typeof value !== 'string' || value.trim() === '') {
-		throw new ConfigError(`${configFileName}: "ship.${where}" must be a non-empty string.`);
-	}
-
-	return value;
-}
-
-function count(source: Json, key: string, where: string, fallback: number): number {
-	const value = source[key] ?? fallback;
-	if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 1) {
-		throw new ConfigError(`${configFileName}: "ship.${where}" must be a whole number of at least 1.`);
-	}
-
-	return value;
-}
-
-function optionalText(source: Json, key: string, where: string): string | null {
-	const value = source[key] ?? null;
-	if (value !== null && (typeof value !== 'string' || value.trim() === '')) {
-		throw new ConfigError(`${configFileName}: "ship.${where}" must be a non-empty string or null.`);
-	}
-
-	return value;
-}
 
 function readScreenshots(source: Json): ScreenshotSettings {
 	const screenshots = section(source, 'screenshots');
@@ -219,30 +167,6 @@ function readFolders(source: Json): string[] {
 	}
 
 	return value.filter((folder) => typeof folder === 'string');
-}
-
-function readSites(source: Json): Record<string, Site> {
-	const sites: Record<string, Site> = {};
-	const entries = Object.entries(section(source, 'sites'));
-	for (const [key, value] of entries) {
-		if (!/^[\w-]+$/.test(key)) {
-			throw new ConfigError(`${configFileName}: ship.sites "${key}" may only use letters, digits, "-" and "_".`);
-		}
-
-		const site = isObject(value) ? value : {};
-		const announce = site['announce'] ?? false;
-		if (typeof announce !== 'boolean') {
-			throw new ConfigError(`${configFileName}: "ship.sites.${key}.announce" must be true or false.`);
-		}
-
-		sites[key] = {
-			announce,
-			deploy: optionalText(site, 'deploy', `sites.${key}.deploy`),
-			name: text(site, 'name', `sites.${key}.name`, key),
-		};
-	}
-
-	return sites;
 }
 
 /**

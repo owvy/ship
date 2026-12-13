@@ -25,7 +25,10 @@ export {
 	type ShipConfig,
 	type ShipOptions,
 	type Site,
+	type SiteOptions,
 	type SlackSettings,
+	type Step,
+	type StepOption,
 } from './config.js';
 export {
 	type Commit,

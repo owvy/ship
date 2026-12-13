@@ -15,6 +15,7 @@ import { stamped } from './skills.js';
 const packageRoot = path.resolve(import.meta.dirname, '../..');
 const repo = { root: '' };
 const commands: string[] = [];
+const environments: Readonly<Record<string, string>>[] = [];
 const visited: { scale: number; url: string; viewport: { height: number; width: number } }[] = [];
 const fakeBrowser: Browser = {
 	close: async () => {},
@@ -48,6 +49,7 @@ function context(): Context & { errors: string[]; output: string[] } {
 	const errors: string[] = [];
 	const git = createGit(repo.root);
 	return {
+		ask: async () => null,
 		confirm: async () => false,
 		error: (text) => {
 			errors.push(text);
@@ -63,8 +65,9 @@ function context(): Context & { errors: string[]; output: string[] } {
 			output.push(text);
 		},
 		rootDirectory: repo.root,
-		runCommand: async (command) => {
+		runCommand: async (command, env = {}) => {
 			commands.push(command);
+			environments.push(env);
 			return command.includes('fail') ? 3 : 0;
 		},
 	};
@@ -82,7 +85,7 @@ beforeEach(() => {
 		'owvy.config.ts',
 		[
 			'const config: { ship: Record<string, unknown> } = {',
-			"\tship: { repository: 'acme/app', notify: { slack: {} }, sites: { app: { name: 'acme.app', announce: true, deploy: 'echo deploy' }, bad: { deploy: 'fail' } } },",
+			"\tship: { repository: 'acme/app', notify: { slack: {} }, sites: { app: { name: 'acme.app', announce: true, deploy: 'echo deploy' }, bad: { deploy: 'fail' }, prod: { first: 'app', confirm: 'type', checks: 'echo check', deploy: { run: 'echo prod', env: { TOKEN: 'env:SHIP_TEST_TOKEN' } }, verify: 'fail verify', rollback: 'vercel rollback' } } },",
 			'};',
 			'export default config;',
 			'',
@@ -94,6 +97,7 @@ beforeEach(() => {
 
 afterEach(() => {
 	commands.length = 0;
+	environments.length = 0;
 	visited.length = 0;
 	rmSync(path.dirname(repo.root), { force: true, recursive: true });
 });
@@ -225,6 +229,31 @@ describe('owvy-ship', () => {
 		expect(await main(['deploy', 'bad', '--yes'], run)).toBe(1);
 		expect(run.errors.at(-1)).toContain('`fail` exited with 3.');
 		expect(sh('tag', '--list', 'deploy/bad/*')).toBe('');
+	});
+
+	it('runs checks, reads secrets and asks before shipping the first site, then verifies', async () => {
+		const run = context();
+		delete process.env['SHIP_TEST_TOKEN'];
+		expect(await main(['deploy', 'prod', '--confirm', 'prod'], run)).toBe(1);
+		expect(run.errors.at(-1)).toContain('Stopped before anything changed: TOKEN');
+		expect(commands).toStrictEqual(['echo check']);
+
+		process.env['SHIP_TEST_TOKEN'] = 's3cret';
+		expect(await main(['deploy', 'prod', '--yes'], run)).toBe(1);
+		expect(run.errors.at(-1)).toContain('pass --confirm prod');
+		expect(sh('tag', '--list')).toBe('');
+
+		commands.length = 0;
+		expect(await main(['deploy', 'prod', '--confirm', 'prod'], run)).toBe(1);
+		delete process.env['SHIP_TEST_TOKEN'];
+		expect(commands).toStrictEqual(['echo check', 'echo deploy', 'echo prod', 'fail verify']);
+		expect(environments.at(-2)).toStrictEqual({ TOKEN: 's3cret' });
+		expect(sh('tag', '--list').split('\n')).toStrictEqual([
+			'deploy/app/2026-12-13-102030',
+			'deploy/prod/2026-12-13-102030',
+		]);
+		expect(run.errors.at(-1)).toBe('!! prod is LIVE, but `fail verify` exited with 3. To undo it: vercel rollback');
+		expect([...run.output, ...run.errors].join('\n')).not.toContain('s3cret');
 	});
 
 	it('installs the agent skills, updates stale ones, and keeps hand edits', async () => {

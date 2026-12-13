@@ -7,6 +7,8 @@ import { type LaunchBrowser, launchChromium } from './browser.js';
 
 /** What a command may use; tests pass their own. */
 export interface Context {
+	/** Asks for a typed answer; null when there is no terminal to ask in. */
+	readonly ask: (question: string) => Promise<string | null>;
 	/** Asks a yes/no question; false when there is no terminal to ask in. */
 	readonly confirm: (question: string) => Promise<boolean>;
 	readonly error: (text: string) => void;
@@ -18,8 +20,11 @@ export interface Context {
 	readonly packageRoot: string;
 	readonly print: (text: string) => void;
 	readonly rootDirectory: string;
-	/** Runs a shell command in the repository with this terminal; resolves to its exit code. */
-	readonly runCommand: (command: string) => Promise<number>;
+	/**
+	 * Runs a shell command in the repository with this terminal, adding `env`
+	 * to its environment; resolves to its exit code.
+	 */
+	readonly runCommand: (command: string, env?: Readonly<Record<string, string>>) => Promise<number>;
 }
 
 /** Thrown for a failure whose message says everything; the CLI prints it and exits 1. */
@@ -27,23 +32,28 @@ export class CommandError extends Error {
 	override readonly name = 'CommandError';
 }
 
-async function confirmInTerminal(question: string): Promise<boolean> {
+async function askInTerminal(question: string): Promise<string | null> {
 	if (!process.stdin.isTTY) {
-		return false;
+		return null;
 	}
 
 	const readline = createInterface({ input: process.stdin, output: process.stdout });
 	try {
-		return (await readline.question(`${question} [y/N] `)).trim().toLowerCase() === 'y';
+		return (await readline.question(question)).trim();
 	} finally {
 		readline.close();
 	}
+}
+
+async function confirmInTerminal(question: string): Promise<boolean> {
+	return (await askInTerminal(`${question} [y/N] `))?.toLowerCase() === 'y';
 }
 
 /** The real context: this process's terminal and the repository at `rootDirectory`. */
 export function processContext(rootDirectory: string, packageRoot: string): Context {
 	const git = createGit(rootDirectory);
 	return {
+		ask: askInTerminal,
 		confirm: confirmInTerminal,
 		error: (text) => process.stderr.write(`${text}\n`),
 		git,
@@ -53,9 +63,14 @@ export function processContext(rootDirectory: string, packageRoot: string): Cont
 		packageRoot,
 		print: (text) => process.stdout.write(`${text}\n`),
 		rootDirectory,
-		runCommand: async (command) =>
+		runCommand: async (command, env = {}) =>
 			new Promise((resolve, reject) => {
-				const child = spawn(command, { cwd: rootDirectory, shell: true, stdio: 'inherit' });
+				const child = spawn(command, {
+					cwd: rootDirectory,
+					env: { ...process.env, ...env },
+					shell: true,
+					stdio: 'inherit',
+				});
 				child.on('error', reject);
 				child.on('exit', (code, signal) => {
 					resolve(code ?? (signal === null ? 1 : 128));

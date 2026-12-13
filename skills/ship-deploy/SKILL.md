@@ -22,9 +22,20 @@ Show the person that list (and the post) before deploying, and point out anythin
 npx owvy-ship deploy <site>
 ```
 
-It refuses unless the checkout is a clean main branch that matches origin. Then it shows what ships, asks, runs the site's `deploy` command from the config, and when that succeeds tags the commit `deploy/<site>/<UTC time>`, pushes the tag, and posts the release to Slack for sites with `announce: true`. When the command fails it posts one line saying so and stops.
+It refuses unless the checkout is a clean main branch that matches origin. Then, from the site's config:
 
-- It asks in the terminal. Pass `--yes` only after the person has said to deploy that site in this conversation.
+1. runs its `checks` (and those of its `first` site), and stops if one fails or the checkout changed meanwhile;
+2. reads every secret its steps need, and stops if one is missing;
+3. asks;
+4. ships the `first` site, if any, then the site: runs each `deploy` command in order and tags the commit `deploy/<site>/<UTC time>`;
+5. runs `verify` against the live site;
+6. posts the release to Slack for sites with `announce: true`.
+
+Nothing changes before step 3. When a command fails it posts one line saying so and stops.
+
+- It asks in the terminal. Pass `--yes` only after the person has said to deploy that site in this conversation. A site with `confirm: 'type'` needs `--confirm <site>` instead: pass it only when the person named that exact site.
+- Checks can take a long time (a full test suite). Run the deploy in the foreground and let it finish; don't run the checks yourself first.
+- A failed `verify` means the site is live with a problem. Tell the person at once and quote the `rollback` command it prints; don't roll back unless they say so.
 - Slack never fails a deploy. A missing token or a failed post is a warning: report it and offer `announce` (below).
 - A failed deploy command may leave the site half deployed. Read its output, tell the person what failed and where, and don't retry on your own.
 - If the repository's own deploy script already tags and posts (read it first), run that script instead. Don't record or announce twice.
