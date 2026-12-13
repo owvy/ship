@@ -88,7 +88,7 @@ beforeEach(() => {
 		'owvy.config.ts',
 		[
 			'const config: { ship: Record<string, unknown> } = {',
-			"\tship: { notify: { slack: {} }, environments: { app: { name: 'acme.app', notify: true, deploy: 'echo deploy' }, bad: { deploy: 'fail' }, prod: { dependsOn: ['app'], confirmByTyping: true, preflight: 'echo signed-in', beforeDeploy: 'echo check', deploy: { run: 'echo prod', env: { TOKEN: 'env:SHIP_TEST_TOKEN' } }, afterDeploy: 'fail verify', rollbackHint: 'vercel rollback' }, late: { preflight: 'fail login', beforeDeploy: 'echo long', deploy: 'echo late' }, hosted: { beforeDeploy: 'echo long', deploy: 'vercel deploy --prod' }, loud: { notify: true, deploy: 'fail loudly' } } },",
+			"\tship: { notify: { slack: {} }, environments: { app: { name: 'acme.app', notify: true, deploy: 'echo deploy' }, bad: { deploy: 'fail' }, prod: { dependsOn: ['app'], confirmByTyping: true, preflight: 'echo signed-in', beforeDeploy: 'echo check', deploy: { run: 'echo prod', env: { TOKEN: 'env:SHIP_TEST_TOKEN' } }, afterDeploy: 'fail verify', rollbackHint: 'vercel rollback' }, late: { preflight: 'fail login', beforeDeploy: 'echo long', deploy: 'echo late' }, hosted: { beforeDeploy: 'echo long', deploy: 'vercel deploy --prod' }, loud: { notify: true, deploy: 'fail loudly' }, paused: { disabled: 'Neon migration until Friday', deploy: 'echo paused' }, after: { dependsOn: ['paused'], deploy: 'echo after' } } },",
 			'};',
 			'export default config;',
 			'',
@@ -334,6 +334,17 @@ describe('owvy-ship', () => {
 		]);
 		expect(run.errors.at(-1)).toBe('!! prod is LIVE, but `fail verify` exited with 3. To undo it: vercel rollback');
 		expect([...run.output, ...run.errors].join('\n')).not.toContain('s3cret');
+	});
+
+	it('refuses a disabled environment, and one that depends on it, with the reason', async () => {
+		const run = context();
+		expect(await main(['deploy', 'paused', '--yes'], run)).toBe(1);
+		expect(run.errors.at(-1)).toBe(
+			'paused is disabled (Neon migration until Friday). Remove ship.environments.paused.disabled in owvy.config.ts to deploy it again.',
+		);
+		expect(await main(['deploy', 'after', '--yes'], run)).toBe(1);
+		expect(run.errors.at(-1)).toContain('paused is disabled');
+		expect(commands).toStrictEqual([]);
 	});
 
 	it('checks .vercelignore and the sign-in of the CLIs the commands use before anything else', async () => {

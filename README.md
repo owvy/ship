@@ -74,17 +74,18 @@ The GitHub repository is read from the `origin` remote (or `GITHUB_REPOSITORY` i
 
 **Environments** are where the app deploys, keyed by the name you type: `npx owvy-ship deploy production`.
 
-| Option            | What it does                                                                                                       | Default               |
-| ----------------- | ------------------------------------------------------------------------------------------------------------------ | --------------------- |
-| `name`            | How people know it, in messages and the Slack post.                                                                | the key               |
-| `dependsOn`       | Environments deployed first with the same commit, such as a demo before production.                                | none                  |
-| `preflight`       | Your own quick checks that must pass first. Vercel and 1Password sign-ins are already checked for you (see below). | none                  |
-| `beforeDeploy`    | Commands that must pass before anything changes, such as the full test suite. They run after the question.         | none                  |
-| `deploy`          | The commands that deploy it, in order.                                                                             | none (can't `deploy`) |
-| `afterDeploy`     | Commands that check the live environment, such as read-only smoke tests. A failure can't undo the deploy.          | none                  |
-| `rollbackHint`    | The command shown (never run) when `afterDeploy` fails.                                                            | none                  |
-| `confirmByTyping` | Ask the person to type the environment's key instead of answering yes.                                             | `false`               |
-| `notify`          | Post each deploy to the channels in `ship.notify`.                                                                 | `false`               |
+| Option            | What it does                                                                                                                                    | Default               |
+| ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- | --------------------- |
+| `name`            | How people know it, in messages and the Slack post.                                                                                             | the key               |
+| `dependsOn`       | Environments deployed first with the same commit, such as a demo before production.                                                             | none                  |
+| `preflight`       | Your own quick checks that must pass first. Vercel and 1Password sign-ins are already checked for you (see below).                              | none                  |
+| `beforeDeploy`    | Commands that must pass before anything changes, such as the full test suite. They run after the question.                                      | none                  |
+| `deploy`          | The commands that deploy it, in order.                                                                                                          | none (can't `deploy`) |
+| `disabled`        | Stops deploys for now: `true`, or better the reason, such as `'Neon migration until Friday'`. Environments that `dependsOn` it are stopped too. | `false`               |
+| `afterDeploy`     | Commands that check the live environment, such as read-only smoke tests. A failure can't undo the deploy.                                       | none                  |
+| `rollbackHint`    | The command shown (never run) when `afterDeploy` fails.                                                                                         | none                  |
+| `confirmByTyping` | Ask the person to type the environment's key instead of answering yes.                                                                          | `false`               |
+| `notify`          | Post each deploy to the channels in `ship.notify`.                                                                                              | `false`               |
 
 Each command is a string, or `{ run, env }` to give that command its own environment variables. An `env` value starting with `op://`, `env:` or `cmd:` is a secret, read before anything changes and never printed.
 
