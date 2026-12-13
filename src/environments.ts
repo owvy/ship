@@ -1,13 +1,6 @@
-import {
-	ConfigError,
-	configFileName,
-	isObject,
-	type Json,
-	onlyKnownKeys,
-	optionalText,
-	section,
-	text,
-} from './config-values.js';
+import * as z from 'zod/mini';
+
+import { configProblem, flag, namedRecord, optionalText, options, text, textList } from './config-values.js';
 
 /** One shell command of a deploy, with the environment variables it gets. */
 export interface Step {
@@ -66,144 +59,88 @@ export interface EnvironmentOptions {
 	readonly url?: string;
 }
 
-function readStep(value: unknown, where: string): Step {
-	if (typeof value === 'string' && value.trim() !== '') {
-		return { env: {}, run: value };
-	}
+const variableName = /^[a-z_]\w*$/i;
 
-	if (!isObject(value)) {
-		throw new ConfigError(`${configFileName}: "ship.${where}" must be a command or { run, env }.`);
-	}
+const stepEnv = namedRecord(variableName, 'is not a valid variable name', text());
+const stepObject = options({ env: stepEnv, run: text() }, 'must be a command or { run, env }');
+const stringAsRun = z.transform((value: unknown) => (typeof value === 'string' ? { run: value } : value));
 
-	onlyKnownKeys(value, ['run', 'env'], where);
-	const env: Record<string, string> = {};
-	const variables = Object.entries(section(value, 'env'));
-	for (const [name, variable] of variables) {
-		if (!/^[a-z_]\w*$/i.test(name)) {
-			throw new ConfigError(`${configFileName}: "ship.${where}.env" has an invalid variable name "${name}".`);
+/** A command, or `{ run, env }`; a plain string becomes `{ run }`. */
+const step = z.pipe(stringAsRun, stepObject);
+
+/** One step or a list of them; left out (or null) is none. */
+const steps = z.pipe(
+	z.transform((value: unknown): unknown[] => {
+		if (value === undefined || value === null) {
+			return [];
 		}
 
-		env[name] = text({ variable }, 'variable', `${where}.env.${name}`, '');
-	}
+		return Array.isArray(value) ? value : [value];
+	}),
+	z.array(step),
+);
 
-	return { env, run: text(value, 'run', `${where}.run`, '') };
-}
+const trueFalseOrReason = 'must be true, false or the reason';
+const reason = z.string().check(z.refine((value) => value.trim() !== '', trueFalseOrReason));
+const trueOrReason = z.union([z.boolean(), reason], { error: trueFalseOrReason });
 
-function readSteps(source: Json, key: string, where: string): Step[] {
-	const value = source[key] ?? [];
-	const list: readonly unknown[] = Array.isArray(value) ? value : [value];
-	return list.map((step, index) => readStep(step, `${where}.${key}[${index}]`));
-}
+/** `true` (no reason given) or the reason; false and left out are null. */
+const disabled = z.pipe(
+	z._default(trueOrReason, false),
+	z.transform((value) => {
+		if (value === false) {
+			return null;
+		}
 
-function flag(source: Json, key: string, where: string): boolean {
-	const value = source[key] ?? false;
-	if (typeof value !== 'boolean') {
-		throw new ConfigError(`${configFileName}: "ship.${where}.${key}" must be true or false.`);
-	}
+		return value === true ? 'no reason given' : value;
+	}),
+);
 
-	return value;
-}
+const httpUrl = text().check(
+	z.refine((value) => /^https?:\/\/[^\s/]+/.test(value), 'must be an http(s) address, such as https://example.com'),
+);
+const optionalUrl = z._default(z.nullable(httpUrl), null);
 
-function readDependsOn(source: Json, where: string): string[] {
-	const value: unknown = source['dependsOn'] ?? [];
-	const keys: readonly unknown[] = Array.isArray(value) ? value : [null];
-	const named = keys.filter((key) => typeof key === 'string');
-	if (named.length !== keys.length) {
-		throw new ConfigError(`${configFileName}: "ship.${where}.dependsOn" must be a list of environment keys.`);
-	}
+const environment = options(
+	{
+		afterDeploy: steps,
+		beforeDeploy: steps,
+		confirmByTyping: flag(),
+		dependsOn: textList('environment keys'),
+		deploy: steps,
+		disabled,
+		notify: flag(),
+		rollbackHint: optionalText(),
+		url: optionalUrl,
+	} satisfies Record<keyof EnvironmentOptions, z.core.SomeType>,
+	"must be an object, such as { deploy: 'npm run deploy' }",
+);
 
-	return named;
-}
-
-// Every option, so a new one can't be left out of the unknown-key check.
-const environmentKeys = Object.keys({
-	afterDeploy: true,
-	beforeDeploy: true,
-	confirmByTyping: true,
-	dependsOn: true,
-	deploy: true,
-	disabled: true,
-	notify: true,
-	rollbackHint: true,
-	url: true,
-} satisfies Record<keyof EnvironmentOptions, true>);
-
-function readDisabled(source: Json, where: string): string | null {
-	const value = source['disabled'] ?? false;
-	if (value === false) {
-		return null;
-	}
-
-	if (value === true) {
-		return 'no reason given';
-	}
-
-	if (typeof value !== 'string' || value.trim() === '') {
-		throw new ConfigError(`${configFileName}: "ship.${where}.disabled" must be true, false or the reason.`);
-	}
-
-	return value;
-}
-
-function readUrl(source: Json, where: string): string | null {
-	const value = optionalText(source, 'url', `${where}.url`);
-	if (value !== null && !/^https?:\/\/[^\s/]+/.test(value)) {
-		throw new ConfigError(
-			`${configFileName}: "ship.${where}.url" must be an http(s) address, such as https://example.com.`,
-		);
-	}
-
-	return value;
-}
-
-function readEnvironment(key: string, source: Json): Environment {
-	const where = `environments.${key}`;
-	onlyKnownKeys(source, environmentKeys, where);
-	const url = readUrl(source, where);
-	return {
-		afterDeploy: readSteps(source, 'afterDeploy', where),
-		beforeDeploy: readSteps(source, 'beforeDeploy', where),
-		confirmByTyping: flag(source, 'confirmByTyping', where),
-		dependsOn: readDependsOn(source, where),
-		deploy: source['deploy'] === null ? [] : readSteps(source, 'deploy', where),
-		disabled: readDisabled(source, where),
-		name: url === null ? key : new URL(url).host,
-		notify: flag(source, 'notify', where),
-		rollbackHint: optionalText(source, 'rollbackHint', `${where}.rollbackHint`),
-		url,
-	};
-}
+/** The `environments` schema: keys are what the command line uses. */
+export const environmentsSchema: z.ZodMiniType<Record<string, Omit<Environment, 'name'>>> = namedRecord(
+	/^[\w-]+$/,
+	'may only use letters, digits, "-" and "_"',
+	environment,
+);
 
 /**
- * Reads `ship.environments`, checking that `dependsOn` names other
+ * Names each checked environment and checks that `dependsOn` names other
  * environments that depend on nothing themselves.
  */
-export function readEnvironments(source: Json): Record<string, Environment> {
+export function readEnvironments(
+	checked: Readonly<Record<string, Omit<Environment, 'name'>>>,
+): Record<string, Environment> {
 	const environments: Record<string, Environment> = {};
-	const entries = Object.entries(section(source, 'environments'));
-	for (const [key, value] of entries) {
-		if (!/^[\w-]+$/.test(key)) {
-			throw new ConfigError(`${configFileName}: ship.environments "${key}" may only use letters, digits, "-" and "_".`);
-		}
-
-		if (!isObject(value)) {
-			throw new ConfigError(
-				`${configFileName}: "ship.environments.${key}" must be an object, such as { deploy: 'npm run deploy' }.`,
-			);
-		}
-
-		environments[key] = readEnvironment(key, value);
-	}
-
-	for (const [key, environment] of Object.entries(environments)) {
-		const wrong = environment.dependsOn.find(
-			(other) => other === key || (environments[other]?.dependsOn.length ?? 1) > 0,
-		);
+	for (const [key, each] of Object.entries(checked)) {
+		const wrong = each.dependsOn.find((other) => other === key || (checked[other]?.dependsOn.length ?? 1) > 0);
 		if (wrong !== undefined) {
-			throw new ConfigError(
-				`${configFileName}: "ship.environments.${key}.dependsOn" names "${wrong}", which must be another environment that depends on nothing.`,
+			throw configProblem(
+				['environments', key, 'dependsOn'],
+				`names "${wrong}", which must be another environment that depends on nothing`,
 			);
 		}
+
+		environments[key] = { ...each, name: each.url === null ? key : new URL(each.url).host };
 	}
 
 	return environments;

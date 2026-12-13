@@ -107,8 +107,12 @@ describe('parseConfig', () => {
 		expect(() => parseConfig({ warnWhenChanged: { migrations: 'prisma/migrations/**' } }, 'a/b')).toThrow(
 			`"ship.warnWhenChanged" must be a list of paths, such as ['prisma/migrations/**'].`,
 		);
-		expect(() => parseConfig({ warnWhenChanged: [' '] }, 'a/b')).toThrow(/must be a list of paths/);
-		expect(() => parseConfig({ environments: { 'a b': {} } }, 'a/b')).toThrow(/ship.environments "a b" may only use/);
+		expect(() => parseConfig({ warnWhenChanged: [' '] }, 'a/b')).toThrow(
+			'"ship.warnWhenChanged[0]" must be a non-empty string.',
+		);
+		expect(() => parseConfig({ environments: { 'a b': {} } }, 'a/b')).toThrow(
+			'"ship.environments.a b" may only use letters, digits, "-" and "_".',
+		);
 		expect(() => parseConfig({ environments: { app: { dependsOn: ['app'] } } }, 'a/b')).toThrow(
 			'"ship.environments.app.dependsOn" names "app"',
 		);
@@ -123,7 +127,16 @@ describe('parseConfig', () => {
 		);
 		expect(() =>
 			parseConfig({ environments: { app: { deploy: [{ env: { 'A-B': 'x' }, run: 'x' }] } } }, 'a/b'),
-		).toThrow('invalid variable name');
+		).toThrow('"ship.environments.app.deploy[0].env.A-B" is not a valid variable name.');
+	});
+
+	it('names every problem at once, one per line', () => {
+		expect(() => parseConfig({ defaultBranch: '', media: { maxFiles: 1.5 } }, 'a/b')).toThrow(
+			[
+				'owvy.config.ts: "ship.defaultBranch" must be a non-empty string.',
+				'owvy.config.ts: "ship.media.maxFiles" must be a whole number of at least 1.',
+			].join('\n'),
+		);
 	});
 
 	it('refuses a key it does not know, and names the closest one', () => {
