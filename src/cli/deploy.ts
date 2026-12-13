@@ -9,7 +9,7 @@ import {
 import { readSecret, readShipped, readSinceLastDeploy } from '../io.js';
 import { failureMessage, formatReleasePreview, type ReleasePost, releasePost } from '../release-post.js';
 import { postLine, postRelease, type SlackClient } from '../slack.js';
-import { parseArguments } from './arguments.js';
+import { parseArguments, revision } from './arguments.js';
 import { CommandError, type Context, repositoryUrl } from './context.js';
 
 /** The environment named first in `positional`, or the only one configured. */
@@ -88,7 +88,8 @@ export async function record(context: Context, commandArguments: readonly string
 	const { positional } = parseArguments(commandArguments);
 	const config = await context.loadConfig();
 	const { key, site } = pickEnvironment(config, positional);
-	await recordDeploy(context, key, site, await context.git('rev-parse', `${positional[1] ?? 'HEAD'}^0`));
+	const commit = revision(positional[1] ?? 'HEAD', 'The commit');
+	await recordDeploy(context, key, site, await context.git('rev-parse', `${commit}^0`));
 }
 
 /** Tags `sha` as deployed to `site` and pushes the tag; resolves to the tag. */
@@ -175,8 +176,9 @@ export async function announceFailure(context: Context, commandArguments: readon
 	}
 
 	const failedAt = values.get('--failed-at');
+	const commit = revision(values.get('--commit') ?? 'HEAD', '--commit');
 	const text = failureMessage({
-		commit: await context.git('rev-parse', '--short', values.get('--commit') ?? 'HEAD'),
+		commit: await context.git('rev-parse', '--short', commit),
 		...(failedAt !== undefined && { failedAt: findEnvironment(config, failedAt).name }),
 		reason,
 		repositoryUrl: repositoryUrl(config),

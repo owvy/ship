@@ -67,8 +67,8 @@ export async function screenshot(context: Context, commandArguments: readonly st
 
 	const config = await context.loadConfig();
 	const name = values.get('--name') ?? screenshotFileName(pagePath, size);
-	if (!name.endsWith('.png')) {
-		throw new CommandError('--name must end in .png.');
+	if (!/^[\w.-]+\.png$/.test(name) || name.startsWith('.')) {
+		throw new CommandError('--name must be a file name ending in .png, such as calendar-tablet.png.');
 	}
 
 	const relativeDirectory = mediaDirectory(config.changelog.directory, pullNumber);

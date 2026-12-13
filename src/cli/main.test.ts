@@ -1,6 +1,6 @@
 /* eslint-disable sonarjs/no-os-command-from-path -- these tests drive the git on PATH, as the CLI does */
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
@@ -149,6 +149,32 @@ describe('owvy-ship', () => {
 		expect(run.errors.at(-1)).toContain("changelog/media/7/ can't be posted:");
 	});
 
+	it('refuses changelog files that link outside the repository', async () => {
+		const run = context();
+		const outside = path.join(path.dirname(repo.root), 'id_ed25519');
+		writeFileSync(outside, 'PRIVATE KEY');
+		write('changelog/pending/7.md', '- Added a page.\n');
+		mkdirSync(path.join(repo.root, 'changelog/media/7'), { recursive: true });
+		symlinkSync(outside, path.join(repo.root, 'changelog/media/7/shot.png'));
+		expect(await main(['changelog', 'check', '7'], run)).toBe(1);
+		expect(run.errors.at(-1)).toContain('- shot.png is a link to something outside the repository');
+
+		rmSync(path.join(repo.root, 'changelog/media/7'), { recursive: true });
+		symlinkSync(path.dirname(repo.root), path.join(repo.root, 'changelog/media/7'));
+		expect(await main(['changelog', 'check', '7'], run)).toBe(1);
+		expect(run.errors.at(-1)).toContain('- changelog/media/7 is a link to something outside the repository');
+
+		rmSync(path.join(repo.root, 'changelog/pending/7.md'));
+		symlinkSync(outside, path.join(repo.root, 'changelog/pending/7.md'));
+		expect(await main(['changelog', 'check', '7'], run)).toBe(1);
+		expect(run.errors.at(-1)).toBe(
+			'changelog/pending/7.md is a link to something outside the repository; commit the file itself.',
+		);
+		await expect(foldChangelog(run, ['7'], async () => ({ merged: true, mergedAt: null, title: 'x' }))).rejects.toThrow(
+			'is a link to something outside the repository',
+		);
+	});
+
 	it('records deploys and reports what merged since', async () => {
 		const run = context();
 		expect(await main(['pending', 'app'], run)).toBe(0);
@@ -282,6 +308,20 @@ describe('owvy-ship', () => {
 		expect(await main(['screenshot', '7', '/'], run)).toBe(1);
 		expect(run.errors.at(-1)).toContain('already has 3 pictures');
 		expect(await main(['screenshot', '7', '/', '--name', 'a.png'], run)).toBe(0);
+	});
+
+	it('refuses file names and git revisions that could reach outside what they name', async () => {
+		const run = context();
+		expect(await main(['screenshot', '7', '/', '--name', '../../outside.png'], run)).toBe(1);
+		expect(run.errors.at(-1)).toContain('--name must be a file name ending in .png');
+		expect(await main(['record', 'app', '-q'], run)).toBe(1);
+		expect(run.errors.at(-1)).toBe('The commit must be a commit, branch or tag, not "-q".');
+		write('changelog/pending/7.md', '- Added a page.\n');
+		expect(await main(['changelog', 'check', '7', '--output=/tmp/owvy-ship-test'], run)).toBe(1);
+		expect(run.errors.at(-1)).toBe('The base must be a commit, branch or tag, not "--output=/tmp/owvy-ship-test".');
+		expect(await main(['changelog', 'check', '7', 'HEAD', '-p'], run)).toBe(1);
+		expect(await main(['announce-failure', 'app', '--reason', 'x', '--commit', '-p'], run)).toBe(1);
+		expect(run.errors.at(-1)).toBe('--commit must be a commit, branch or tag, not "-p".');
 	});
 
 	it('deploys a clean main, records it, and stops on a failed command', async () => {
