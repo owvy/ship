@@ -229,11 +229,11 @@ The source is the truth: `sync` only creates and updates, never deletes. It list
 
 ### Built-in plugins
 
-| Plugin                                      | What it does                                                                                                                                                               |
-| ------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `onePassword({ vault, item, sharedItem? })` | Reads `item` with the `op` CLI (signed in, or `OP_SERVICE_ACCOUNT_TOKEN`). Fields named like a variable (`API_KEY`) are the values; `sharedItem`'s fields come underneath. |
-| `envFiles(...files)`                        | Reads `.env` files; a later file wins.                                                                                                                                     |
-| `vercel({ environment, ignore?, token? })`  | Writes to one Vercel environment of the project `vercel link` saved (or `VERCEL_PROJECT_ID`), with `env:VERCEL_TOKEN` (or `token: 'op://…'`).                              |
+| Plugin                                      | What it does                                                                                                                                                                      |
+| ------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `onePassword({ vault, item, sharedItem? })` | Reads `item` with the `op` CLI (signed in, or `OP_SERVICE_ACCOUNT_TOKEN`). Fields named like a variable (`API_KEY`) are the values; `sharedItem`'s fields come underneath.        |
+| `envFiles(...files)`                        | Reads `.env` files; a later file wins.                                                                                                                                            |
+| `vercel({ environment, ignore?, token? })`  | Writes to one Vercel environment of the project `vercel link` saved (or `VERCEL_PROJECT_ID`), as you are signed in with `vercel login` (or `VERCEL_TOKEN`, or `token: 'op://…'`). |
 
 Share settings with a constant: `const vault = { vault: 'Acme', sharedItem: 'Global' }`, then `onePassword({ ...vault, item: 'Live' })`.
 

@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import os, { tmpdir } from 'node:os';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import type { EnvVariable, PluginContext } from '../env/plugin.js';
 
@@ -150,7 +150,7 @@ describe('vercel', () => {
 			},
 			rootDirectory: root,
 		});
-		const target = vercel({ environment: 'production', ignore: ['BLOB_STORE_ID'] });
+		const target = vercel({ environment: 'production', ignore: ['BLOB_STORE_ID'], token: 'op://Acme/Vercel/token' });
 		expect(target.ignore).toStrictEqual(['BLOB_STORE_ID']);
 		expect(await target.list(context)).toStrictEqual([
 			{ id: 'e1', key: 'A', lockedBecause: null },
@@ -174,7 +174,62 @@ describe('vercel', () => {
 			},
 			{ body: { value: 'y' }, method: 'PATCH', url: 'https://api.vercel.com/v9/projects/prj_1/env/e1?teamId=team_1' },
 		]);
-		expect((await vercel({ environment: 'preview' }).list(context)).map(({ key }) => key)).toStrictEqual(['B', 'D']);
+		const preview = vercel({ environment: 'preview', token: 'env:SHIP_VERCEL_TOKEN' });
+		expect((await preview.list(context)).map(({ key }) => key)).toStrictEqual(['B', 'D']);
+	});
+
+	it('uses VERCEL_TOKEN, else the token of `vercel login` after `vercel whoami`', async () => {
+		const dataHome = mkdtempSync(path.join(tmpdir(), 'owvy-vercel-cli-'));
+		// A real `vercel login` on this machine must not count.
+		const home = vi.spyOn(os, 'homedir').mockReturnValue(path.join(dataHome, 'home'));
+		vi.stubEnv('XDG_DATA_HOME', dataHome);
+		vi.stubEnv('APPDATA', '');
+		vi.stubEnv('VERCEL_TOKEN', '');
+		const ran: string[] = [];
+		const bearers: string[] = [];
+		const context = (whoami: () => Promise<string>): PluginContext =>
+			pluginContext({
+				exec: async (command, commandArguments) => {
+					ran.push([command, ...commandArguments].join(' '));
+					return whoami();
+				},
+				fetch: async (_input, init) => {
+					bearers.push(new Headers(init?.headers).get('authorization') ?? '');
+					return Response.json({ envs: [] });
+				},
+			});
+		const signedIn = context(async () => 'gabriel');
+		const target = (): ReturnType<typeof vercel> => vercel({ environment: 'production', projectId: 'prj_1' });
+		await expect(target().list(signedIn)).rejects.toThrow("Could not find the Vercel CLI's sign-in.");
+
+		mkdirSync(path.join(dataHome, 'home', '.vercel'), { recursive: true });
+		writeFileSync(path.join(dataHome, 'home', '.vercel', 'auth.json'), JSON.stringify({ token: 'home-token' }));
+		await target().list(signedIn);
+		expect(bearers.at(-1)).toBe('Bearer home-token');
+		mkdirSync(path.join(dataHome, 'com.vercel.cli'));
+		writeFileSync(path.join(dataHome, 'com.vercel.cli', 'auth.json'), JSON.stringify({ token: 'cli-token' }));
+		await target().list(signedIn);
+		expect(ran).toStrictEqual(['vercel whoami', 'vercel whoami', 'vercel whoami']);
+		expect(bearers.at(-1)).toBe('Bearer cli-token');
+
+		const signedOut = context(async () => {
+			throw new Error('exit 1');
+		});
+		await expect(target().list(signedOut)).rejects.toThrow(
+			'Sign in to Vercel with `vercel login`, or set VERCEL_TOKEN.',
+		);
+		const missing = context(async () => {
+			throw Object.assign(new Error('spawn vercel ENOENT'), { code: 'ENOENT' });
+		});
+		await expect(target().list(missing)).rejects.toThrow('The Vercel CLI is not installed.');
+
+		vi.stubEnv('VERCEL_TOKEN', 'env-token');
+		ran.length = 0;
+		await target().list(signedOut);
+		expect(ran).toStrictEqual([]);
+		expect(bearers.at(-1)).toBe('Bearer env-token');
+		vi.unstubAllEnvs();
+		home.mockRestore();
 	});
 
 	it("names Vercel's error without the body it answered with", async () => {
@@ -187,7 +242,7 @@ describe('vercel', () => {
 			fetch: async () => answers.shift() ?? new Response(null, { status: 500 }),
 			rootDirectory: root,
 		});
-		const target = vercel({ environment: 'production', projectId: 'prj_1' });
+		const target = vercel({ environment: 'production', projectId: 'prj_1', token: 'env:SHIP_VERCEL_TOKEN' });
 		const value = { value: 's3cret', variable: variable('A') };
 		await expect(target.create(context, [value])).rejects.toThrow(
 			'Vercel POST /v10/projects/prj_1/env answered 403: forbidden: Not authorized',

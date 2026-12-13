@@ -1,5 +1,6 @@
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 
 import type { EnvTarget, EnvValue, PluginContext, RemoteVariable } from '../env/plugin.js';
@@ -16,8 +17,66 @@ export interface VercelOptions {
 	readonly projectId?: string;
 	/** Default: `VERCEL_ORG_ID`, else the one `vercel link` saved. */
 	readonly teamId?: string;
-	/** A secret reference to a Vercel token. Default `env:VERCEL_TOKEN`. */
+	/** A secret reference to a Vercel token. Default: `VERCEL_TOKEN`, else your `vercel login`. */
 	readonly token?: string;
+}
+
+/** Where the Vercel CLI keeps its sign-in (auth.json) on each system. */
+function cliDataFolders(): string[] {
+	const home = os.homedir();
+	const dataHome = process.env['XDG_DATA_HOME'];
+	const appData = process.env['APPDATA'];
+	return [
+		...(dataHome === undefined || dataHome === '' ? [] : [path.join(dataHome, 'com.vercel.cli')]),
+		path.join(home, 'Library', 'Application Support', 'com.vercel.cli'),
+		path.join(home, '.local', 'share', 'com.vercel.cli'),
+		...(appData === undefined || appData === '' ? [] : [path.join(appData, 'com.vercel.cli')]),
+		path.join(home, '.vercel'),
+	];
+}
+
+/** The token in one auth.json, or undefined. Its text is never put in an error: it holds the token. */
+async function tokenIn(file: string): Promise<string | undefined> {
+	try {
+		const saved: unknown = JSON.parse(await readFile(file, 'utf8'));
+		return isRecord(saved) ? text(saved['token']) : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+/** The token `vercel login` saved. `vercel whoami` goes first, so a signed-out CLI stops here and an expiring session is renewed. */
+async function cliToken(context: PluginContext): Promise<string> {
+	try {
+		await context.exec('vercel', ['whoami']);
+	} catch (error) {
+		const missing = isRecord(error) && error['code'] === 'ENOENT';
+		throw new Error(
+			missing
+				? 'The Vercel CLI is not installed. Install it (npm install -g vercel) and run `vercel login`, or set VERCEL_TOKEN.'
+				: 'Sign in to Vercel with `vercel login`, or set VERCEL_TOKEN.',
+			{ cause: error },
+		);
+	}
+
+	for (const folder of cliDataFolders()) {
+		const token = await tokenIn(path.join(folder, 'auth.json'));
+		if (token !== undefined) {
+			return token;
+		}
+	}
+
+	throw new Error("Could not find the Vercel CLI's sign-in. Run `vercel login`, or set VERCEL_TOKEN.");
+}
+
+/** The token from `options.token`, else `VERCEL_TOKEN`, else the Vercel CLI's sign-in. */
+async function readToken(context: PluginContext, reference: string | undefined): Promise<string> {
+	if (reference !== undefined) {
+		return context.readSecret(reference);
+	}
+
+	const fromEnv = process.env['VERCEL_TOKEN'];
+	return fromEnv === undefined || fromEnv === '' ? cliToken(context) : fromEnv;
 }
 
 interface Project {
@@ -129,7 +188,7 @@ export function vercel(options: VercelOptions): EnvTarget {
 		body?: unknown,
 	): Promise<unknown> => {
 		const project = await readProject(options, context.rootDirectory);
-		token ??= context.readSecret(options.token ?? 'env:VERCEL_TOKEN');
+		token ??= readToken(context, options.token);
 		const bearer = await token;
 		const version = method === 'PATCH' ? 'v9' : 'v10';
 		const url = new URL(
