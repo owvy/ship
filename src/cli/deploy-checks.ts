@@ -7,6 +7,9 @@ import type { Environment, ShipConfig } from '../config.js';
 import { missingVercelIgnores, signInChecks } from '../sign-ins.js';
 import { CommandError, type Context } from './context.js';
 
+/** The exit code a shell gives when it can't find the program. */
+const commandNotFound = 127;
+
 /** Why the checkout can't be deployed: it must be a clean main branch that matches origin. */
 export async function checkoutProblems(context: Context, config: ShipConfig): Promise<string[]> {
 	const main = config.defaultBranch;
@@ -63,7 +66,14 @@ export async function automaticChecks(
 
 	for (const check of signInChecks(commands)) {
 		context.print(`\n==> Signed in to the ${check.tool}?`);
-		if ((await context.runCommand(check.command)) !== 0) {
+		const code = await context.runCommand(check.command);
+		if (code === commandNotFound) {
+			throw new CommandError(
+				`Stopped before anything changed: the ${check.tool} isn't installed. Install it (${check.install}), then deploy again.`,
+			);
+		}
+
+		if (code !== 0) {
 			throw new CommandError(`Stopped before anything changed: the ${check.tool} isn't signed in. ${check.fix}`);
 		}
 	}
