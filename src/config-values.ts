@@ -37,6 +37,15 @@ export function text(source: Json, key: string, where: string, fallback: string)
 	return value;
 }
 
+/** A list of non-empty strings; `what` names its items in the error, such as "folders". */
+export function textList(value: unknown, where: string, what: string): string[] {
+	if (!Array.isArray(value) || value.some((item) => typeof item !== 'string' || item.trim() === '')) {
+		throw new ConfigError(`${configFileName}: "ship.${where}" must be a list of ${what}.`);
+	}
+
+	return value.filter((item) => typeof item === 'string');
+}
+
 export function count(source: Json, key: string, where: string, fallback: number): number {
 	const value = source[key] ?? fallback;
 	if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 1) {

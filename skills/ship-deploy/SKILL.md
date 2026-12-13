@@ -10,11 +10,11 @@ Environments (such as `demo` and `production`), their deploy commands and the Sl
 ## 1. See what would ship
 
 ```bash
-npx owvy-ship pending <env>            # pull requests merged since the last deploy, and changed risky files (e.g. migrations)
+npx owvy-ship pending <env>            # pull requests merged since the last deploy, and changed warnWhenChanged files (e.g. migrations)
 npx owvy-ship pending <env> --preview  # also the Slack post the deploy will send (--json for a machine-readable copy)
 ```
 
-Show the person that list (and the post) before deploying, and point out anything risky: changed `riskyFiles` such as migrations, a pull request without its screenshots, commits pushed without a pull request. Fix missing media in a follow-up pull request before the deploy if they want it in the post.
+Show the person that list (and the post) before deploying, and point out anything risky: changed `warnWhenChanged` files such as migrations, a pull request without its screenshots, commits pushed without a pull request. Fix missing media in a follow-up pull request before the deploy if they want it in the post.
 
 ## 2. Deploy
 

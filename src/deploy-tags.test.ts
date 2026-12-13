@@ -46,11 +46,11 @@ describe('deploy tags', () => {
 describe('formatPendingReport', () => {
 	it('says when no deploy is recorded', () => {
 		expect(
-			formatPendingReport({ commits: [], deployed: null, onMain: true, tag: null, riskyFiles: {} }, 'acme.app'),
+			formatPendingReport({ commits: [], deployed: null, onMain: true, tag: null, watchedChanges: [] }, 'acme.app'),
 		).toMatch(/No deploy of acme\.app is recorded yet/);
 	});
 
-	it('lists pull requests, other commits and migrations', () => {
+	it('lists pull requests, other commits and watched files that changed', () => {
 		expect(
 			formatPendingReport(
 				{
@@ -61,7 +61,7 @@ describe('formatPendingReport', () => {
 					deployed,
 					onMain: false,
 					tag: 'deploy/app/2026-11-15-083012',
-					riskyFiles: { migrations: ['db/migrations/0002_add.sql'], workflows: [] },
+					watchedChanges: ['db/migrations/0002_add.sql', 'vercel.json'],
 				},
 				'acme.app',
 			),
@@ -78,8 +78,9 @@ describe('formatPendingReport', () => {
 				'1 commit without a pull request:',
 				'  bbb2222  2026-11-16  Hotfix',
 				'',
-				'!! migrations changed since the last deploy (1):',
+				'!! 2 files from ship.warnWhenChanged changed since the last deploy:',
 				'  db/migrations/0002_add.sql',
+				'  vercel.json',
 			].join('\n'),
 		);
 	});
@@ -87,7 +88,7 @@ describe('formatPendingReport', () => {
 	it('says when nothing merged since', () => {
 		expect(
 			formatPendingReport(
-				{ commits: [], deployed, onMain: true, tag: 'deploy/app/2026-11-15-083012', riskyFiles: {} },
+				{ commits: [], deployed, onMain: true, tag: 'deploy/app/2026-11-15-083012', watchedChanges: [] },
 				'acme.app',
 			),
 		).toMatch(/Nothing has merged since\. acme\.app runs the default branch\.$/);
