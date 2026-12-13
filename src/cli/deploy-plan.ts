@@ -7,6 +7,8 @@ import { secretPrefixes } from '../config-values.js';
 export interface DeployPlan {
 	/** The `beforeDeploy` commands of every environment, each once. */
 	readonly beforeDeploy: readonly Step[];
+	/** Whether `--skip-before-deploy` leaves them out. */
+	readonly beforeDeploySkipped: boolean;
 	/** The environments in order: `dependsOn` first, then the one asked for. */
 	readonly chain: readonly (readonly [string, Environment])[];
 	/** Other checks made before anything changes, such as an environment's variables. */
@@ -35,7 +37,8 @@ const secretsOf = (steps: readonly Step[]): string[] =>
 
 /** The steps of `deploy` in order, as `deploy --dry-run` prints them. */
 export function formatDeployPlan(plan: DeployPlan): string {
-	const { beforeDeploy, chain, checks, key, postsTo, problems, signIns, slackToken } = plan;
+	const { beforeDeploySkipped, chain, checks, key, postsTo, problems, signIns, slackToken } = plan;
+	const beforeDeploy = beforeDeploySkipped ? [] : plan.beforeDeploy;
 	const lines = ['Dry run: what `deploy` would do. No command ran, no secret was read and nothing was deployed.', ''];
 	if (problems.length > 0) {
 		lines.push('It would stop at once:', ...problems.map((problem) => `  !! ${problem}`), '');
@@ -51,7 +54,9 @@ export function formatDeployPlan(plan: DeployPlan): string {
 		...(slackToken === null ? [] : [`  read the Slack token from ${slackToken}`]),
 		typing ? `  ask you to type ${key} (or pass --confirm ${key})` : '  ask you to confirm (or pass --yes)',
 	);
-	if (beforeDeploy.length > 0) {
+	if (beforeDeploySkipped && plan.beforeDeploy.length > 0) {
+		lines.push('', 'Before deploy: skipped (--skip-before-deploy):', ...numbered(plan.beforeDeploy));
+	} else if (beforeDeploy.length > 0) {
 		lines.push('', 'Before deploy:', ...numbered(beforeDeploy));
 	}
 
