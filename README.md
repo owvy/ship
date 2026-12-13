@@ -139,7 +139,8 @@ jobs:
 ## Deploys
 
 ```sh
-npx owvy-ship deploy <env>   # check, deploy, record, verify and post
+npx owvy-ship deploy <env>             # check, deploy, record, verify and post
+npx owvy-ship deploy <env> --dry-run   # print what it would do, and do none of it
 ```
 
 `deploy` refuses unless the checkout is a clean default branch that matches origin, then shows what ships (with any `warnWhenChanged` files that changed) and:
@@ -152,6 +153,10 @@ npx owvy-ship deploy <env>   # check, deploy, record, verify and post
 6. posts the release to Slack when `notify` is on, or one line saying what failed.
 
 Everything that needs you (sign-ins, 1Password, the question) happens in the first seconds, so you can walk away during the long checks. Nothing changes before step 4. Anything specific to one app (wiping a demo database, pushing a deploy branch) stays a command of its own in `deploy`. Slack problems only warn: they never fail a deploy.
+
+`--dry-run` prints what ships and each of these steps with its commands, the secrets they read and where from, and what would stop the deploy at once (an unclean checkout, a missing `.vercelignore` entry). It runs no command, reads no secret and deploys nothing, so it works without a sign-in.
+
+Ctrl-C during a command stops that command; ship waits for it to end and says where the deploy stopped (`vercel deploy --prod` was stopped with Ctrl-C), and a deploy that had started also says it may be half done. A CI job that is cancelled gets the same report.
 
 The steps are also commands of their own, for a deploy script that does more:
 

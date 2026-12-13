@@ -391,6 +391,58 @@ describe('owvy-ship', () => {
 		expect(commands).toStrictEqual([]);
 	});
 
+	it('prints the plan of a deploy with --dry-run, and runs, reads and records nothing', async () => {
+		const run = context();
+		delete process.env['SHIP_TEST_TOKEN'];
+		expect(await main(['deploy', 'prod', '--dry-run'], run)).toBe(0);
+		expect(commands).toStrictEqual([]);
+		expect(sh('tag', '--list')).toBe('');
+		expect(run.output.at(-1)).toBe(
+			[
+				'',
+				'Dry run: what `deploy` would do. No command ran, no secret was read and nothing was deployed.',
+				'',
+				'Before anything changes:',
+				'  read TOKEN for `echo prod` from env:SHIP_TEST_TOKEN',
+				'  ask you to type prod (or pass --confirm prod)',
+				'',
+				'Before deploy:',
+				'  1. echo check',
+				'',
+				'Deploy acme.app:',
+				'  1. echo deploy',
+				'  then tag the commit deploy/app/<time>',
+				'',
+				'Deploy prod:',
+				'  1. echo prod',
+				'  then tag the commit deploy/prod/<time>',
+				'',
+				'After deploy of prod (if one fails: vercel rollback):',
+				'  1. fail verify',
+				'',
+				'No release post.',
+			].join('\n'),
+		);
+
+		write('.gitignore', '/.next-e2e/\n');
+		expect(await main(['deploy', 'hosted', '--dry-run'], run)).toBe(0);
+		expect(run.output.at(-1)).toContain(
+			[
+				'It would stop at once:',
+				'  !! Commit or stash your changes first.',
+				"  !! `vercel deploy` uploads the folder from disk and doesn't read .gitignore. Add these to .vercelignore: /.next-e2e",
+				'',
+				'Before anything changes:',
+				'  check the Vercel CLI sign-in: vercel whoami',
+				'  ask you to confirm (or pass --yes)',
+			].join('\n'),
+		);
+		expect(await main(['deploy', 'app', '--dry-run'], run)).toBe(0);
+		expect(run.output.at(-1)).toContain('  read the Slack token from env:SLACK_BOT_TOKEN\n');
+		expect(run.output.at(-1)).toMatch(/Then post the release to #release\.$/u);
+		expect(commands).toStrictEqual([]);
+	});
+
 	it('checks .vercelignore and the sign-in of the CLIs the commands use before anything else', async () => {
 		const run = context();
 		write('.gitignore', '/.next-e2e/\n');

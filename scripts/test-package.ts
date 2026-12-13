@@ -67,6 +67,10 @@ try {
 		run(bin, ['pending', 'production']).includes('No deploy of example.com is recorded yet'),
 		"pending loads the app's owvy.config.ts with the installed package",
 	);
+	check(
+		run(bin, ['deploy', 'production', '--dry-run']).includes('Dry run: what `deploy` would do.'),
+		'deploy --dry-run prints the plan',
+	);
 } finally {
 	rmSync(work, { force: true, recursive: true });
 }

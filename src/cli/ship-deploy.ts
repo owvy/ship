@@ -1,37 +1,15 @@
-import { existsSync } from 'node:fs';
-import { readFile } from 'node:fs/promises';
-import path from 'node:path';
-
 import { type Environment, errorText, findEnvironment, type ShipConfig } from '../config.js';
 import { formatPendingReport } from '../deploy-tags.js';
 import { readSinceLastDeploy } from '../io.js';
 import { failureMessage } from '../release-post.js';
-import { missingVercelIgnores, signInChecks } from '../sign-ins.js';
+import { signInChecks } from '../sign-ins.js';
 import { postLine, postRelease, type SlackClient } from '../slack.js';
 import { parseArguments } from './arguments.js';
 import { CommandError, type Context, repositoryUrl } from './context.js';
+import { automaticChecks, chainCommands, checkoutProblems, vercelIgnoreProblem } from './deploy-checks.js';
+import { formatDeployPlan } from './deploy-plan.js';
 import { howItEnded, type ReadyStep, readySteps, runSteps, uniqueSteps } from './deploy-steps.js';
 import { channelName, lastDeployPost, pickEnvironment, recordDeploy, slackClient } from './deploy.js';
-
-/** Why the checkout can't be deployed: it must be a clean main branch that matches origin. */
-async function checkoutProblems(context: Context, config: ShipConfig): Promise<string[]> {
-	const main = config.defaultBranch;
-	await context.git('fetch', '--quiet', 'origin', main);
-	const problems: string[] = [];
-	if ((await context.git('rev-parse', '--abbrev-ref', 'HEAD')) !== main) {
-		problems.push(`Switch to ${main} first.`);
-	}
-
-	if ((await context.git('status', '--porcelain')) !== '') {
-		problems.push('Commit or stash your changes first.');
-	}
-
-	if ((await context.git('rev-parse', 'HEAD')) !== (await context.git('rev-parse', `origin/${main}`))) {
-		problems.push(`${main} doesn't match origin/${main}: pull or push first.`);
-	}
-
-	return problems;
-}
 
 /** The Slack client, or null (after a warning) when the environment doesn't post or the token can't be read. */
 async function readySlack(context: Context, config: ShipConfig, site: Environment): Promise<SlackClient | null> {
@@ -97,36 +75,6 @@ async function runBefore(context: Context, label: string, steps: readonly ReadyS
 	const failed = await runSteps(context, label, steps);
 	if (failed !== null) {
 		throw new CommandError(`Stopped before anything changed: ${howItEnded(failed)} (above).`);
-	}
-}
-
-/** Checks the sign-in of every CLI the commands call (Vercel, 1Password), so an expired one fails now, not after the checks. */
-const readIfThere = async (file: string): Promise<string | null> => (existsSync(file) ? readFile(file, 'utf8') : null);
-
-/**
- * The checks every deploy gets without asking, from the commands it will
- * run: `.vercelignore` keeps out what `.gitignore` does, and each CLI the
- * commands call is signed in.
- */
-async function automaticChecks(context: Context, chain: readonly [string, Environment][]): Promise<void> {
-	const commands = chain.flatMap(([, each]) =>
-		[...each.beforeDeploy, ...each.deploy, ...each.afterDeploy].map(({ run }) => run),
-	);
-	const missing = missingVercelIgnores(commands, {
-		gitignore: await readIfThere(path.join(context.rootDirectory, '.gitignore')),
-		vercelignore: await readIfThere(path.join(context.rootDirectory, '.vercelignore')),
-	});
-	if (missing.length > 0) {
-		throw new CommandError(
-			`Stopped before anything changed: \`vercel deploy\` uploads the folder from disk and doesn't read .gitignore. Add these to .vercelignore: ${missing.join(', ')}`,
-		);
-	}
-
-	for (const check of signInChecks(commands)) {
-		context.print(`\n==> Signed in to the ${check.tool}?`);
-		if ((await context.runCommand(check.command)) !== 0) {
-			throw new CommandError(`Stopped before anything changed: the ${check.tool} isn't signed in. ${check.fix}`);
-		}
 	}
 }
 
@@ -205,8 +153,37 @@ async function verifySites(context: Context, ready: readonly ReadyEnvironment[],
 	}
 }
 
+/** `deploy --dry-run`: prints the plan. It fetches origin to check the checkout, but runs no command, reads no secret and deploys nothing. */
+async function dryRun(
+	context: Context,
+	config: ShipConfig,
+	options: { chain: readonly [string, Environment][]; key: string; site: Environment },
+): Promise<void> {
+	const { chain, key, site } = options;
+	const commands = chainCommands(chain);
+	const vercelIgnore = await vercelIgnoreProblem(context, commands);
+	const problems = [...(await checkoutProblems(context, config)), ...(vercelIgnore === null ? [] : [vercelIgnore])];
+	const slack = site.notify ? config.notify.slack : null;
+	context.print(
+		formatPendingReport(await readSinceLastDeploy(context.git, config, { head: 'HEAD', site: key }), site.name),
+	);
+	const beforeDeploy = uniqueSteps(chain.flatMap(([, each]) => each.beforeDeploy));
+	context.print(
+		`\n${formatDeployPlan({
+			beforeDeploy,
+			chain,
+			checks: [],
+			key,
+			postsTo: slack === null ? null : channelName(config),
+			problems,
+			signIns: signInChecks(commands),
+			slackToken: slack?.token ?? null,
+		})}`,
+	);
+}
+
 /**
- * `deploy <env> [--yes | --confirm <env>]`: on a clean, pushed default
+ * `deploy <env> [--yes | --confirm <env>] [--dry-run]`: on a clean, pushed default
  * branch, makes the automatic checks and reads every secret, asks, runs `beforeDeploy`, then
  * deploys the environment's `dependsOn` and the environment itself (each
  * recorded as a deploy tag), runs `afterDeploy` and posts what shipped.
@@ -216,12 +193,17 @@ async function verifySites(context: Context, ready: readonly ReadyEnvironment[],
  */
 export async function deploy(context: Context, commandArguments: readonly string[]): Promise<void> {
 	const { flags, positional, values } = parseArguments(commandArguments, {
-		switches: ['--yes'],
+		switches: ['--yes', '--dry-run'],
 		values: ['--confirm'],
 	});
 	const config = await context.loadConfig();
 	const { key, site } = pickEnvironment(config, positional);
 	const chain = deployChain(config, key, site);
+	if (flags.has('--dry-run')) {
+		await dryRun(context, config, { chain, key, site });
+		return;
+	}
+
 	const problems = await checkoutProblems(context, config);
 	if (problems.length > 0) {
 		throw new CommandError(problems.join('\n'));
