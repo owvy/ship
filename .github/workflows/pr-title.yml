@@ -1,0 +1,13 @@
+name: PR title
+
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+  workflow_dispatch: # the release workflow runs this on release-please PRs
+
+permissions:
+  pull-requests: read
+
+jobs:
+  title:
+    uses: owvy/.github/.github/workflows/pr-title.yml@main

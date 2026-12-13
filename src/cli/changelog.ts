@@ -1,0 +1,183 @@
+import { existsSync } from 'node:fs';
+import { readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+
+import {
+	foldFragments,
+	foreignFragmentChanges,
+	fragmentPath,
+	historyPath,
+	pendingPullNumbers,
+	type PullRequest,
+	validateChangelogFragment,
+} from '../changelog.js';
+import { errorText, type ShipConfig } from '../config.js';
+import { changedPendingFiles, fetchPull, githubToken } from '../io.js';
+import { mediaDirectory, mediaProblems, releaseNoteName, releaseNoteProblems } from '../media.js';
+import { CommandError, type Context, repositoryUrl } from './context.js';
+
+const isPullNumber = (value: string | undefined): value is string => value !== undefined && /^\d+$/.test(value);
+
+async function mediaFolderProblems(context: Context, config: ShipConfig, pullNumber: string): Promise<string[]> {
+	const directory = path.join(context.rootDirectory, mediaDirectory(config.changelog.directory, pullNumber));
+	if (!existsSync(directory)) {
+		return [];
+	}
+
+	const names = (await readdir(directory)).filter((name) => !name.startsWith('.'));
+	const files = await Promise.all(
+		names
+			.filter((name) => name !== releaseNoteName)
+			.map(async (name) => ({ name, size: (await stat(path.join(directory, name))).size })),
+	);
+	const problems = mediaProblems(files, config.media);
+	if (names.includes(releaseNoteName)) {
+		const note = await readFile(path.join(directory, releaseNoteName), 'utf8');
+		problems.push(...releaseNoteProblems(note, config.releaseNote).map((problem) => `${releaseNoteName}: ${problem}`));
+	}
+
+	return problems;
+}
+
+/**
+ * `changelog check <pr> [base] [head]`: the pull request's fragment is valid,
+ * it changes no other fragment since `base` (default origin/<main>), and its
+ * media can be posted.
+ */
+export async function checkChangelog(context: Context, commandArguments: readonly string[]): Promise<void> {
+	const [pullNumber, givenBase, head] = commandArguments;
+	if (!isPullNumber(pullNumber)) {
+		throw new CommandError('Usage: owvy-ship changelog check <pr-number> [base] [head]');
+	}
+
+	const config = await context.loadConfig();
+	const { directory } = config.changelog;
+	const base = givenBase ?? `origin/${config.mainBranch}`;
+	const fetchHint = givenBase === undefined ? ` If ${base} is out of date, run git fetch first.` : '';
+	const fragment = fragmentPath(directory, pullNumber);
+	let source: string;
+	try {
+		source = await readFile(path.join(context.rootDirectory, fragment), 'utf8');
+	} catch {
+		throw new CommandError(
+			`Missing ${fragment}. Add one to this pull request with one to ${config.changelog.maxBullets} short "- " bullets.`,
+		);
+	}
+
+	const errors = validateChangelogFragment(source, config.changelog.maxBullets);
+	if (errors.length > 0) {
+		throw new CommandError([`${fragment} is invalid:`, ...errors.map((error) => `- ${error}`)].join('\n'));
+	}
+
+	let changed: string[];
+	try {
+		changed = await changedPendingFiles(context.git, { base, directory, head });
+	} catch (error) {
+		throw new CommandError(`Couldn't compare with ${base}.${fetchHint}\n${errorText(error)}`);
+	}
+
+	const foreign = foreignFragmentChanges(directory, pullNumber, changed);
+	if (foreign.length > 0) {
+		throw new CommandError(
+			[
+				`Only ${fragment} may change under ${directory}/pending/. Undo the change to:`,
+				...foreign.map((file) => `- ${file}`),
+				fetchHint.trim(),
+			].join('\n'),
+		);
+	}
+
+	const problems = await mediaFolderProblems(context, config, pullNumber);
+	if (problems.length > 0) {
+		throw new CommandError(
+			[`${mediaDirectory(directory, pullNumber)}/ can't be posted:`, ...problems.map((problem) => `- ${problem}`)].join(
+				'\n',
+			),
+		);
+	}
+
+	context.print(`${fragment} is valid.`);
+}
+
+function parseFoldArguments(commandArguments: readonly string[]): { dryRun: boolean; requested: number[] } {
+	const unknown = commandArguments.filter((argument) => argument !== '--dry-run' && !isPullNumber(argument));
+	if (unknown.length > 0) {
+		throw new CommandError('Usage: owvy-ship changelog fold [--dry-run] [<pr-number>...]');
+	}
+
+	return {
+		dryRun: commandArguments.includes('--dry-run'),
+		requested: commandArguments.filter((argument) => isPullNumber(argument)).map(Number),
+	};
+}
+
+/**
+ * `changelog fold [--dry-run] [<pr>...]`: writes merged pull requests'
+ * fragments into HISTORY.md, oldest merge first, and deletes them. Titles
+ * and merge times come from GitHub.
+ */
+export async function foldChangelog(
+	context: Context,
+	commandArguments: readonly string[],
+	readPull: (repository: string, number: number, token: string | undefined) => Promise<PullRequest> = async (
+		repository,
+		number,
+		token,
+	) => fetchPull(repository, number, { token }),
+): Promise<void> {
+	const { dryRun, requested } = parseFoldArguments(commandArguments);
+	const config = await context.loadConfig();
+	const { directory } = config.changelog;
+	const pendingDirectory = path.join(context.rootDirectory, directory, 'pending');
+	const available = existsSync(pendingDirectory) ? pendingPullNumbers(await readdir(pendingDirectory)) : [];
+	const numbers = requested.length > 0 ? requested : available;
+	const missing = numbers.filter((number) => !available.includes(number));
+	if (missing.length > 0) {
+		throw new CommandError(`No fragment in ${directory}/pending/ for #${missing.join(', #')}.`);
+	}
+
+	if (numbers.length === 0) {
+		context.print('No pending changelog fragments.');
+		return;
+	}
+
+	const token = await githubToken();
+	const fragments = new Map<number, string>();
+	const pulls = new Map<number, PullRequest>();
+	for (const number of numbers) {
+		const file = path.join(context.rootDirectory, fragmentPath(directory, number));
+		fragments.set(number, await readFile(file, 'utf8'));
+		pulls.set(number, await readPull(config.repository, number, token));
+	}
+
+	const history = path.join(context.rootDirectory, historyPath(directory));
+	const result = foldFragments(await readFile(history, 'utf8'), {
+		fragments,
+		pullUrl: (number) => `${repositoryUrl(config)}/pull/${number}`,
+		pulls,
+	});
+	for (const { number, reason } of result.skipped) {
+		context.print(`Skipped #${number}: ${reason}.`);
+	}
+
+	for (const { alreadyRecorded, number } of result.folded) {
+		context.print(
+			alreadyRecorded ? `#${number} was already in HISTORY.md; removing its fragment.` : `Recorded #${number}.`,
+		);
+	}
+
+	if (dryRun) {
+		context.print('Dry run: no files changed.');
+	} else {
+		await writeFile(history, result.history);
+		for (const { number } of result.folded) {
+			await rm(path.join(context.rootDirectory, fragmentPath(directory, number)));
+		}
+	}
+
+	if (result.failed.length > 0) {
+		throw new CommandError(
+			result.failed.map(({ message, number }) => `Could not fold #${number}: ${message}`).join('\n'),
+		);
+	}
+}

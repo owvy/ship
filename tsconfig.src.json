@@ -1,0 +1,6 @@
+{
+  "extends": "@owvy/config/tsconfig/lib.json",
+  "compilerOptions": { "lib": ["ES2023"], "types": ["node"] },
+  "include": ["src"],
+  "exclude": ["src/**/*.test.ts"]
+}

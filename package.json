@@ -1,0 +1,67 @@
+{
+  "name": "@owvy/ship",
+  "description": "Release kit for apps: changelog fragments, release media, deploy tags and Slack release posts",
+  "version": "0.1.0",
+  "license": "MIT",
+  "author": "owvy (https://github.com/owvy)",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/owvy/ship.git"
+  },
+  "homepage": "https://github.com/owvy/ship#readme",
+  "bugs": "https://github.com/owvy/ship/issues",
+  "keywords": [
+    "changelog",
+    "release",
+    "deploy",
+    "slack",
+    "release-notes"
+  ],
+  "type": "module",
+  "sideEffects": false,
+  "engines": {
+    "node": ">=22.18"
+  },
+  "bin": {
+    "owvy-ship": "./dist/bin.js"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "skill",
+    "templates",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "build": "tsup",
+    "prepare": "npm run build",
+    "test": "vitest run",
+    "test:dist": "node dist/bin.js --help",
+    "lint": "eslint . --max-warnings=0 && prettier --check .",
+    "format": "prettier --write . && eslint --fix .",
+    "prepublishOnly": "npm run lint && npm run typecheck && npm test && npm run build && npm run test:dist",
+    "typecheck": "tsc -p tsconfig.src.json && tsc -p tsconfig.json"
+  },
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
+  "devDependencies": {
+    "@owvy/config": "^0.2.0",
+    "@types/node": "^24.0.0",
+    "eslint": "^10.14.0",
+    "prettier": "^3.5.3",
+    "tsup": "^9.0.0",
+    "typescript": "~6.0.0",
+    "vitest": "^5.1.0"
+  },
+  "prettier": "@owvy/config/prettier"
+}

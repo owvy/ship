@@ -1,0 +1,16 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch: # the release workflow runs CI on release-please PRs
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    uses: owvy/.github/.github/workflows/node-ci.yml@main
+    with:
+      attw-profile: esm-only

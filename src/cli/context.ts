@@ -1,0 +1,54 @@
+import { createInterface } from 'node:readline/promises';
+
+import { loadConfig, type ShipConfig } from '../config.js';
+import { createGit, type Git } from '../io.js';
+
+/** What a command may use; tests pass their own. */
+export interface Context {
+	/** Asks a yes/no question; false when there is no terminal to ask in. */
+	readonly confirm: (question: string) => Promise<boolean>;
+	readonly error: (text: string) => void;
+	readonly git: Git;
+	readonly loadConfig: () => Promise<ShipConfig>;
+	readonly now: () => Date;
+	/** Where this package is installed, for its skill and templates. */
+	readonly packageRoot: string;
+	readonly print: (text: string) => void;
+	readonly rootDirectory: string;
+}
+
+/** Thrown for a failure whose message says everything; the CLI prints it and exits 1. */
+export class CommandError extends Error {
+	override readonly name = 'CommandError';
+}
+
+async function confirmInTerminal(question: string): Promise<boolean> {
+	if (!process.stdin.isTTY) {
+		return false;
+	}
+
+	const readline = createInterface({ input: process.stdin, output: process.stdout });
+	try {
+		return (await readline.question(`${question} [y/N] `)).trim().toLowerCase() === 'y';
+	} finally {
+		readline.close();
+	}
+}
+
+/** The real context: this process's terminal and the repository at `rootDirectory`. */
+export function processContext(rootDirectory: string, packageRoot: string): Context {
+	const git = createGit(rootDirectory);
+	return {
+		confirm: confirmInTerminal,
+		error: (text) => process.stderr.write(`${text}\n`),
+		git,
+		loadConfig: async () => loadConfig(rootDirectory, async () => git('remote', 'get-url', 'origin')),
+		now: () => new Date(),
+		packageRoot,
+		print: (text) => process.stdout.write(`${text}\n`),
+		rootDirectory,
+	};
+}
+
+/** `https://github.com/owner/name`. */
+export const repositoryUrl = (config: ShipConfig): string => `https://github.com/${config.repository}`;
