@@ -41,6 +41,9 @@ export {
 	type SinceLastDeploy,
 	sortCommitsSinceDeploy,
 } from './deploy-tags.js';
+export { dotenvText, planSync, type SyncPlan } from './env/plan.js';
+export type { EnvSource, EnvTarget, EnvValue, EnvVariable, PluginContext, RemoteVariable } from './env/plugin.js';
+export { type EnvOptions, type EnvSettings, type VariableOptions, variablesFor } from './env/settings.js';
 export {
 	changedPendingFiles,
 	createGit,

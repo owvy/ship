@@ -4,10 +4,11 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
+import type { EnvSource, EnvTarget } from '../env/plugin.js';
 import type { Browser } from './browser.js';
 import type { Context } from './context.js';
 
-import { loadConfig } from '../config.js';
+import { loadConfig, parseConfig, type ShipConfig } from '../config.js';
 import { createGit } from '../io.js';
 import { main } from './main.js';
 import { stamped } from './skills.js';
@@ -61,6 +62,7 @@ function context(): Context & { errors: string[]; output: string[] } {
 		now: () => new Date('2026-12-13T10:20:30Z'),
 		output,
 		packageRoot,
+		plugins: { exec: async () => '', fetch, readSecret: async () => '', rootDirectory: repo.root },
 		print: (text) => {
 			output.push(text);
 		},
@@ -253,6 +255,54 @@ describe('owvy-ship', () => {
 		]);
 		expect(run.errors.at(-1)).toBe('!! prod is LIVE, but `fail verify` exited with 3. To undo it: vercel rollback');
 		expect([...run.output, ...run.errors].join('\n')).not.toContain('s3cret');
+	});
+
+	it('checks, syncs and pulls environment variables through plugins', async () => {
+		const written: string[] = [];
+		const source: EnvSource = {
+			describe: (environment, { key }) => `vault/${environment}/${key}`,
+			name: 'Vault',
+			read: async () =>
+				new Map([
+					['A', 'a'],
+					['B', 'b value'],
+				]),
+		};
+		const target: EnvTarget = {
+			create: async (_context, _environment, values) => {
+				written.push(...values.map(({ variable }) => `create ${variable.key}`));
+			},
+			list: async () => [
+				{ id: 'b1', key: 'B', lockedBecause: null },
+				{ id: 'o1', key: 'OLD', lockedBecause: null },
+			],
+			name: 'Host',
+			update: async (_context, _environment, values) => {
+				written.push(...values.map(({ id, variable }) => `update ${variable.key} ${id ?? ''}`));
+			},
+		};
+		const config = (required: boolean): ShipConfig =>
+			parseConfig({ env: { source, target, variables: { A: {}, B: {}, C: { required } } } }, 'acme/app');
+		const run = { ...context(), loadConfig: async () => config(true) };
+		expect(await main(['env', 'check', 'app'], run)).toBe(1);
+		expect(run.output.join('\n')).toContain('C REQUIRED (vault/app/C)');
+
+		const optional = { ...context(), loadConfig: async () => config(false) };
+		expect(await main(['env', 'check', 'app'], optional)).toBe(0);
+		expect(await main(['env', 'sync', 'app'], optional)).toBe(1);
+		expect(written).toStrictEqual([]);
+		expect(await main(['env', 'sync', 'app', '--yes'], optional)).toBe(0);
+		expect(written).toStrictEqual(['create A', 'update B b1']);
+		expect(optional.output.join('\n')).toContain('In Host but not declared (never deleted):\n  OLD');
+		expect(optional.output.join('\n')).not.toContain('b value');
+
+		expect(await main(['env', 'pull', 'demo'], optional)).toBe(1);
+		expect(optional.errors.at(-1)).toContain('.env.local is not ignored by git');
+		write('.gitignore', '.env.local\n');
+		expect(await main(['env', 'pull', 'demo'], optional)).toBe(0);
+		expect(readFileSync(path.join(repo.root, '.env.local'), 'utf8')).toContain('B="b value"');
+		expect(await main(['env', 'pull', 'demo'], optional)).toBe(1);
+		expect(optional.errors.at(-1)).toContain('already exists');
 	});
 
 	it('installs the agent skills, updates stale ones, and keeps hand edits', async () => {

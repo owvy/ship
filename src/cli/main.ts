@@ -2,6 +2,7 @@ import { errorText } from '../config.js';
 import { checkChangelog, foldChangelog } from './changelog.js';
 import { CommandError, type Context } from './context.js';
 import { announce, announceFailure, pending, record } from './deploy.js';
+import { envCommand } from './env.js';
 import { init } from './init.js';
 import { screenshot } from './screenshot.js';
 import { deploy } from './ship-deploy.js';
@@ -21,6 +22,7 @@ Usage:
   owvy-ship deploy <env> [--yes | --confirm <env>] check, deploy, record, verify and post an environment
   owvy-ship record <env> [commit]                  tag a deploy as deploy/<env>/<time> and push it
   owvy-ship announce <env> [--yes]                 post what the last deploy shipped to Slack
+  owvy-ship env check|sync|pull <env> [--yes]     check, sync to the host, or write .env.local from the source
   owvy-ship announce-failure <env> --reason <text> [--failed-at <env>] [--commit <ref>]
 
 Settings are read from the ship section of owvy.config.ts in the current directory.`;
@@ -33,6 +35,7 @@ const commands: Readonly<Record<string, Command>> = {
 	'changelog check': checkChangelog,
 	'changelog fold': async (context, commandArguments) => foldChangelog(context, commandArguments),
 	deploy,
+	env: envCommand,
 	init: async (context) => init(context),
 	pending,
 	record,

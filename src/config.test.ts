@@ -6,6 +6,7 @@ describe('parseConfig', () => {
 	it('fills in every default', () => {
 		expect(parseConfig({}, 'acme/app')).toStrictEqual({
 			changelog: { directory: 'changelog', maxBullets: 5 },
+			env: null,
 			environments: {},
 			mainBranch: 'main',
 			media: { maxClipBytes: 5_000_000, maxFiles: 3, maxImageBytes: 1_000_000 },

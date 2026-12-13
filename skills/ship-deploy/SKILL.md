@@ -40,6 +40,10 @@ Nothing changes before step 3. When a command fails it posts one line saying so 
 - A failed deploy command may leave the environment half deployed. Read its output, tell the person what failed and where, and don't retry on your own.
 - If the repository's own deploy script already tags and posts (read it first), run that script instead. Don't record or announce twice.
 
+## Environment variables
+
+When the app has `ship.env` in `owvy.config.ts`, `npx owvy-ship env check <env>` says which values are missing from the source, and `env sync <env>` copies them to the host after asking. Syncing changes what the live app reads on its next deploy, so run `sync` only when the person asked for it. Never print, paste or write a secret value yourself; `env pull` writes `.env.local` for local work.
+
 ## 3. After a deploy, or to fix a post
 
 ```bash

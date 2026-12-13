@@ -1,8 +1,11 @@
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { createInterface } from 'node:readline/promises';
+import { promisify } from 'node:util';
+
+import type { PluginContext } from '../env/plugin.js';
 
 import { loadConfig, type ShipConfig } from '../config.js';
-import { createGit, type Git } from '../io.js';
+import { createGit, type Git, readSecret } from '../io.js';
 import { type LaunchBrowser, launchChromium } from './browser.js';
 
 /** What a command may use; tests pass their own. */
@@ -16,6 +19,8 @@ export interface Context {
 	readonly launchBrowser: LaunchBrowser;
 	readonly loadConfig: () => Promise<ShipConfig>;
 	readonly now: () => Date;
+	/** What `ship.env` plugins get. */
+	readonly plugins: PluginContext;
 	/** Where this package is installed, for its skill and templates. */
 	readonly packageRoot: string;
 	readonly print: (text: string) => void;
@@ -49,6 +54,8 @@ async function confirmInTerminal(question: string): Promise<boolean> {
 	return (await askInTerminal(`${question} [y/N] `))?.toLowerCase() === 'y';
 }
 
+const run = promisify(execFile);
+
 /** The real context: this process's terminal and the repository at `rootDirectory`. */
 export function processContext(rootDirectory: string, packageRoot: string): Context {
 	const git = createGit(rootDirectory);
@@ -61,6 +68,13 @@ export function processContext(rootDirectory: string, packageRoot: string): Cont
 		loadConfig: async () => loadConfig(rootDirectory, async () => git('remote', 'get-url', 'origin')),
 		now: () => new Date(),
 		packageRoot,
+		plugins: {
+			exec: async (command, commandArguments) =>
+				(await run(command, [...commandArguments], { cwd: rootDirectory, maxBuffer: 10_000_000 })).stdout,
+			fetch: globalThis.fetch,
+			readSecret,
+			rootDirectory,
+		},
 		print: (text) => process.stdout.write(`${text}\n`),
 		rootDirectory,
 		runCommand: async (command, env = {}) =>

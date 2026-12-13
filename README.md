@@ -164,6 +164,70 @@ npx owvy-ship announce-failure <env> --reason "Migrations failed" [--failed-at d
 
 `announce` reads the pictures and release notes from the current checkout, so run it from the commit you deployed. Without `--yes` it shows the post and asks first. Slack failures exit with 1; a deploy script that must not fail on them can ignore that.
 
+## Environment variables
+
+`ship.env` keeps the host's environment variables in step with where you keep them: a **source** plugin reads the values, a **target** plugin writes them. You list each variable once.
+
+```ts
+// owvy.config.ts
+import { defineConfig } from '@owvy/ship';
+import { onePassword, vercel } from '@owvy/ship/plugins';
+
+export default defineConfig({
+  ship: {
+    env: {
+      source: onePassword({ vault: 'Acme', items: { demo: 'Preview', production: 'Live' }, sharedItem: 'Global' }),
+      target: vercel({ environments: { demo: 'preview', production: 'production' } }),
+      variables: {
+        APP_SECRET_KEY: { required: true, note: 'Never change it: stored tokens are encrypted with it.' },
+        NEXT_PUBLIC_POSTHOG_TOKEN: { shared: true, secret: false },
+        RESEND_WEBHOOK_SECRET: { only: ['production'], required: ['production'] },
+      },
+      ignore: ['BLOB_STORE_ID'], // keys the host adds itself
+    },
+  },
+});
+```
+
+| Variable option | What it does                                                                  | Default     |
+| --------------- | ----------------------------------------------------------------------------- | ----------- |
+| `required`      | `true`: every environment needs it. A list: only those environments do.       | `false`     |
+| `only`          | The environments that get it.                                                 | all of them |
+| `shared`        | The same value in every environment (for 1Password: kept in `sharedItem`).    | `false`     |
+| `secret`        | `false` for values that may be shown, such as public keys.                    | `true`      |
+| `note`          | Why it exists or how to handle it; Vercel keeps it as the variable's comment. | none        |
+
+```sh
+npx owvy-ship env check production      # fails when a required value is missing (a good beforeDeploy)
+npx owvy-ship env sync production       # shows what it would create or update in the target, asks, writes
+npx owvy-ship env pull demo             # writes .env.local (it must be git-ignored); --file, --force
+```
+
+The source is the truth: `sync` only creates and updates, never deletes. It lists variables the target holds that the config doesn't declare, and leaves alone ones it can't change safely (on Vercel: shared by several environments, or tied to a Git branch). Values are never printed.
+
+Built in: `onePassword()` reads one item per environment with the `op` CLI (signed in, or `OP_SERVICE_ACCOUNT_TOKEN`), each field named like its variable. `vercel()` writes to the project `vercel link` saved (or `VERCEL_PROJECT_ID`, `VERCEL_ORG_ID`) with a token from `env:VERCEL_TOKEN` (or `token: 'op://…'`); secrets are stored as `sensitive`.
+
+A plugin is a plain object, so another password manager or host needs nothing from this package. The `EnvSource` and `EnvTarget` types describe them:
+
+```ts
+const doppler: EnvSource = {
+  name: 'Doppler',
+  describe: (environment, variable) => `doppler ${environment} ${variable.key}`,
+  read: async (context, environment, variables) => {
+    const json = await context.exec('doppler', [
+      'secrets',
+      'download',
+      '--no-file',
+      '--format',
+      'json',
+      '--config',
+      environment,
+    ]);
+    return new Map(Object.entries(JSON.parse(json) as Record<string, string>));
+  },
+};
+```
+
 Everything is also exported for scripts: `releasePost`, `postRelease`, `readSinceLastDeploy`, `foldFragments` and the rest (see `dist/index.d.ts`).
 
 ## License
