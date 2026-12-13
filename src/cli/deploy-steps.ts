@@ -21,7 +21,10 @@ const isSecret = (value: string): boolean => secretPrefixes.some((prefix) => val
  * Reads every secret reference of `steps`, so a missing one stops the run
  * before anything changed. Values never reach the output.
  */
-export async function readySteps(steps: readonly Step[], read = readSecret): Promise<ReadyStep[]> {
+export async function readySteps(
+	steps: readonly Step[],
+	read: (reference: string) => Promise<string> = readSecret,
+): Promise<ReadyStep[]> {
 	const ready: ReadyStep[] = [];
 	for (const step of steps) {
 		const env: Record<string, string> = {};
