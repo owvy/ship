@@ -37,18 +37,18 @@ async function warnIfCheckoutDiffers(context: Context, commit: string): Promise<
 }
 
 /**
- * `pending [env] [--post] [--json]`: what merged since the environment's last
- * deploy, and the post its next deploy would send. `--json` prints it for
- * scripts and agents.
+ * `pending [env] [--preview] [--json]`: what merged since the environment's
+ * last deploy, and with `--preview` the post its next deploy would send.
+ * `--json` prints it for scripts and agents.
  */
 export async function pending(context: Context, commandArguments: readonly string[]): Promise<void> {
 	const { flags, positional } = parseArguments(commandArguments);
 	const config = await context.loadConfig();
 	const { key, site } = pickEnvironment(config, positional);
-	const head = `origin/${config.mainBranch}`;
+	const head = `origin/${config.defaultBranch}`;
 	const since = await readSinceLastDeploy(context.git, config, { head, site: key });
 	let post: ReleasePost | null = null;
-	if (flags.has('--post')) {
+	if (flags.has('--preview')) {
 		await warnIfCheckoutDiffers(context, head);
 		post = releasePost({
 			...(await readShipped(context.rootDirectory, config, since, context.error)),
@@ -56,6 +56,7 @@ export async function pending(context: Context, commandArguments: readonly strin
 			deployed: since.deployed?.sha ?? null,
 			repositoryUrl: repositoryUrl(config),
 			siteName: site.name,
+			siteUrl: site.url,
 		});
 	}
 
@@ -137,17 +138,29 @@ export async function lastDeployPost(
 		deployed: since.deployed?.sha ?? null,
 		repositoryUrl: repositoryUrl(config),
 		siteName: site.name,
+		siteUrl: site.url,
 	});
 }
 
 /**
- * `announce <env> [--yes]`: posts what the environment's last recorded deploy
- * shipped. Shows the post and asks first, unless `--yes`.
+ * `notify <env> [--yes]`: posts what the environment's last recorded deploy
+ * shipped. Shows the post and asks first, unless `--yes`. With
+ * `--failed <reason>`, posts one line saying a deploy failed instead.
  */
-export async function announce(context: Context, commandArguments: readonly string[]): Promise<void> {
-	const { flags, positional } = parseArguments(commandArguments);
+export async function notify(context: Context, commandArguments: readonly string[]): Promise<void> {
+	const { flags, positional, values } = parseArguments(commandArguments, ['--failed', '--failed-at', '--commit']);
 	const config = await context.loadConfig();
 	const { key, site } = pickEnvironment(config, positional);
+	const reason = values.get('--failed');
+	if (reason !== undefined) {
+		await notifyFailure(context, config, { reason, site, values });
+		return;
+	}
+
+	if (values.has('--failed-at') || values.has('--commit')) {
+		throw new CommandError(`--failed-at and --commit go with --failed: owvy-ship notify ${key} --failed <reason>`);
+	}
+
 	if (!site.notify) {
 		throw new CommandError(`${site.name} doesn't post to Slack. Set notify: true for it in owvy.config.ts.`);
 	}
@@ -163,18 +176,13 @@ export async function announce(context: Context, commandArguments: readonly stri
 	context.print(`Posted to ${channelName(config)}.`);
 }
 
-/** `announce-failure <env> --reason <text> [--failed-at <env>] [--commit <ref>]`: one line saying a deploy failed. */
-export async function announceFailure(context: Context, commandArguments: readonly string[]): Promise<void> {
-	const { positional, values } = parseArguments(commandArguments, ['--reason', '--failed-at', '--commit']);
-	const config = await context.loadConfig();
-	const { key, site } = pickEnvironment(config, positional);
-	const reason = values.get('--reason');
-	if (reason === undefined) {
-		throw new CommandError(
-			`Usage: owvy-ship announce-failure ${key} --reason <text> [--failed-at <env>] [--commit <ref>]`,
-		);
-	}
-
+/** `notify <env> --failed <reason> [--failed-at <env>] [--commit <ref>]`: one line saying a deploy failed. */
+async function notifyFailure(
+	context: Context,
+	config: ShipConfig,
+	options: { reason: string; site: Environment; values: ReadonlyMap<string, string> },
+): Promise<void> {
+	const { reason, site, values } = options;
 	const failedAt = values.get('--failed-at');
 	const commit = revision(values.get('--commit') ?? 'HEAD', '--commit');
 	const text = failureMessage({

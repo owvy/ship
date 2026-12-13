@@ -1,7 +1,7 @@
 import { errorText } from '../config.js';
-import { checkChangelog, foldChangelog } from './changelog.js';
+import { buildChangelog, checkChangelog } from './changelog.js';
 import { CommandError, type Context } from './context.js';
-import { announce, announceFailure, pending, record } from './deploy.js';
+import { notify, pending, record } from './deploy.js';
 import { init } from './init.js';
 import { screenshot } from './screenshot.js';
 import { deploy } from './ship-deploy.js';
@@ -14,26 +14,26 @@ Usage:
   owvy-ship init                                   add owvy.config.ts, changelog/ and the agent skills
   owvy-ship skills [--check] [--force]             install or update the agent skills (--check: fail when out of date)
   owvy-ship changelog check <pr> [base] [head]     check a pull request's fragment and media
-  owvy-ship changelog fold [--dry-run] [<pr>...]   write merged fragments into changelog/HISTORY.md
+  owvy-ship changelog build [--dry-run] [<pr>...]  write merged fragments into changelog/HISTORY.md
   owvy-ship screenshot <pr> <path-or-url> [--size desktop|tablet|phone] [--name <file.png>]
                                                    save a release screenshot of the local app
-  owvy-ship pending [env] [--post] [--json]        what merged since the environment's last deploy
+  owvy-ship pending [env] [--preview] [--json]     what merged since the environment's last deploy
   owvy-ship deploy <env> [--yes | --confirm <env>] check, deploy, record, verify and post an environment
   owvy-ship record <env> [commit]                  tag a deploy as deploy/<env>/<time> and push it
-  owvy-ship announce <env> [--yes]                 post what the last deploy shipped to Slack
-  owvy-ship announce-failure <env> --reason <text> [--failed-at <env>] [--commit <ref>]
+  owvy-ship notify <env> [--yes]                   post what the last deploy shipped to Slack
+  owvy-ship notify <env> --failed <reason> [--failed-at <env>] [--commit <ref>]
+                                                   post one line saying a deploy failed
 
 Settings are read from the ship section of owvy.config.ts in the current directory.`;
 
 type Command = (context: Context, commandArguments: readonly string[]) => Promise<void>;
 
 const commands: Readonly<Record<string, Command>> = {
-	announce,
-	'announce-failure': announceFailure,
+	'changelog build': async (context, commandArguments) => buildChangelog(context, commandArguments),
 	'changelog check': checkChangelog,
-	'changelog fold': async (context, commandArguments) => foldChangelog(context, commandArguments),
 	deploy,
 	init: async (context) => init(context),
+	notify,
 	pending,
 	record,
 	screenshot,

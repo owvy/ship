@@ -43,6 +43,8 @@ export interface ReleaseInput {
 	/** `https://github.com/owner/name`. */
 	readonly repositoryUrl: string;
 	readonly siteName: string;
+	/** The environment's `url`, linked from its name; null or left out when it has none. */
+	readonly siteUrl?: string | null;
 }
 
 /**
@@ -87,8 +89,9 @@ export function failureMessage(options: {
 }
 
 function headerText(input: ReleaseInput, features: readonly ShippedPullRequest[], others: number): string {
-	const { commit, deployed, repositoryUrl, siteName } = input;
-	const parts = [`:rocket: *${siteName} is updated*`];
+	const { commit, deployed, repositoryUrl, siteName, siteUrl = null } = input;
+	const site = siteUrl === null ? siteName : `<${siteUrl}|${siteName}>`;
+	const parts = [`:rocket: *${site} is updated*`];
 	if (deployed === null) {
 		parts.push(`to ${commitLink(repositoryUrl, commit)}, the first recorded deploy`);
 		return parts.join(' · ');

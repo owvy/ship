@@ -1,15 +1,15 @@
-// Changelog fragments and the production history they are folded into, free
-// of I/O so the PR check and the post-merge fold use the same rules.
+// Changelog fragments and the production history they are added into, free
+// of I/O so the PR check and the post-merge build use the same rules.
 //
 // Every pull request adds `<changelog>/pending/<number>.md` with a few `- `
-// bullets, reviewed with the change. Once it merges, the fold writes them
+// bullets, reviewed with the change. Once it merges, `changelog build` writes them
 // into `<changelog>/HISTORY.md` under the merge date, with the final title
 // linked to the pull request, and deletes the fragment.
 
 /** Where entries start in HISTORY.md; everything above it is left alone. */
 export const historyEntriesMarker = '<!-- changelog:entries -->';
 
-/** A merged or open pull request, as the fold needs it. */
+/** A merged or open pull request, as the build needs it. */
 export interface PullRequest {
 	readonly merged: boolean;
 	/** ISO time of the merge, or null while open. */
@@ -17,10 +17,10 @@ export interface PullRequest {
 	readonly title: string;
 }
 
-/** What happened to each fragment in one fold. */
-export interface FoldResult {
+/** What happened to each fragment in one build. */
+export interface BuildResult {
 	readonly failed: readonly { readonly message: string; readonly number: number }[];
-	readonly folded: readonly { readonly alreadyRecorded: boolean; readonly number: number }[];
+	readonly added: readonly { readonly alreadyRecorded: boolean; readonly number: number }[];
 	readonly history: string;
 	readonly skipped: readonly { readonly number: number; readonly reason: string }[];
 }
@@ -45,7 +45,7 @@ export function pendingPullNumbers(fileNames: readonly string[]): number[] {
 
 /**
  * The files under `<directory>/pending/` a pull request changes besides its
- * own fragment. A merged fragment is folded as it was reviewed, so another
+ * own fragment. A merged fragment is added as it was reviewed, so another
  * pull request must never edit it.
  */
 export function foreignFragmentChanges(
@@ -161,21 +161,21 @@ export function updateHistory(
 }
 
 /**
- * Folds every merged fragment into `history`, oldest merge first. `pulls`
+ * Writes every merged fragment into `history`, oldest merge first. `pulls`
  * and `fragments` are keyed by pull request number; one not merged yet is
- * skipped, one that can't be folded is reported and left for later.
+ * skipped, one that can't be added is reported and left for later.
  */
-export function foldFragments(
+export function buildHistory(
 	history: string,
 	options: {
 		readonly fragments: ReadonlyMap<number, string>;
 		readonly pullUrl: (number: number) => string;
 		readonly pulls: ReadonlyMap<number, PullRequest>;
 	},
-): FoldResult {
+): BuildResult {
 	const { fragments, pullUrl, pulls } = options;
 	const failed: { message: string; number: number }[] = [];
-	const folded: { alreadyRecorded: boolean; number: number }[] = [];
+	const added: { alreadyRecorded: boolean; number: number }[] = [];
 	const skipped: { number: number; reason: string }[] = [];
 	const merged: { mergedAt: string; number: number; title: string }[] = [];
 	for (const number of fragments.keys()) {
@@ -201,13 +201,13 @@ export function foldFragments(
 				title,
 			});
 			current = result.history;
-			folded.push({ alreadyRecorded: !result.changed, number });
+			added.push({ alreadyRecorded: !result.changed, number });
 		} catch (error) {
 			failed.push({ message: error instanceof Error ? error.message : String(error), number });
 		}
 	}
 
-	return { failed, folded, history: current, skipped };
+	return { failed, added, history: current, skipped };
 }
 
 /** A new HISTORY.md, for `owvy-ship init`. */
@@ -216,7 +216,7 @@ export function emptyHistory(): string {
 
 A chronological record of what reached production. Merged pull requests are
 grouped by their UTC merge date, newest first. Written only by
-\`owvy-ship changelog fold\`: add a fragment to \`pending/\` instead.
+\`owvy-ship changelog build\`: add a fragment to \`pending/\` instead.
 
 ${historyEntriesMarker}
 `;

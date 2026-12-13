@@ -13,7 +13,7 @@ This repository records what ships with `@owvy/ship`. Settings are in the `ship`
 2. Add `changelog/pending/<number>.md` with one to five `- ` bullets that say what changed, accurate to the code. Bullets only: no heading, date, link, image or HTML.
 3. Check it: `npx owvy-ship changelog check <number>`.
 
-Never edit `changelog/HISTORY.md` or another pull request's fragment. The changelog workflow folds fragments into HISTORY.md after merge, with the final title and merge date.
+Never edit `changelog/HISTORY.md` or another pull request's fragment. The changelog workflow writes fragments into HISTORY.md after merge (`changelog build`), with the final title and merge date.
 
 ```md
 - Added a weekly summary email for owners.
@@ -38,4 +38,4 @@ Take them with `npx owvy-ship screenshot <number> <path>` on the app running loc
 
 A pull request that changes nothing on screen saves no media.
 
-The next deploy posts each pull request with media as its own reply in the Slack release thread; every other pull request is counted as a smaller fix or update. `npx owvy-ship pending --post` previews that post.
+The next deploy posts each pull request with media as its own reply in the Slack release thread; every other pull request is counted as a smaller fix or update. `npx owvy-ship pending --preview` previews that post.

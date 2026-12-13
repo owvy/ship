@@ -37,8 +37,8 @@ export interface ShipConfig {
 		/** Most bullets a fragment may have at review time. */
 		readonly maxBullets: number;
 	};
-	/** The default branch deploys ship from. */
-	readonly mainBranch: string;
+	/** The branch deploys ship from: GitHub's default branch. */
+	readonly defaultBranch: string;
 	readonly media: {
 		readonly maxClipBytes: number;
 		readonly maxFiles: number;
@@ -58,10 +58,11 @@ export interface ShipConfig {
 	/** Where the agent skills are installed, relative to the repository. */
 	readonly skills: { readonly folders: readonly string[] };
 	/**
-	 * Git pathspecs whose added files `owvy-ship pending` calls out, by
-	 * label, such as `{ migrations: 'prisma/migrations/*\/migration.sql' }`.
+	 * Files that make a deploy risky, by label: a git pathspec each, such as
+	 * `{ migrations: 'prisma/migrations/**' }`. `pending` and `deploy` list
+	 * the ones changed since the last deploy before anything ships.
 	 */
-	readonly watch: Readonly<Record<string, string>>;
+	readonly riskyFiles: Readonly<Record<string, string>>;
 }
 
 /** A Slack bot that posts releases. */
@@ -80,13 +81,14 @@ export interface SlackSettings {
 export interface ShipOptions {
 	readonly changelog?: Partial<ShipConfig['changelog']>;
 	readonly environments?: Readonly<Record<string, EnvironmentOptions>>;
-	readonly mainBranch?: string;
+	readonly defaultBranch?: string;
 	readonly media?: Partial<ShipConfig['media']>;
 	readonly notify?: { readonly slack?: Partial<SlackSettings> };
 	readonly releaseNote?: Partial<ShipConfig['releaseNote']>;
 	readonly screenshots?: Partial<ScreenshotSettings>;
+	/** Files that make a deploy risky, by label: `{ migrations: 'prisma/migrations/**' }`. */
+	readonly riskyFiles?: Readonly<Record<string, string>>;
 	readonly skills?: { readonly folders?: readonly string[] };
-	readonly watch?: Readonly<Record<string, string>>;
 }
 
 /** `owvy.config.ts`: settings for owvy tools, one section each. */
@@ -107,7 +109,7 @@ const configFileNames = [configFileName, 'owvy.config.mts', 'owvy.config.js', 'o
 
 const defaults = {
 	changelog: { directory: 'changelog', maxBullets: 5 },
-	mainBranch: 'main',
+	defaultBranch: 'main',
 	media: { maxClipBytes: 5_000_000, maxFiles: 3, maxImageBytes: 1_000_000 },
 	releaseNote: { maxBulletLength: 100, maxBullets: 3, maxHeadlineLength: 60 },
 	slack: { channel: '#release', token: 'env:SLACK_BOT_TOKEN' },
@@ -117,13 +119,13 @@ const defaults = {
 const shipKeys = Object.keys({
 	changelog: true,
 	environments: true,
-	mainBranch: true,
+	defaultBranch: true,
 	media: true,
 	notify: true,
 	releaseNote: true,
 	screenshots: true,
 	skills: true,
-	watch: true,
+	riskyFiles: true,
 } satisfies Record<keyof ShipOptions, true>);
 
 /** Where agent skills go unless `ship.skills.folders` says otherwise. */
@@ -156,14 +158,14 @@ function readSlack(source: Json): SlackSettings | null {
 	return { channel: text(slack, 'channel', 'notify.slack.channel', defaults.slack.channel), token };
 }
 
-function readWatch(source: Json): Record<string, string> {
-	const watch: Record<string, string> = {};
-	const entries = Object.entries(section(source, 'watch'));
+function readRiskyFiles(source: Json): Record<string, string> {
+	const riskyFiles: Record<string, string> = {};
+	const entries = Object.entries(section(source, 'riskyFiles'));
 	for (const [label, value] of entries) {
-		watch[label] = text({ value }, 'value', `watch.${label}`, '');
+		riskyFiles[label] = text({ value }, 'value', `riskyFiles.${label}`, '');
 	}
 
-	return watch;
+	return riskyFiles;
 }
 
 function readFolders(source: Json): string[] {
@@ -208,7 +210,7 @@ export function parseConfig(source: unknown, repository: string | null = null): 
 			directory: text(changelog, 'directory', 'changelog.directory', defaults.changelog.directory),
 			maxBullets: count(changelog, 'maxBullets', 'changelog.maxBullets', defaults.changelog.maxBullets),
 		},
-		mainBranch: text(source, 'mainBranch', 'mainBranch', defaults.mainBranch),
+		defaultBranch: text(source, 'defaultBranch', 'defaultBranch', defaults.defaultBranch),
 		media: {
 			maxClipBytes: count(media, 'maxClipBytes', 'media.maxClipBytes', defaults.media.maxClipBytes),
 			maxFiles: count(media, 'maxFiles', 'media.maxFiles', defaults.media.maxFiles),
@@ -233,7 +235,7 @@ export function parseConfig(source: unknown, repository: string | null = null): 
 		repository: repository ?? 'unknown/repository',
 		screenshots: readScreenshots(source),
 		skills: { folders: readFolders(source) },
-		watch: readWatch(source),
+		riskyFiles: readRiskyFiles(source),
 	};
 }
 

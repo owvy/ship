@@ -41,18 +41,14 @@ export interface Environment {
 	 * it, and any environment that `dependsOn` it, and prints this reason.
 	 */
 	readonly disabled: string | null;
-	/** How people know it, such as `karamelo.app`. */
+	/** How messages name it: the host of `url`, such as `karamelo.app`, else its key. */
 	readonly name: string;
-	/**
-	 * Quick commands that must pass first, before the question and the long
-	 * checks, such as `vercel whoami` or `op whoami`: a sign-in that expired
-	 * fails here, not halfway through.
-	 */
-	readonly preflight: readonly Step[];
 	/** Whether its deploys are posted to the channels in `ship.notify`. */
 	readonly notify: boolean;
 	/** How to undo a deploy, shown (never run) when `afterDeploy` fails, such as `vercel rollback`. */
 	readonly rollbackHint: string | null;
+	/** Where it runs, such as `https://karamelo.app`; linked in the Slack post. Null when not set. */
+	readonly url: string | null;
 }
 
 /** An environment as written in `owvy.config.ts`; every key is optional. */
@@ -64,10 +60,10 @@ export interface EnvironmentOptions {
 	readonly deploy?: StepOption | readonly StepOption[] | null;
 	/** `true`, or better the reason, to stop deploys for now: `disabled: 'Neon migration until Friday'`. */
 	readonly disabled?: boolean | string;
-	readonly name?: string;
 	readonly notify?: boolean;
-	readonly preflight?: StepOption | readonly StepOption[];
 	readonly rollbackHint?: string;
+	/** Where it runs, such as `https://karamelo.app`. Messages name it by its host. */
+	readonly url?: string;
 }
 
 function readStep(value: unknown, where: string): Step {
@@ -127,10 +123,9 @@ const environmentKeys = Object.keys({
 	dependsOn: true,
 	deploy: true,
 	disabled: true,
-	name: true,
 	notify: true,
-	preflight: true,
 	rollbackHint: true,
+	url: true,
 } satisfies Record<keyof EnvironmentOptions, true>);
 
 function readDisabled(source: Json, where: string): string | null {
@@ -150,9 +145,21 @@ function readDisabled(source: Json, where: string): string | null {
 	return value;
 }
 
+function readUrl(source: Json, where: string): string | null {
+	const value = optionalText(source, 'url', `${where}.url`);
+	if (value !== null && !/^https?:\/\/[^\s/]+/.test(value)) {
+		throw new ConfigError(
+			`${configFileName}: "ship.${where}.url" must be an http(s) address, such as https://example.com.`,
+		);
+	}
+
+	return value;
+}
+
 function readEnvironment(key: string, source: Json): Environment {
 	const where = `environments.${key}`;
 	onlyKnownKeys(source, environmentKeys, where);
+	const url = readUrl(source, where);
 	return {
 		afterDeploy: readSteps(source, 'afterDeploy', where),
 		beforeDeploy: readSteps(source, 'beforeDeploy', where),
@@ -160,10 +167,10 @@ function readEnvironment(key: string, source: Json): Environment {
 		dependsOn: readDependsOn(source, where),
 		deploy: source['deploy'] === null ? [] : readSteps(source, 'deploy', where),
 		disabled: readDisabled(source, where),
-		name: text(source, 'name', `${where}.name`, key),
+		name: url === null ? key : new URL(url).host,
 		notify: flag(source, 'notify', where),
-		preflight: readSteps(source, 'preflight', where),
 		rollbackHint: optionalText(source, 'rollbackHint', `${where}.rollbackHint`),
+		url,
 	};
 }
 

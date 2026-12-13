@@ -1,7 +1,7 @@
 export {
+	buildHistory,
+	type BuildResult,
 	emptyHistory,
-	foldFragments,
-	type FoldResult,
 	foreignFragmentChanges,
 	fragmentPath,
 	historyEntriesMarker,

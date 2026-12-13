@@ -1,6 +1,6 @@
 import {
+	buildHistory,
 	emptyHistory,
-	foldFragments,
 	foreignFragmentChanges,
 	historyEntriesMarker,
 	pendingPullNumbers,
@@ -82,9 +82,9 @@ describe('updateHistory', () => {
 	});
 });
 
-describe('foldFragments', () => {
-	it('folds merged fragments oldest first and skips open ones', () => {
-		const result = foldFragments(emptyHistory(), {
+describe('buildHistory', () => {
+	it('adds merged fragments oldest first and skips open ones', () => {
+		const result = buildHistory(emptyHistory(), {
 			fragments: new Map([
 				[3, '- Third.'],
 				[2, '- Second.'],
@@ -100,7 +100,7 @@ describe('foldFragments', () => {
 			]),
 		});
 		expect(result.skipped).toStrictEqual([{ number: 4, reason: 'not merged' }]);
-		expect(result.folded).toStrictEqual([
+		expect(result.added).toStrictEqual([
 			{ alreadyRecorded: false, number: 2 },
 			{ alreadyRecorded: false, number: 3 },
 		]);

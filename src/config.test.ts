@@ -7,14 +7,14 @@ describe('parseConfig', () => {
 		expect(parseConfig({}, 'acme/app')).toStrictEqual({
 			changelog: { directory: 'changelog', maxBullets: 5 },
 			environments: {},
-			mainBranch: 'main',
+			defaultBranch: 'main',
 			media: { maxClipBytes: 5_000_000, maxFiles: 3, maxImageBytes: 1_000_000 },
 			notify: { slack: null },
 			releaseNote: { maxBulletLength: 100, maxBullets: 3, maxHeadlineLength: 60 },
 			repository: 'acme/app',
 			screenshots: { baseUrl: 'http://localhost:3000', browserPath: null, waitUntilHidden: null },
 			skills: { folders: ['.claude/skills', '.agents/skills'] },
-			watch: {},
+			riskyFiles: {},
 		});
 	});
 
@@ -24,6 +24,7 @@ describe('parseConfig', () => {
 				environments: {
 					demo: { deploy: 'vercel deploy' },
 					production: {
+						url: 'https://acme.app',
 						afterDeploy: ['npm run smoke'],
 						beforeDeploy: 'npm test',
 						confirmByTyping: true,
@@ -45,8 +46,8 @@ describe('parseConfig', () => {
 			disabled: null,
 			name: 'demo',
 			notify: false,
-			preflight: [],
 			rollbackHint: null,
+			url: null,
 		});
 		expect(environments['production']).toMatchObject({
 			afterDeploy: [{ env: {}, run: 'npm run smoke' }],
@@ -58,8 +59,13 @@ describe('parseConfig', () => {
 				{ env: { DATABASE_URL: 'op://Acme/Live/url' }, run: 'prisma migrate deploy' },
 			],
 			disabled: 'Neon migration',
+			name: 'acme.app',
 			rollbackHint: 'vercel rollback',
+			url: 'https://acme.app',
 		});
+		expect(() => parseConfig({ environments: { app: { url: 'acme.app' } } }, 'a/b')).toThrow(
+			'"ship.environments.app.url" must be an http(s) address, such as https://example.com.',
+		);
 		expect(parseConfig({ environments: { app: { disabled: true } } }, 'a/b').environments['app']?.disabled).toBe(
 			'no reason given',
 		);
@@ -75,7 +81,7 @@ describe('parseConfig', () => {
 				notify: { slack: { channel: '#ship', token: 'op://Acme/Slack/TOKEN' } },
 				screenshots: { waitUntilHidden: '.skeleton' },
 				skills: { folders: ['.cursor/skills'] },
-				watch: { migrations: 'prisma/migrations/*/migration.sql' },
+				riskyFiles: { migrations: 'prisma/migrations/*/migration.sql' },
 			},
 			'acme/other',
 		);
@@ -83,7 +89,7 @@ describe('parseConfig', () => {
 		expect(config.screenshots.waitUntilHidden).toBe('.skeleton');
 		expect(config.notify.slack).toStrictEqual({ channel: '#ship', token: 'op://Acme/Slack/TOKEN' });
 		expect(config.skills.folders).toStrictEqual(['.cursor/skills']);
-		expect(config.watch).toStrictEqual({ migrations: 'prisma/migrations/*/migration.sql' });
+		expect(config.riskyFiles).toStrictEqual({ migrations: 'prisma/migrations/*/migration.sql' });
 		expect(parseConfig({ notify: { slack: {} } }, 'a/b').notify.slack).toStrictEqual({
 			channel: '#release',
 			token: 'env:SLACK_BOT_TOKEN',

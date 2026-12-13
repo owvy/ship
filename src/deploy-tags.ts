@@ -28,8 +28,8 @@ export interface SinceLastDeploy {
 	readonly onMain: boolean;
 	/** The deploy tag, or null when no deploy is recorded. */
 	readonly tag: string | null;
-	/** Files added since, for each of the config's `watch` labels. */
-	readonly watched: Readonly<Record<string, readonly string[]>>;
+	/** Files changed since (added, edited or deleted), for each label of the config's `riskyFiles`. */
+	readonly riskyFiles: Readonly<Record<string, readonly string[]>>;
 }
 
 const pullRequestSubject = /^(?<title>.*) \(#(?<number>\d+)\)$/;
@@ -95,7 +95,7 @@ export function sortCommitsSinceDeploy(commits: readonly Commit[]): {
 
 /** The report `owvy-ship pending` prints for the site named `siteName`. */
 export function formatPendingReport(since: SinceLastDeploy, siteName: string): string {
-	const { commits, deployed, onMain, tag, watched } = since;
+	const { commits, deployed, onMain, riskyFiles, tag } = since;
 	if (tag === null || deployed === null) {
 		return `No deploy of ${siteName} is recorded yet. \`owvy-ship record\` records one as a git tag.`;
 	}
@@ -107,13 +107,13 @@ export function formatPendingReport(since: SinceLastDeploy, siteName: string): s
 	];
 	if (!onMain) {
 		lines.push(
-			'!! That commit is no longer on the main branch (its history was rewritten), so the list below counts from where the two split.',
+			'!! That commit is no longer on the default branch (its history was rewritten), so the list below counts from where the two split.',
 			'',
 		);
 	}
 
 	if (commits.length === 0) {
-		lines.push(`Nothing has merged since. ${siteName} runs the main branch.`);
+		lines.push(`Nothing has merged since. ${siteName} runs the default branch.`);
 		return lines.join('\n');
 	}
 
@@ -130,9 +130,13 @@ export function formatPendingReport(since: SinceLastDeploy, siteName: string): s
 		}
 	}
 
-	for (const [label, files] of Object.entries(watched)) {
+	for (const [label, files] of Object.entries(riskyFiles)) {
 		if (files.length > 0) {
-			lines.push('', `New ${label} (${files.length}):`, ...files.map((file) => `  ${file}`));
+			lines.push(
+				'',
+				`!! ${label} changed since the last deploy (${files.length}):`,
+				...files.map((file) => `  ${file}`),
+			);
 		}
 	}
 

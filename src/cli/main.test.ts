@@ -9,7 +9,7 @@ import type { Context } from './context.js';
 
 import { loadConfig } from '../config.js';
 import { createGit } from '../io.js';
-import { foldChangelog } from './changelog.js';
+import { buildChangelog } from './changelog.js';
 import { main } from './main.js';
 import { stamped } from './skills.js';
 
@@ -88,7 +88,7 @@ beforeEach(() => {
 		'owvy.config.ts',
 		[
 			'const config: { ship: Record<string, unknown> } = {',
-			"\tship: { notify: { slack: {} }, environments: { app: { name: 'acme.app', notify: true, deploy: 'echo deploy' }, bad: { deploy: 'fail' }, prod: { dependsOn: ['app'], confirmByTyping: true, preflight: 'echo signed-in', beforeDeploy: 'echo check', deploy: { run: 'echo prod', env: { TOKEN: 'env:SHIP_TEST_TOKEN' } }, afterDeploy: 'fail verify', rollbackHint: 'vercel rollback' }, late: { preflight: 'fail login', beforeDeploy: 'echo long', deploy: 'echo late' }, hosted: { beforeDeploy: 'echo long', deploy: 'vercel deploy --prod' }, loud: { notify: true, deploy: 'fail loudly' }, paused: { disabled: 'Neon migration until Friday', deploy: 'echo paused' }, after: { dependsOn: ['paused'], deploy: 'echo after' } } },",
+			"\tship: { notify: { slack: {} }, environments: { app: { url: 'https://acme.app', notify: true, deploy: 'echo deploy' }, bad: { deploy: 'fail' }, prod: { dependsOn: ['app'], confirmByTyping: true, beforeDeploy: 'echo check', deploy: { run: 'echo prod', env: { TOKEN: 'env:SHIP_TEST_TOKEN' } }, afterDeploy: 'fail verify', rollbackHint: 'vercel rollback' }, hosted: { beforeDeploy: 'echo long', deploy: 'vercel deploy --prod' }, loud: { notify: true, deploy: 'fail loudly' }, paused: { disabled: 'Neon migration until Friday', deploy: 'echo paused' }, after: { dependsOn: ['paused'], deploy: 'echo after' } } },",
 			'};',
 			'export default config;',
 			'',
@@ -170,9 +170,9 @@ describe('owvy-ship', () => {
 		expect(run.errors.at(-1)).toBe(
 			'changelog/pending/7.md is a link to something outside the repository; commit the file itself.',
 		);
-		await expect(foldChangelog(run, ['7'], async () => ({ merged: true, mergedAt: null, title: 'x' }))).rejects.toThrow(
-			'is a link to something outside the repository',
-		);
+		await expect(
+			buildChangelog(run, ['7'], async () => ({ merged: true, mergedAt: null, title: 'x' })),
+		).rejects.toThrow('is a link to something outside the repository');
 	});
 
 	it('records deploys and reports what merged since', async () => {
@@ -188,14 +188,14 @@ describe('owvy-ship', () => {
 		write('changelog/media/12/release.md', '# A new page\n- Open it from the menu\n');
 		commit('Add release note (#13)');
 		sh('push', '--quiet', 'origin', 'main');
-		expect(await main(['pending', 'app', '--post'], run)).toBe(0);
+		expect(await main(['pending', 'app', '--preview'], run)).toBe(0);
 		const printed = run.output.join('\n');
 		expect(printed).toContain('2 pull requests merged since:');
 		expect(printed).toContain('*A new page* #12');
 		expect(printed).toContain('Add a page');
 
 		const before = run.output.length;
-		expect(await main(['pending', 'app', '--post', '--json'], run)).toBe(0);
+		expect(await main(['pending', 'app', '--preview', '--json'], run)).toBe(0);
 		const report: unknown = JSON.parse(run.output.slice(before).join('\n'));
 		expect(report).toMatchObject({
 			post: { features: [{ files: [], number: 12 }] },
@@ -206,11 +206,11 @@ describe('owvy-ship', () => {
 
 	it('asks before announcing, and needs a recorded deploy', async () => {
 		const run = context();
-		expect(await main(['announce', 'app'], run)).toBe(1);
+		expect(await main(['notify', 'app'], run)).toBe(1);
 		expect(run.errors.at(-1)).toContain('No deploy of acme.app is recorded yet.');
 
 		await main(['record', 'app'], run);
-		expect(await main(['announce', 'app'], run)).toBe(0);
+		expect(await main(['notify', 'app'], run)).toBe(0);
 		expect(run.output.at(-1)).toBe('Not posted. (Pass --yes to post without asking.)');
 	});
 
@@ -222,11 +222,9 @@ describe('owvy-ship', () => {
 			return Response.json({ channel: 'C1', ok: true, ts: '1.2' });
 		});
 		const run = context();
-		expect(await main(['announce-failure', 'app'], run)).toBe(1);
-		expect(run.errors.at(-1)).toContain('Usage: owvy-ship announce-failure app --reason <text>');
-		expect(await main(['announce-failure', 'app', '--reason', 'smoke test failed', '--failed-at', 'prod'], run)).toBe(
-			0,
-		);
+		expect(await main(['notify', 'app', '--failed-at', 'prod'], run)).toBe(1);
+		expect(run.errors.at(-1)).toBe('--failed-at and --commit go with --failed: owvy-ship notify app --failed <reason>');
+		expect(await main(['notify', 'app', '--failed', 'smoke test failed', '--failed-at', 'prod'], run)).toBe(0);
 		expect(sent.map(({ url }) => url)).toStrictEqual(['https://slack.com/api/chat.postMessage']);
 		expect(sent[0]?.body).toContain('smoke test failed');
 		expect(run.output.at(-1)).toBe('Told #release the deploy failed.');
@@ -255,7 +253,7 @@ describe('owvy-ship', () => {
 		expect(later.errors.at(-1)).toContain('!! acme.app is live, but the #release post failed: ');
 	});
 
-	it('folds merged fragments into HISTORY.md and keeps open ones', async () => {
+	it('builds HISTORY.md from merged fragments and keeps open ones', async () => {
 		vi.stubEnv('GITHUB_TOKEN', 'test-token');
 		const run = context();
 		const pulls = async (_repository: string, number: number) => ({
@@ -264,14 +262,14 @@ describe('owvy-ship', () => {
 			title: `Change ${number}`,
 		});
 		expect(await main(['init'], run)).toBe(0);
-		await foldChangelog(run, [], pulls);
+		await buildChangelog(run, [], pulls);
 		expect(run.output.at(-1)).toBe('No pending changelog fragments.');
 
 		write('changelog/pending/8.md', '- Added a page.\n');
 		write('changelog/pending/9.md', '- Still open.\n');
-		await expect(foldChangelog(run, ['7'], pulls)).rejects.toThrow('No fragment in changelog/pending/ for #7.');
-		await expect(foldChangelog(run, ['--all'], pulls)).rejects.toThrow('Usage: owvy-ship changelog fold');
-		await foldChangelog(run, ['--dry-run'], pulls);
+		await expect(buildChangelog(run, ['7'], pulls)).rejects.toThrow('No fragment in changelog/pending/ for #7.');
+		await expect(buildChangelog(run, ['--all'], pulls)).rejects.toThrow('Usage: owvy-ship changelog build');
+		await buildChangelog(run, ['--dry-run'], pulls);
 		expect(run.output.slice(-3)).toStrictEqual([
 			'Skipped #9: not merged.',
 			'Recorded #8.',
@@ -279,7 +277,7 @@ describe('owvy-ship', () => {
 		]);
 		expect(existsSync(path.join(repo.root, 'changelog/pending/8.md'))).toBe(true);
 
-		await foldChangelog(run, [], pulls);
+		await buildChangelog(run, [], pulls);
 		const history = readFileSync(path.join(repo.root, 'changelog/HISTORY.md'), 'utf8');
 		expect(history).toContain('## 2026-12-01\n\n### [Change 8](https://github.com/acme/app/pull/8)\n\n- Added a page.');
 		expect(existsSync(path.join(repo.root, 'changelog/pending/8.md'))).toBe(false);
@@ -320,7 +318,7 @@ describe('owvy-ship', () => {
 		expect(await main(['changelog', 'check', '7', '--output=/tmp/owvy-ship-test'], run)).toBe(1);
 		expect(run.errors.at(-1)).toBe('The base must be a commit, branch or tag, not "--output=/tmp/owvy-ship-test".');
 		expect(await main(['changelog', 'check', '7', 'HEAD', '-p'], run)).toBe(1);
-		expect(await main(['announce-failure', 'app', '--reason', 'x', '--commit', '-p'], run)).toBe(1);
+		expect(await main(['notify', 'app', '--failed', 'x', '--commit', '-p'], run)).toBe(1);
 		expect(run.errors.at(-1)).toBe('--commit must be a commit, branch or tag, not "-p".');
 	});
 
@@ -345,28 +343,23 @@ describe('owvy-ship', () => {
 		expect(sh('tag', '--list', 'deploy/bad/*')).toBe('');
 	});
 
-	it('runs preflight, reads secrets and asks before the long checks, then deploys dependsOn and verifies', async () => {
+	it('reads secrets and asks before the long checks, then deploys dependsOn and verifies', async () => {
 		const run = context();
-		expect(await main(['deploy', 'late', '--yes'], run)).toBe(1);
-		expect(run.errors.at(-1)).toBe('Stopped before anything changed: `fail login` exited with 3 (above).');
-		expect(commands).toStrictEqual(['fail login']);
-
-		commands.length = 0;
 		delete process.env['SHIP_TEST_TOKEN'];
 		expect(await main(['deploy', 'prod', '--confirm', 'prod'], run)).toBe(1);
 		expect(run.errors.at(-1)).toContain('Stopped before anything changed: TOKEN');
-		expect(commands).toStrictEqual(['echo signed-in']);
+		expect(commands).toStrictEqual([]);
 
 		process.env['SHIP_TEST_TOKEN'] = 's3cret';
 		expect(await main(['deploy', 'prod', '--yes'], run)).toBe(1);
 		expect(run.errors.at(-1)).toContain('pass --confirm prod');
-		expect(commands).toStrictEqual(['echo signed-in', 'echo signed-in']);
+		expect(commands).toStrictEqual([]);
 		expect(sh('tag', '--list')).toBe('');
 
 		commands.length = 0;
 		expect(await main(['deploy', 'prod', '--confirm', 'prod'], run)).toBe(1);
 		delete process.env['SHIP_TEST_TOKEN'];
-		expect(commands).toStrictEqual(['echo signed-in', 'echo check', 'echo deploy', 'echo prod', 'fail verify']);
+		expect(commands).toStrictEqual(['echo check', 'echo deploy', 'echo prod', 'fail verify']);
 		expect(environments.at(-2)).toStrictEqual({ TOKEN: 's3cret' });
 		expect(sh('tag', '--list').split('\n')).toStrictEqual([
 			'deploy/app/2026-12-13-102030',

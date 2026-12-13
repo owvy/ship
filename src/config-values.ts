@@ -85,6 +85,6 @@ export function onlyKnownKeys(source: Json, known: readonly string[], where: str
 	const [closest] = known.toSorted((a, b) => distance(unknown, a) - distance(unknown, b));
 	const hint = closest !== undefined && distance(unknown, closest) <= 3 ? ` Did you mean "${closest}"?` : '';
 	throw new ConfigError(
-		`${configFileName}: "${prefix}.${unknown}" is not an option.${hint} Options: ${known.join(', ')}.`,
+		`${configFileName}: "${prefix}.${unknown}" is not an option.${hint} Options: ${known.toSorted((a, b) => a.localeCompare(b)).join(', ')}.`,
 	);
 }
