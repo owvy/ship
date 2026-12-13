@@ -8,6 +8,7 @@ import {
 	count,
 	isObject,
 	type Json,
+	onlyKnownKeys,
 	optionalText,
 	secretPrefixes,
 	section,
@@ -117,11 +118,26 @@ const defaults = {
 	slack: { channel: '#release', token: 'env:SLACK_BOT_TOKEN' },
 } as const;
 
+// Every option, so a new one can't be left out of the unknown-key check.
+const shipKeys = Object.keys({
+	changelog: true,
+	envVariables: true,
+	environments: true,
+	mainBranch: true,
+	media: true,
+	notify: true,
+	releaseNote: true,
+	screenshots: true,
+	skills: true,
+	watch: true,
+} satisfies Record<keyof ShipOptions, true>);
+
 /** Where agent skills go unless `ship.skills.folders` says otherwise. */
 export const defaultSkillFolders: readonly string[] = ['.claude/skills', '.agents/skills'];
 
 function readScreenshots(source: Json): ScreenshotSettings {
 	const screenshots = section(source, 'screenshots');
+	onlyKnownKeys(screenshots, ['baseUrl', 'browserPath', 'waitUntilHidden'], 'screenshots');
 	return {
 		baseUrl: text(screenshots, 'baseUrl', 'screenshots.baseUrl', 'http://localhost:3000'),
 		browserPath: optionalText(screenshots, 'browserPath', 'screenshots.browserPath'),
@@ -131,11 +147,13 @@ function readScreenshots(source: Json): ScreenshotSettings {
 
 function readSlack(source: Json): SlackSettings | null {
 	const notify = section(source, 'notify');
+	onlyKnownKeys(notify, ['slack'], 'notify');
 	if (notify['slack'] === undefined || notify['slack'] === null) {
 		return null;
 	}
 
 	const slack = section(notify, 'slack');
+	onlyKnownKeys(slack, ['channel', 'token'], 'notify.slack');
 	const token = text(slack, 'token', 'notify.slack.token', defaults.slack.token);
 	if (secretPrefixes.every((prefix) => !token.startsWith(prefix))) {
 		throw new ConfigError(`${configFileName}: "ship.notify.slack.token" must start with ${secretPrefixes.join(', ')}.`);
@@ -155,7 +173,9 @@ function readWatch(source: Json): Record<string, string> {
 }
 
 function readFolders(source: Json): string[] {
-	const value = section(source, 'skills')['folders'] ?? defaultSkillFolders;
+	const skills = section(source, 'skills');
+	onlyKnownKeys(skills, ['folders'], 'skills');
+	const value = skills['folders'] ?? defaultSkillFolders;
 	if (!Array.isArray(value) || value.some((folder) => typeof folder !== 'string' || folder === '')) {
 		throw new ConfigError(`${configFileName}: "ship.skills.folders" must be a list of folders.`);
 	}
@@ -173,14 +193,13 @@ export function parseConfig(source: unknown, repository: string | null = null): 
 		throw new ConfigError(`${configFileName}: "ship" must be an object.`);
 	}
 
+	onlyKnownKeys(source, shipKeys, '');
 	const changelog = section(source, 'changelog');
+	onlyKnownKeys(changelog, Object.keys(defaults.changelog), 'changelog');
 	const media = section(source, 'media');
+	onlyKnownKeys(media, Object.keys(defaults.media), 'media');
 	const releaseNote = section(source, 'releaseNote');
-	if ('slack' in source || 'migrations' in source) {
-		throw new ConfigError(
-			`${configFileName}: "ship.slack" is now "ship.notify.slack", and "ship.migrations" is now "ship.watch.migrations".`,
-		);
-	}
+	onlyKnownKeys(releaseNote, Object.keys(defaults.releaseNote), 'releaseNote');
 
 	const environments = readEnvironments(source);
 	const slack = readSlack(source);
@@ -190,7 +209,7 @@ export function parseConfig(source: unknown, repository: string | null = null): 
 	}
 
 	return {
-		envVariables: readEnvVariables(source),
+		envVariables: readEnvVariables(source, Object.keys(environments)),
 		environments,
 		changelog: {
 			directory: text(changelog, 'directory', 'changelog.directory', defaults.changelog.directory),

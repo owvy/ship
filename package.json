@@ -47,7 +47,7 @@
   "scripts": {
     "build": "tsup",
     "prepare": "npm run build",
-    "test": "vitest run",
+    "test": "vitest run --coverage",
     "test:dist": "node dist/bin.js --help",
     "lint": "eslint . --max-warnings=0 && prettier --check .",
     "format": "prettier --write . && eslint --fix .",
@@ -61,6 +61,7 @@
   "devDependencies": {
     "@owvy/config": "^0.2.0",
     "@types/node": "^24.0.0",
+    "@vitest/coverage-v8": "^5.1.2",
     "eslint": "^10.14.0",
     "prettier": "^3.5.3",
     "tsup": "^9.0.0",

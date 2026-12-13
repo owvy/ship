@@ -47,7 +47,17 @@ describe('env plugins and envVariables', () => {
 		);
 		expect(() => parseConfig({ envVariables: { 'A-B': {} } }, 'a/b')).toThrow('invalid variable name "A-B"');
 		expect(() => parseConfig({ envVariables: { A: { required: 'app' } } }, 'a/b')).toThrow(
-			'"ship.envVariables.A.required" must be a list of names.',
+			'"ship.envVariables.A.required" must be true, false or a list of environments.',
 		);
+		expect(() =>
+			parseConfig(
+				{ environments: { production: { deploy: 'x' } }, envVariables: { A: { required: ['prod'] } } },
+				'a/b',
+			),
+		).toThrow('"ship.envVariables.A.required" names "prod", which is not an environment. Use production.');
+		expect(() => parseConfig({ envVariables: { A: { requird: true } } }, 'a/b')).toThrow(
+			'"ship.envVariables.A.requird" is not an option. Did you mean "required"?',
+		);
+		expect(() => parseConfig({ envVariables: { A: true } }, 'a/b')).toThrow('"ship.envVariables.A" must be an object');
 	});
 });

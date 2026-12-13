@@ -1,6 +1,14 @@
 import type { EnvSource, EnvTarget, EnvVariable } from './plugin.js';
 
-import { ConfigError, configFileName, isObject, type Json, optionalText, section } from '../config-values.js';
+import {
+	ConfigError,
+	configFileName,
+	isObject,
+	type Json,
+	onlyKnownKeys,
+	optionalText,
+	section,
+} from '../config-values.js';
 
 /** A variable as written under `ship.envVariables`; every key is optional. */
 export interface VariableOptions {
@@ -29,45 +37,62 @@ export const isSource = (value: unknown): value is EnvSource => hasFunctions(val
 /** Whether `value` is an `EnvTarget` plugin object. */
 export const isTarget = (value: unknown): value is EnvTarget => hasFunctions(value, ['list', 'create', 'update']);
 
-function keyList(source: Json, key: string, where: string): string[] | null {
-	const value: unknown = source[key];
-	if (value === undefined) {
-		return null;
+/** `required` as a boolean, or a list that names only environments there are. */
+function readRequired(options: Json, where: string, environments: readonly string[]): boolean | string[] {
+	const value: unknown = options['required'] ?? false;
+	if (typeof value === 'boolean') {
+		return value;
 	}
 
 	const list: readonly unknown[] = Array.isArray(value) ? value : [null];
 	const keys = list.filter((item) => typeof item === 'string');
 	if (keys.length !== list.length) {
-		throw new ConfigError(`${configFileName}: "ship.${where}.${key}" must be a list of names.`);
+		throw new ConfigError(`${configFileName}: "ship.${where}.required" must be true, false or a list of environments.`);
+	}
+
+	const unknown = keys.find((key) => !environments.includes(key));
+	if (unknown !== undefined) {
+		throw new ConfigError(
+			`${configFileName}: "ship.${where}.required" names "${unknown}", which is not an environment. Use ${environments.length > 0 ? environments.join(', ') : 'a key of ship.environments'}.`,
+		);
 	}
 
 	return keys;
 }
 
-function readVariable(key: string, value: unknown): DeclaredVariable {
+const variableKeys = Object.keys({ note: true, required: true, secret: true } satisfies Record<
+	keyof VariableOptions,
+	true
+>);
+
+function readVariable(key: string, value: unknown, environments: readonly string[]): DeclaredVariable {
 	const where = `envVariables.${key}`;
 	if (!/^[a-z_]\w*$/i.test(key)) {
 		throw new ConfigError(`${configFileName}: "ship.envVariables" has an invalid variable name "${key}".`);
 	}
 
-	const options = isObject(value) ? value : {};
+	if (!isObject(value)) {
+		throw new ConfigError(`${configFileName}: "ship.${where}" must be an object, such as { required: true }.`);
+	}
+
+	const options = value;
+	onlyKnownKeys(options, variableKeys, where);
 	const secret = options['secret'] ?? true;
 	if (typeof secret !== 'boolean') {
 		throw new ConfigError(`${configFileName}: "ship.${where}.secret" must be true or false.`);
 	}
 
-	const required = typeof options['required'] === 'boolean' ? options['required'] : keyList(options, 'required', where);
 	return {
 		key,
 		note: optionalText(options, 'note', `${where}.note`),
-		required: required ?? false,
+		required: readRequired(options, where, environments),
 		secret,
 	};
 }
 
-/** Reads `ship.envVariables`. */
-export function readEnvVariables(source: Json): DeclaredVariable[] {
-	return Object.entries(section(source, 'envVariables')).map(([key, value]) => readVariable(key, value));
+/** Reads `ship.envVariables`; a `required` list may only name `environments`. */
+export function readEnvVariables(source: Json, environments: readonly string[]): DeclaredVariable[] {
+	return Object.entries(section(source, 'envVariables')).map(([key, value]) => readVariable(key, value, environments));
 }
 
 /**

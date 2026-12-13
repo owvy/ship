@@ -113,6 +113,25 @@ describe('parseConfig', () => {
 			parseConfig({ environments: { app: { deploy: [{ env: { 'A-B': 'x' }, run: 'x' }] } } }, 'a/b'),
 		).toThrow('invalid variable name');
 	});
+
+	it('refuses a key it does not know, and names the closest one', () => {
+		expect(() => parseConfig({ environments: { app: { beforDeploy: 'npm test' } } }, 'a/b')).toThrow(
+			'"ship.environments.app.beforDeploy" is not an option. Did you mean "beforeDeploy"?',
+		);
+		expect(() => parseConfig({ slack: {} }, 'a/b')).toThrow('"ship.slack" is not an option.');
+		expect(() => parseConfig({ notify: { slack: { chanel: '#x' } } }, 'a/b')).toThrow(
+			'"ship.notify.slack.chanel" is not an option. Did you mean "channel"?',
+		);
+		expect(() => parseConfig({ environments: { app: { deploy: { cmd: 'x', run: 'x' } } } }, 'a/b')).toThrow(
+			'"ship.environments.app.deploy[0].cmd" is not an option.',
+		);
+		expect(() => parseConfig({ environments: { app: 'npm run deploy' } }, 'a/b')).toThrow(
+			'"ship.environments.app" must be an object',
+		);
+		for (const section of ['changelog', 'media', 'releaseNote', 'screenshots', 'skills', 'notify']) {
+			expect(() => parseConfig({ [section]: { typo: 1 } }, 'a/b')).toThrow(`"ship.${section}.typo" is not an option.`);
+		}
+	});
 });
 
 describe('repositoryFromRemote', () => {

@@ -4,7 +4,7 @@ import path from 'node:path';
 
 import type { EnvSource, EnvTarget, EnvValue, EnvVariable } from '../env/plugin.js';
 
-import { findEnvironment, type ShipConfig } from '../config.js';
+import { errorText, findEnvironment, type ShipConfig } from '../config.js';
 import { dotenvText, planSync } from '../env/plan.js';
 import { type DeclaredVariable, variablesFor } from '../env/settings.js';
 import { parseArguments } from './arguments.js';
@@ -74,6 +74,24 @@ async function check(context: Context, env: EnvContext): Promise<void> {
 	}
 
 	context.print(`\n${env.key}: every required value is in ${env.source.name} (${values.length} found).`);
+}
+
+/**
+ * What `deploy` runs for each environment it ships that has an `env`
+ * source: the same as `env check`, so a required value that's missing (or a
+ * locked 1Password) stops the deploy before anything changes.
+ */
+export async function checkBeforeDeploy(context: Context, config: ShipConfig, key: string): Promise<void> {
+	const env = pickEnv(config, [key], 'env check <env>');
+	context.print(`\n==> Every required variable of ${key} in ${env.source.describe()}?`);
+	try {
+		await check(context, env);
+	} catch (error) {
+		throw new CommandError(
+			`Stopped before anything changed: ${errorText(error).trim()} Add them, or run \`owvy-ship env check ${key}\` to see the list again.`,
+			{ cause: error },
+		);
+	}
 }
 
 /** `env sync <env> [--yes]`: creates and updates the target's variables from the source, after asking. */

@@ -70,7 +70,7 @@ export default defineConfig({
 });
 ```
 
-The GitHub repository is read from the `origin` remote (or `GITHUB_REPOSITORY` in Actions).
+The GitHub repository is read from the `origin` remote (or `GITHUB_REPOSITORY` in Actions). A key the package doesn't know is an error that names the closest option, so a typo such as `beforDeploy` can't quietly skip your tests.
 
 **Environments** are where the app deploys, keyed by the name you type: `npx owvy-ship deploy production`.
 
@@ -148,7 +148,7 @@ npx owvy-ship deploy <env>   # check, deploy, record, verify and post
 
 `deploy` refuses unless the checkout is a clean main branch that matches origin, then shows what ships and:
 
-1. checks the sign-ins of the CLIs your commands use (`vercel whoami` when a command calls `vercel`, `op vault list` when one calls `op`), runs `preflight`, and reads every secret the commands need, and stops if one fails, so an expired login fails in seconds, not after the tests;
+1. makes the automatic checks: when a command calls `vercel`, that `.vercelignore` keeps out every root entry of `.gitignore` (`vercel deploy` uploads the folder from disk) and that `vercel whoami` passes; when one calls `op`, that 1Password is unlocked; and for each environment with an `env` source, that every required variable is there (`env check`). Then it runs `preflight` and reads every secret the commands need. Any failure stops it in seconds, not after the tests;
 2. asks (`--yes` answers it; with `confirmByTyping` the key must be typed, or passed as `--confirm <env>`);
 3. runs `beforeDeploy` of the environment and of its `dependsOn`, and stops if one fails or the checkout changed while they ran;
 4. deploys each `dependsOn` environment, then this one: each `deploy` command in order, then a `deploy/<env>/<time>` tag;
@@ -207,14 +207,14 @@ envVariables: {
 },
 ```
 
-| Variable option | What it does                                                                                                  | Default |
-| --------------- | ------------------------------------------------------------------------------------------------------------- | ------- |
-| `required`      | `true`: every environment needs it. A list, such as `['production']`: only those do; elsewhere it's optional. | `false` |
-| `secret`        | `false` for values that may be shown, such as public keys.                                                    | `true`  |
-| `note`          | Why it exists or how to handle it; Vercel keeps it as the variable's comment.                                 | none    |
+| Variable option | What it does                                                                                                                                                 | Default |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------- |
+| `required`      | `true`: every environment needs it. A list, such as `['production']`: only those do; elsewhere it's optional. The list may only name keys of `environments`. | `false` |
+| `secret`        | `false` for values that may be shown, such as public keys.                                                                                                   | `true`  |
+| `note`          | Why it exists or how to handle it; Vercel keeps it as the variable's comment.                                                                                | none    |
 
 ```sh
-npx owvy-ship env check production   # fails when a required value is missing (a good beforeDeploy)
+npx owvy-ship env check production   # fails when a required value is missing (deploy runs it by itself)
 npx owvy-ship env sync production    # shows what it would create or update, asks, writes
 npx owvy-ship env pull preview       # writes .env.local (it must be git-ignored); --file, --force
 ```
