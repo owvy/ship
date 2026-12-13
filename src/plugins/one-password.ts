@@ -52,6 +52,15 @@ export function onePassword(options: OnePasswordOptions): EnvSource {
 				await context.exec('op', ['item', 'get', item, '--vault', options.vault, '--format', 'json', '--reveal']),
 			);
 		} catch (error) {
+			if (isRecord(error) && error['code'] === 'ENOENT') {
+				throw new Error(
+					'The 1Password CLI (op) is not installed. Install it (brew install 1password-cli) and sign in.',
+					{
+						cause: error,
+					},
+				);
+			}
+
 			throw new Error(
 				`Could not read "${item}" from the 1Password vault "${options.vault}". Sign in to the op CLI (or set OP_SERVICE_ACCOUNT_TOKEN) and check \`op item list --vault "${options.vault}"\`.`,
 				{ cause: error },

@@ -84,6 +84,17 @@ describe('onePassword', () => {
 		await expect(onePassword({ item: 'Live', vault: 'Acme' }).read(context)).rejects.toThrow('Sign in to the op CLI');
 	});
 
+	it('says how to install op when it is missing', async () => {
+		const context = pluginContext({
+			exec: async () => {
+				throw Object.assign(new Error('spawn op ENOENT'), { code: 'ENOENT' });
+			},
+		});
+		await expect(onePassword({ item: 'Live', vault: 'Acme' }).read(context)).rejects.toThrow(
+			'The 1Password CLI (op) is not installed. Install it (brew install 1password-cli) and sign in.',
+		);
+	});
+
 	it('never puts what op printed in an error', async () => {
 		const context = pluginContext({ exec: async () => '{"fields":[{"label":"API_KEY","value":"s3cret"' });
 		const failure = await failureOf(onePassword({ item: 'Live', vault: 'Acme' }).read(context));
