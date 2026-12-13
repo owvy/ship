@@ -4,6 +4,8 @@
 
 import type { ReleasePost } from './release-post.js';
 
+import { request } from './http.js';
+
 /** How to reach Slack. */
 export interface SlackClient {
 	readonly channel: string;
@@ -17,8 +19,6 @@ const slackApi = 'https://slack.com/api/';
 
 // The deploy is already live when Slack is called, so a hung connection
 // must not hold the run open.
-const requestTimeout = 30_000;
-
 // Slack shares uploaded files a moment after files.completeUploadExternal
 // answers, so the next feature waits that long to keep the thread in order.
 const shareDelay = 3000;
@@ -46,12 +46,12 @@ function field(reply: SlackReply, key: string): string {
  * checked.
  */
 async function callSlack(client: SlackClient, method: string, fields: Record<string, string>): Promise<SlackReply> {
-	const send = client.fetch ?? fetch;
-	const response = await send(`${slackApi}${method}`, {
+	// A post may have gone out even when the answer didn't arrive, so only a
+	// 429 (refused before anything happened) is tried again.
+	const response = await request(client.fetch ?? fetch, `${slackApi}${method}`, {
 		body: new URLSearchParams(fields),
 		headers: { authorization: `Bearer ${client.token}` },
 		method: 'POST',
-		signal: AbortSignal.timeout(requestTimeout),
 	});
 	const reply: unknown = response.ok ? await response.json() : null;
 	if (!isReply(reply) || reply['ok'] !== true) {
@@ -89,11 +89,13 @@ async function postFeature(
 			filename: name,
 			length: String(bytes.byteLength),
 		});
-		const response = await send(field(reply, 'upload_url'), {
-			body: bytes,
-			method: 'POST',
-			signal: AbortSignal.timeout(requestTimeout),
-		});
+		// Sending the same file to its upload address twice does no harm.
+		const response = await request(
+			send,
+			field(reply, 'upload_url'),
+			{ body: bytes, method: 'POST' },
+			{ idempotent: true },
+		);
 		if (!response.ok) {
 			throw new Error(`Uploading ${name} to Slack failed: HTTP ${response.status}`);
 		}

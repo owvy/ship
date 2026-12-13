@@ -21,7 +21,21 @@ describe('processContext', () => {
 			context.runCommand('test "$PWD" = "$EXPECTED" && test "$EXTRA" = yes', { EXPECTED: root.path, EXTRA: 'yes' }),
 		).resolves.toBe(0);
 		await expect(context.runCommand('exit 4')).resolves.toBe(4);
-		await expect(context.runCommand('kill -TERM $$')).resolves.toBe(128);
+		await expect(context.runCommand('kill -TERM $$')).resolves.toBe(143);
+	});
+
+	it('waits out a Ctrl-C while a command runs, and passes a SIGTERM on to it', async () => {
+		const context = processContext(root.path, root.path);
+		const listeners = process.listenerCount('SIGTERM');
+		const running = context.runCommand('sleep 5');
+		await new Promise((resolve) => {
+			setTimeout(resolve, 100);
+		});
+		expect(process.listenerCount('SIGTERM')).toBe(listeners + 1);
+		process.emit('SIGINT');
+		process.emit('SIGTERM');
+		await expect(running).resolves.toBe(143);
+		expect(process.listenerCount('SIGTERM')).toBe(listeners);
 	});
 
 	it('answers no when nobody can type, as in CI and test workers', async () => {

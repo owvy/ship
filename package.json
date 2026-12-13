@@ -48,7 +48,7 @@
     "build": "tsup",
     "prepare": "npm run build",
     "test": "vitest run --coverage",
-    "test:dist": "node dist/bin.js --help",
+    "test:dist": "node scripts/test-package.ts",
     "lint": "eslint . --max-warnings=0 && prettier --check .",
     "format": "prettier --write . && eslint --fix .",
     "prepublishOnly": "npm run lint && npm run typecheck && npm test && npm run build && npm run test:dist",

@@ -4,6 +4,8 @@ import path from 'node:path';
 
 import type { EnvTarget, EnvValue, PluginContext, RemoteVariable } from '../env/plugin.js';
 
+import { request } from '../http.js';
+
 /** Which Vercel project and environment. */
 export interface VercelOptions {
 	/** The Vercel environment: `production`, `preview` or `development`. */
@@ -118,7 +120,12 @@ async function readProject(options: VercelOptions, rootDirectory: string): Promi
 export function vercel(options: VercelOptions): EnvTarget {
 	const target = options.environment;
 
-	const request = async (context: PluginContext, method: string, suffix: string, body?: unknown): Promise<unknown> => {
+	const callVercel = async (
+		context: PluginContext,
+		method: string,
+		suffix: string,
+		body?: unknown,
+	): Promise<unknown> => {
 		const project = await readProject(options, context.rootDirectory);
 		const token = await context.readSecret(options.token ?? 'env:VERCEL_TOKEN');
 		const version = method === 'PATCH' ? 'v9' : 'v10';
@@ -129,11 +136,17 @@ export function vercel(options: VercelOptions): EnvTarget {
 			url.searchParams.set('teamId', project.teamId);
 		}
 
-		const response = await context.fetch(url, {
-			...(body !== undefined && { body: JSON.stringify(body) }),
-			headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-			method,
-		});
+		// A list or a new value is safe to send twice; a create is not (the second would fail as a duplicate).
+		const response = await request(
+			context.fetch,
+			url,
+			{
+				...(body !== undefined && { body: JSON.stringify(body) }),
+				headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+				method,
+			},
+			{ idempotent: method !== 'POST' },
+		);
 		if (!response.ok) {
 			throw new Error(`Vercel ${method} ${url.pathname} answered ${response.status}: ${await vercelError(response)}`);
 		}
@@ -143,7 +156,7 @@ export function vercel(options: VercelOptions): EnvTarget {
 
 	return {
 		create: async (context, values) => {
-			await request(
+			await callVercel(
 				context,
 				'POST',
 				'',
@@ -157,7 +170,7 @@ export function vercel(options: VercelOptions): EnvTarget {
 			);
 		},
 		list: async (context): Promise<RemoteVariable[]> => {
-			return envsOf(await request(context, 'GET', ''))
+			return envsOf(await callVercel(context, 'GET', ''))
 				.filter((entry) => entry.targets.includes(target))
 				.map((entry) => {
 					let lockedBecause: string | null = null;
@@ -178,7 +191,7 @@ export function vercel(options: VercelOptions): EnvTarget {
 					throw new Error(`Vercel gave no id for ${value.variable.key}.`);
 				}
 
-				await request(context, 'PATCH', `/${encodeURIComponent(value.id)}`, { value: value.value });
+				await callVercel(context, 'PATCH', `/${encodeURIComponent(value.id)}`, { value: value.value });
 			}
 		},
 	};

@@ -1,7 +1,7 @@
 import { secretPrefixes } from '../config-values.js';
 import { errorText, type Step } from '../config.js';
 import { readSecret } from '../io.js';
-import { CommandError, type Context } from './context.js';
+import { CommandError, type Context, signalExitCode } from './context.js';
 
 /** A step whose secret references were read, ready to run. */
 export interface ReadyStep {
@@ -73,4 +73,17 @@ export function uniqueSteps(steps: readonly Step[]): Step[] {
 		seen.add(id);
 		return true;
 	});
+}
+
+/** How a failed step ended, in words: stopped by hand, stopped, or its exit code. */
+export function howItEnded(step: FailedStep): string {
+	if (step.code === signalExitCode('SIGINT')) {
+		return `\`${step.run}\` was stopped with Ctrl-C`;
+	}
+
+	if (step.code === signalExitCode('SIGTERM')) {
+		return `\`${step.run}\` was stopped (SIGTERM)`;
+	}
+
+	return `\`${step.run}\` exited with ${step.code}`;
 }
