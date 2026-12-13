@@ -1,6 +1,6 @@
 # @owvy/ship
 
-Release kit for apps: every pull request carries a changelog fragment and, when people can see the change, a screenshot and a short release note. Merges fold the fragments into `changelog/HISTORY.md`, deploys are recorded as git tags, and each deploy posts what it shipped to Slack: one message with each new thing's headline, then one reply per thing with its pictures.
+Release kit for apps: every pull request carries a changelog fragment and, when people can see the change, a screenshot and a short release note. After a merge, `changelog build` writes the fragments into `changelog/HISTORY.md`, deploys are recorded as git tags, and each deploy posts what it shipped to Slack: one message with each new thing's headline, then one reply per thing with its pictures.
 
 It is the release process of Karamelo, made configurable.
 
@@ -40,11 +40,11 @@ export default defineConfig({
   ship: {
     environments: {
       demo: {
-        name: 'acme.dev',
+        url: 'https://acme.dev',
         deploy: 'vercel deploy',
       },
       production: {
-        name: 'acme.app',
+        url: 'https://acme.app',
         dependsOn: ['demo'],
         beforeDeploy: ['npm run ci', 'npm run test:mutation'],
         deploy: [
@@ -61,7 +61,7 @@ export default defineConfig({
     notify: {
       slack: { channel: '#release', token: 'op://Acme/Slack release bot/SLACK_BOT_TOKEN' },
     },
-    watch: { migrations: 'prisma/migrations/*/migration.sql' },
+    riskyFiles: { migrations: 'prisma/migrations/**' },
     screenshots: {
       baseUrl: 'http://localhost:3000',
       waitUntilHidden: '.skeleton',
@@ -74,38 +74,37 @@ The GitHub repository is read from the `origin` remote (or `GITHUB_REPOSITORY` i
 
 **Environments** are where the app deploys, keyed by the name you type: `npx owvy-ship deploy production`.
 
-| Option            | What it does                                                                                                                                    | Default               |
-| ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- | --------------------- |
-| `name`            | How people know it, in messages and the Slack post.                                                                                             | the key               |
-| `dependsOn`       | Environments deployed first with the same commit, such as a demo before production.                                                             | none                  |
-| `preflight`       | Your own quick checks that must pass first. Vercel and 1Password sign-ins are already checked for you (see below).                              | none                  |
-| `beforeDeploy`    | Commands that must pass before anything changes, such as the full test suite. They run after the question.                                      | none                  |
-| `deploy`          | The commands that deploy it, in order.                                                                                                          | none (can't `deploy`) |
-| `disabled`        | Stops deploys for now: `true`, or better the reason, such as `'Neon migration until Friday'`. Environments that `dependsOn` it are stopped too. | `false`               |
-| `afterDeploy`     | Commands that check the live environment, such as read-only smoke tests. A failure can't undo the deploy.                                       | none                  |
-| `rollbackHint`    | The command shown (never run) when `afterDeploy` fails.                                                                                         | none                  |
-| `confirmByTyping` | Ask the person to type the environment's key instead of answering yes.                                                                          | `false`               |
-| `env`             | Where its variables are kept: a source plugin, such as `onePassword({ ... })` (see Environment variables).                                      | none                  |
-| `syncEnv`         | Where `env sync` copies them: a target plugin, such as `vercel({ ... })`.                                                                       | none                  |
-| `notify`          | Post each deploy to the channels in `ship.notify`.                                                                                              | `false`               |
+| Option            | What it does                                                                                                                                    | Default                 |
+| ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------- |
+| `url`             | Where it runs. Messages name it by its host (`acme.app`), and the Slack post links it.                                                          | none (named by its key) |
+| `dependsOn`       | Environments deployed first with the same commit, such as a demo before production.                                                             | none                    |
+| `beforeDeploy`    | Commands that must pass before anything changes, such as the full test suite. They run after the question.                                      | none                    |
+| `deploy`          | The commands that deploy it, in order.                                                                                                          | none (can't `deploy`)   |
+| `disabled`        | Stops deploys for now: `true`, or better the reason, such as `'Neon migration until Friday'`. Environments that `dependsOn` it are stopped too. | `false`                 |
+| `afterDeploy`     | Commands that check the live environment, such as read-only smoke tests. A failure can't undo the deploy.                                       | none                    |
+| `rollbackHint`    | The command shown (never run) when `afterDeploy` fails.                                                                                         | none                    |
+| `confirmByTyping` | Ask the person to type the environment's key instead of answering yes.                                                                          | `false`                 |
+| `envFrom`         | Where its variables are kept: a source plugin, such as `onePassword({ ... })` (see Environment variables).                                      | none                    |
+| `envTo`           | Where `env sync` copies them: a target plugin, such as `vercel({ ... })`.                                                                       | none                    |
+| `notify`          | Post each deploy to the channels in `ship.notify`.                                                                                              | `false`                 |
 
 Each command is a string, or `{ run, env }` to give that command its own environment variables. An `env` value starting with `op://`, `env:` or `cmd:` is a secret, read before anything changes and never printed.
 
 **Everything else:**
 
-| Option                                                           | What it does                                                         | Default                                |
-| ---------------------------------------------------------------- | -------------------------------------------------------------------- | -------------------------------------- |
-| `notify.slack.channel`, `notify.slack.token`                     | Where releases are posted, and the bot token (a secret reference).   | `#release`, `env:SLACK_BOT_TOKEN`      |
-| `envVariables`                                                   | Variables that need more than a value (see Environment variables).   | none                                   |
-| `watch.<label>`                                                  | A git pathspec; `pending` lists new matching files under that label. | none                                   |
-| `screenshots.baseUrl`                                            | Where the app runs locally; page paths are opened from here.         | `http://localhost:3000`                |
-| `screenshots.waitUntilHidden`                                    | A CSS selector for loading placeholders to wait out.                 | none                                   |
-| `screenshots.browserPath`                                        | A Chromium to use instead of Playwright's own.                       | none                                   |
-| `skills.folders`                                                 | Where the agent skills are installed.                                | `['.claude/skills', '.agents/skills']` |
-| `changelog.directory`, `changelog.maxBullets`                    | The changelog folder, and bullets per fragment.                      | `changelog`, `5`                       |
-| `media.maxFiles`, `media.maxImageBytes`, `media.maxClipBytes`    | Release media limits per pull request.                               | `3`, 1 MB, 5 MB                        |
-| `releaseNote.maxBullets`, `maxBulletLength`, `maxHeadlineLength` | Limits for `release.md`.                                             | `3`, `100`, `60`                       |
-| `mainBranch`                                                     | The branch deploys ship from.                                        | `main`                                 |
+| Option                                                           | What it does                                                                                                                                                  | Default                                |
+| ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------- |
+| `notify.slack.channel`, `notify.slack.token`                     | Where releases are posted, and the bot token (a secret reference).                                                                                            | `#release`, `env:SLACK_BOT_TOKEN`      |
+| `envVariables`                                                   | Variables that need more than a value (see Environment variables).                                                                                            | none                                   |
+| `riskyFiles.<label>`                                             | Files that make a deploy risky, as a git pathspec. `pending` and `deploy` list the ones changed since the last deploy under that label, such as `migrations`. | none                                   |
+| `screenshots.baseUrl`                                            | Where the app runs locally; page paths are opened from here.                                                                                                  | `http://localhost:3000`                |
+| `screenshots.waitUntilHidden`                                    | A CSS selector for loading placeholders to wait out.                                                                                                          | none                                   |
+| `screenshots.browserPath`                                        | A Chromium to use instead of Playwright's own.                                                                                                                | none                                   |
+| `skills.folders`                                                 | Where the agent skills are installed.                                                                                                                         | `['.claude/skills', '.agents/skills']` |
+| `changelog.directory`, `changelog.maxBullets`                    | The changelog folder, and bullets per fragment.                                                                                                               | `changelog`, `5`                       |
+| `media.maxFiles`, `media.maxImageBytes`, `media.maxClipBytes`    | Release media limits per pull request.                                                                                                                        | `3`, 1 MB, 5 MB                        |
+| `releaseNote.maxBullets`, `maxBulletLength`, `maxHeadlineLength` | Limits for `release.md`.                                                                                                                                      | `3`, `100`, `60`                       |
+| `defaultBranch`                                                  | The branch deploys ship from (GitHub's default branch).                                                                                                       | `main`                                 |
 
 The Slack token belongs to a Slack app with `chat:write` and `files:write`, invited to the channel. Secrets are references, never values: `env:NAME` reads an environment variable, `op://…` reads 1Password with its CLI (`op`), and `cmd:<command>` uses what a command prints (for any other vault, e.g. `cmd:pass show slack/release`). They are never printed or written.
 
@@ -126,7 +125,7 @@ A pull request with media or a `release.md` is a feature in the release post; th
 
 ## CI
 
-Use the reusable workflow in [owvy/.github](https://github.com/owvy/.github): it checks fragments on pull requests and folds them into `HISTORY.md` after merge.
+Use the reusable workflow in [owvy/.github](https://github.com/owvy/.github): it checks fragments on pull requests and writes them into `HISTORY.md` after merge.
 
 ```yaml
 # .github/workflows/changelog.yml
@@ -147,9 +146,9 @@ jobs:
 npx owvy-ship deploy <env>   # check, deploy, record, verify and post
 ```
 
-`deploy` refuses unless the checkout is a clean main branch that matches origin, then shows what ships and:
+`deploy` refuses unless the checkout is a clean default branch that matches origin, then shows what ships (with any `riskyFiles` that changed) and:
 
-1. makes the automatic checks: when a command calls `vercel`, that `.vercelignore` keeps out every root entry of `.gitignore` (`vercel deploy` uploads the folder from disk) and that `vercel whoami` passes; when one calls `op`, that 1Password is unlocked; and for each environment with an `env` source, that every required variable is there (`env check`). Then it runs `preflight` and reads every secret the commands need. Any failure stops it in seconds, not after the tests;
+1. makes the automatic checks: when a command calls `vercel`, that `.vercelignore` keeps out every root entry of `.gitignore` (`vercel deploy` uploads the folder from disk) and that `vercel whoami` passes; when one calls `op`, that 1Password is unlocked; and for each environment with an `envFrom` source, that every required variable is there (`env check`). Then it reads every secret the commands need. A check of your own goes first in `beforeDeploy`. Any failure stops it in seconds, not after the tests;
 2. asks (`--yes` answers it; with `confirmByTyping` the key must be typed, or passed as `--confirm <env>`);
 3. runs `beforeDeploy` of the environment and of its `dependsOn`, and stops if one fails or the checkout changed while they ran;
 4. deploys each `dependsOn` environment, then this one: each `deploy` command in order, then a `deploy/<env>/<time>` tag;
@@ -161,17 +160,17 @@ Everything that needs you (sign-ins, 1Password, the question) happens in the fir
 The steps are also commands of their own, for a deploy script that does more:
 
 ```sh
-npx owvy-ship pending [env] [--post] [--json]   # what merged since the last deploy, and the post the next one sends
-npx owvy-ship record <env>                      # after a deploy: tag HEAD as deploy/<env>/<UTC time> and push the tag
-npx owvy-ship announce <env> --yes              # post what that deploy shipped to Slack
-npx owvy-ship announce-failure <env> --reason "Migrations failed" [--failed-at demo]
+npx owvy-ship pending [env] [--preview] [--json]  # what merged since the last deploy; --preview adds the post the next one sends
+npx owvy-ship record <env>                        # after a deploy: tag HEAD as deploy/<env>/<UTC time> and push the tag
+npx owvy-ship notify <env> --yes                  # post what that deploy shipped to Slack
+npx owvy-ship notify <env> --failed "Migrations failed" [--failed-at demo]
 ```
 
-`announce` reads the pictures and release notes from the current checkout, so run it from the commit you deployed. Without `--yes` it shows the post and asks first. Slack failures exit with 1; a deploy script that must not fail on them can ignore that.
+`notify` reads the pictures and release notes from the current checkout, so run it from the commit you deployed. Without `--yes` it shows the post and asks first. Slack failures exit with 1; a deploy script that must not fail on them can ignore that.
 
 ## Environment variables
 
-Each environment says where its variables are kept (`env`) and, if it has a host, where `env sync` copies them (`syncEnv`):
+Each environment says where its variables come from (`envFrom`, like Kubernetes' `envFrom`) and, if it has a host, where `env sync` copies them (`envTo`):
 
 ```ts
 // owvy.config.ts
@@ -182,15 +181,15 @@ export default defineConfig({
   ship: {
     environments: {
       local: {
-        env: envFiles('.env.example', '.env.secrets'),
+        envFrom: envFiles('.env.example', '.env.secrets'),
       },
       preview: {
-        env: onePassword({ vault: 'Acme', item: 'Preview', sharedItem: 'Global' }),
-        syncEnv: vercel({ environment: 'preview' }),
+        envFrom: onePassword({ vault: 'Acme', item: 'Preview', sharedItem: 'Global' }),
+        envTo: vercel({ environment: 'preview' }),
       },
       production: {
-        env: onePassword({ vault: 'Acme', item: 'Live', sharedItem: 'Global' }),
-        syncEnv: vercel({ environment: 'production' }),
+        envFrom: onePassword({ vault: 'Acme', item: 'Live', sharedItem: 'Global' }),
+        envTo: vercel({ environment: 'production' }),
         deploy: 'vercel deploy --prod',
       },
     },
@@ -253,7 +252,7 @@ const doppler = (config: string): EnvSource => ({
 });
 ```
 
-Everything is also exported for scripts: `releasePost`, `postRelease`, `readSinceLastDeploy`, `foldFragments` and the rest (see `dist/index.d.ts`).
+Everything is also exported for scripts: `releasePost`, `postRelease`, `readSinceLastDeploy`, `buildHistory` and the rest (see `dist/index.d.ts`).
 
 ## License
 

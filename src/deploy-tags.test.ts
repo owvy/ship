@@ -46,7 +46,7 @@ describe('deploy tags', () => {
 describe('formatPendingReport', () => {
 	it('says when no deploy is recorded', () => {
 		expect(
-			formatPendingReport({ commits: [], deployed: null, onMain: true, tag: null, watched: {} }, 'acme.app'),
+			formatPendingReport({ commits: [], deployed: null, onMain: true, tag: null, riskyFiles: {} }, 'acme.app'),
 		).toMatch(/No deploy of acme\.app is recorded yet/);
 	});
 
@@ -61,7 +61,7 @@ describe('formatPendingReport', () => {
 					deployed,
 					onMain: false,
 					tag: 'deploy/app/2026-11-15-083012',
-					watched: { migrations: ['db/migrations/0002_add.sql'], workflows: [] },
+					riskyFiles: { migrations: ['db/migrations/0002_add.sql'], workflows: [] },
 				},
 				'acme.app',
 			),
@@ -70,7 +70,7 @@ describe('formatPendingReport', () => {
 				'Last deploy of acme.app: 2026-11-15 08:30 UTC (tag deploy/app/2026-11-15-083012)',
 				'It shipped aaa1111 Ship it (#10)',
 				'',
-				'!! That commit is no longer on the main branch (its history was rewritten), so the list below counts from where the two split.',
+				'!! That commit is no longer on the default branch (its history was rewritten), so the list below counts from where the two split.',
 				'',
 				'1 pull request merged since:',
 				'  #12  2026-11-17  Add a page',
@@ -78,7 +78,7 @@ describe('formatPendingReport', () => {
 				'1 commit without a pull request:',
 				'  bbb2222  2026-11-16  Hotfix',
 				'',
-				'New migrations (1):',
+				'!! migrations changed since the last deploy (1):',
 				'  db/migrations/0002_add.sql',
 			].join('\n'),
 		);
@@ -87,9 +87,9 @@ describe('formatPendingReport', () => {
 	it('says when nothing merged since', () => {
 		expect(
 			formatPendingReport(
-				{ commits: [], deployed, onMain: true, tag: 'deploy/app/2026-11-15-083012', watched: {} },
+				{ commits: [], deployed, onMain: true, tag: 'deploy/app/2026-11-15-083012', riskyFiles: {} },
 				'acme.app',
 			),
-		).toMatch(/Nothing has merged since\. acme\.app runs the main branch\.$/);
+		).toMatch(/Nothing has merged since\. acme\.app runs the default branch\.$/);
 	});
 });

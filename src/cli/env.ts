@@ -10,7 +10,7 @@ import { type DeclaredVariable, variablesFor } from '../env/settings.js';
 import { parseArguments } from './arguments.js';
 import { CommandError, type Context } from './context.js';
 
-/** The environment named in `positional`, which must have an `env` source. */
+/** The environment named in `positional`, which must have an `envFrom` source. */
 function pickEnv(config: ShipConfig, positional: readonly string[], usage: string): EnvContext {
 	const [key] = positional;
 	if (key === undefined) {
@@ -18,13 +18,13 @@ function pickEnv(config: ShipConfig, positional: readonly string[], usage: strin
 	}
 
 	const environment = findEnvironment(config, key);
-	if (environment.env === null) {
+	if (environment.envFrom === null) {
 		throw new CommandError(
-			`${key} has no env source. Set ship.environments.${key}.env in owvy.config.ts, such as onePassword({ vault, item }).`,
+			`${key} has no envFrom source. Set ship.environments.${key}.envFrom in owvy.config.ts, such as onePassword({ vault, item }).`,
 		);
 	}
 
-	return { declared: config.envVariables, key, source: environment.env, target: environment.syncEnv };
+	return { declared: config.envVariables, key, source: environment.envFrom, target: environment.envTo };
 }
 
 interface EnvContext {
@@ -77,7 +77,7 @@ async function check(context: Context, env: EnvContext): Promise<void> {
 }
 
 /**
- * What `deploy` runs for each environment it ships that has an `env`
+ * What `deploy` runs for each environment it ships that has an `envFrom`
  * source: the same as `env check`, so a required value that's missing (or a
  * locked 1Password) stops the deploy before anything changes.
  */
@@ -99,7 +99,7 @@ async function sync(context: Context, env: EnvContext, yes: boolean): Promise<vo
 	const { target } = env;
 	if (target === null) {
 		throw new CommandError(
-			`${env.key} has nowhere to sync to. Set ship.environments.${env.key}.syncEnv in owvy.config.ts, such as vercel({ environment }).`,
+			`${env.key} has nowhere to sync to. Set ship.environments.${env.key}.envTo in owvy.config.ts, such as vercel({ environment }).`,
 		);
 	}
 
@@ -167,7 +167,7 @@ async function pull(
 	context.print(`\nWrote ${values.length} variables to ${options.file}.`);
 }
 
-/** `env check|sync|pull <env>`: an environment's variables from its `env` source. */
+/** `env check|sync|pull <env>`: an environment's variables from its `envFrom` source. */
 export async function envCommand(context: Context, commandArguments: readonly string[]): Promise<void> {
 	const [action = '', ...rest] = commandArguments;
 	const { flags, positional, values } = parseArguments(rest, ['--file']);

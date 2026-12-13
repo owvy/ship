@@ -90,7 +90,7 @@ describe('readShipped', () => {
 			deployed: null,
 			onMain: true,
 			tag: 'deploy/app/2026-11-30-000000',
-			watched: {},
+			riskyFiles: {},
 		};
 		const shipped = await readShipped(root.path, parseConfig({}, 'acme/app'), since, (warning) => {
 			warnings.push(warning);

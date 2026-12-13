@@ -1,5 +1,5 @@
 /**
- * Built-in plugins for `ship.env` in `owvy.config.ts`. A plugin is a plain
+ * Built-in plugins for `envFrom` and `envTo` in `owvy.config.ts`. A plugin is a plain
  * object (`EnvSource` or `EnvTarget` from `@owvy/ship`), so writing one for
  * another password manager or host needs nothing from here.
  */

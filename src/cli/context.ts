@@ -19,7 +19,7 @@ export interface Context {
 	readonly launchBrowser: LaunchBrowser;
 	readonly loadConfig: () => Promise<ShipConfig>;
 	readonly now: () => Date;
-	/** What `ship.env` plugins get. */
+	/** What `envFrom` and `envTo` plugins get. */
 	readonly plugins: PluginContext;
 	/** Where this package is installed, for its skill and templates. */
 	readonly packageRoot: string;

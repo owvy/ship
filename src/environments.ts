@@ -45,21 +45,17 @@ export interface Environment {
 	 */
 	readonly disabled: string | null;
 	/** Where its environment variables are kept, such as `onePassword({ ... })`, or null. */
-	readonly env: EnvSource | null;
-	/** How people know it, such as `karamelo.app`. */
+	readonly envFrom: EnvSource | null;
+	/** How messages name it: the host of `url`, such as `karamelo.app`, else its key. */
 	readonly name: string;
-	/**
-	 * Quick commands that must pass first, before the question and the long
-	 * checks, such as `vercel whoami` or `op whoami`: a sign-in that expired
-	 * fails here, not halfway through.
-	 */
-	readonly preflight: readonly Step[];
 	/** Whether its deploys are posted to the channels in `ship.notify`. */
 	readonly notify: boolean;
 	/** How to undo a deploy, shown (never run) when `afterDeploy` fails, such as `vercel rollback`. */
 	readonly rollbackHint: string | null;
 	/** Where `owvy-ship env sync` copies its variables, such as `vercel({ ... })`, or null. */
-	readonly syncEnv: EnvTarget | null;
+	readonly envTo: EnvTarget | null;
+	/** Where it runs, such as `https://karamelo.app`; linked in the Slack post. Null when not set. */
+	readonly url: string | null;
 }
 
 /** An environment as written in `owvy.config.ts`; every key is optional. */
@@ -72,13 +68,13 @@ export interface EnvironmentOptions {
 	/** `true`, or better the reason, to stop deploys for now: `disabled: 'Neon migration until Friday'`. */
 	readonly disabled?: boolean | string;
 	/** Where its environment variables are kept, such as `onePassword({ vault, item })`. */
-	readonly env?: EnvSource;
-	readonly name?: string;
+	readonly envFrom?: EnvSource;
 	readonly notify?: boolean;
-	readonly preflight?: StepOption | readonly StepOption[];
 	readonly rollbackHint?: string;
 	/** Where `owvy-ship env sync` copies its variables, such as `vercel({ environment })`. */
-	readonly syncEnv?: EnvTarget;
+	readonly envTo?: EnvTarget;
+	/** Where it runs, such as `https://karamelo.app`. Messages name it by its host. */
+	readonly url?: string;
 }
 
 function readStep(value: unknown, where: string): Step {
@@ -137,7 +133,7 @@ function plugin<T>(source: Json, key: string, where: string, guard: (value: unkn
 	}
 
 	if (!guard(value)) {
-		const example = key === 'env' ? 'onePassword({ ... })' : 'vercel({ ... })';
+		const example = key === 'envFrom' ? 'onePassword({ ... })' : 'vercel({ ... })';
 		throw new ConfigError(`${configFileName}: "ship.${where}.${key}" must be a plugin, such as ${example}.`);
 	}
 
@@ -152,12 +148,11 @@ const environmentKeys = Object.keys({
 	dependsOn: true,
 	deploy: true,
 	disabled: true,
-	env: true,
-	name: true,
+	envFrom: true,
 	notify: true,
-	preflight: true,
 	rollbackHint: true,
-	syncEnv: true,
+	envTo: true,
+	url: true,
 } satisfies Record<keyof EnvironmentOptions, true>);
 
 function readDisabled(source: Json, where: string): string | null {
@@ -177,9 +172,27 @@ function readDisabled(source: Json, where: string): string | null {
 	return value;
 }
 
+function readUrl(source: Json, where: string): string | null {
+	const value = optionalText(source, 'url', `${where}.url`);
+	if (value !== null && !/^https?:\/\/[^\s/]+/.test(value)) {
+		throw new ConfigError(
+			`${configFileName}: "ship.${where}.url" must be an http(s) address, such as https://example.com.`,
+		);
+	}
+
+	return value;
+}
+
 function readEnvironment(key: string, source: Json): Environment {
 	const where = `environments.${key}`;
+	if ('env' in source) {
+		throw new ConfigError(
+			`${configFileName}: "ship.${where}.env" is not an option. Where its variables come from is envFrom, such as envFrom: onePassword({ ... }); variables for one command go on that step: { run, env }.`,
+		);
+	}
+
 	onlyKnownKeys(source, environmentKeys, where);
+	const url = readUrl(source, where);
 	return {
 		afterDeploy: readSteps(source, 'afterDeploy', where),
 		beforeDeploy: readSteps(source, 'beforeDeploy', where),
@@ -187,12 +200,12 @@ function readEnvironment(key: string, source: Json): Environment {
 		dependsOn: readDependsOn(source, where),
 		deploy: source['deploy'] === null ? [] : readSteps(source, 'deploy', where),
 		disabled: readDisabled(source, where),
-		env: plugin(source, 'env', where, isSource),
-		name: text(source, 'name', `${where}.name`, key),
+		envFrom: plugin(source, 'envFrom', where, isSource),
+		name: url === null ? key : new URL(url).host,
 		notify: flag(source, 'notify', where),
-		preflight: readSteps(source, 'preflight', where),
 		rollbackHint: optionalText(source, 'rollbackHint', `${where}.rollbackHint`),
-		syncEnv: plugin(source, 'syncEnv', where, isTarget),
+		envTo: plugin(source, 'envTo', where, isTarget),
+		url,
 	};
 }
 

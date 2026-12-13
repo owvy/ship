@@ -71,6 +71,9 @@ describe('releasePost', () => {
 		expect(releasePost({ ...base, pullRequests: [] }).header.text).toBe(
 			':rocket: *acme.app is updated* · nothing new merged since the last deploy',
 		);
+		expect(releasePost({ ...base, pullRequests: [], siteUrl: 'https://acme.app' }).header.text).toBe(
+			':rocket: *<https://acme.app|acme.app> is updated* · nothing new merged since the last deploy',
+		);
 		expect(releasePost({ ...base, deployed: null, pullRequests: [] }).header.text).toBe(
 			':rocket: *acme.app is updated* · to <https://github.com/acme/app/commit/abc1234|abc1234>, the first recorded deploy',
 		);

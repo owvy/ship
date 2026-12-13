@@ -16,7 +16,7 @@ import { checkBeforeDeploy } from './env.js';
 
 /** Why the checkout can't be deployed: it must be a clean main branch that matches origin. */
 async function checkoutProblems(context: Context, config: ShipConfig): Promise<string[]> {
-	const main = config.mainBranch;
+	const main = config.defaultBranch;
 	await context.git('fetch', '--quiet', 'origin', main);
 	const problems: string[] = [];
 	if ((await context.git('rev-parse', '--abbrev-ref', 'HEAD')) !== main) {
@@ -107,7 +107,7 @@ const readIfThere = async (file: string): Promise<string | null> => (existsSync(
 /**
  * The checks every deploy gets without asking, from the commands it will
  * run: `.vercelignore` keeps out what `.gitignore` does, each CLI the
- * commands call is signed in, and each `env` source has every required value.
+ * commands call is signed in, and each `envFrom` source has every required value.
  */
 async function automaticChecks(
 	context: Context,
@@ -115,7 +115,7 @@ async function automaticChecks(
 	chain: readonly [string, Environment][],
 ): Promise<void> {
 	const commands = chain.flatMap(([, each]) =>
-		[...each.preflight, ...each.beforeDeploy, ...each.deploy, ...each.afterDeploy].map(({ run }) => run),
+		[...each.beforeDeploy, ...each.deploy, ...each.afterDeploy].map(({ run }) => run),
 	);
 	const missing = missingVercelIgnores(commands, {
 		gitignore: await readIfThere(path.join(context.rootDirectory, '.gitignore')),
@@ -135,7 +135,7 @@ async function automaticChecks(
 	}
 
 	for (const [key, each] of chain) {
-		if (each.env !== null) {
+		if (each.envFrom !== null) {
 			await checkBeforeDeploy(context, config, key);
 		}
 	}
@@ -219,8 +219,8 @@ async function verifySites(context: Context, ready: readonly ReadyEnvironment[],
 }
 
 /**
- * `deploy <env> [--yes | --confirm <env>]`: on a clean, pushed main, runs
- * `preflight` and reads every secret, asks, runs `beforeDeploy`, then
+ * `deploy <env> [--yes | --confirm <env>]`: on a clean, pushed default
+ * branch, makes the automatic checks and reads every secret, asks, runs `beforeDeploy`, then
  * deploys the environment's `dependsOn` and the environment itself (each
  * recorded as a deploy tag), runs `afterDeploy` and posts what shipped.
  * Everything that needs a person (sign-ins, secrets, the question) comes
@@ -242,8 +242,6 @@ export async function deploy(context: Context, commandArguments: readonly string
 	);
 	const head = await context.git('rev-parse', 'HEAD');
 	await automaticChecks(context, config, chain);
-	const preflight = uniqueSteps(chain.flatMap(([, each]) => each.preflight));
-	await runBefore(context, 'Preflight', await readySteps(preflight));
 	const checks = await readySteps(uniqueSteps(chain.flatMap(([, each]) => each.beforeDeploy)));
 	const ready: ReadyEnvironment[] = [];
 	for (const [name, each] of chain) {

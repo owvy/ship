@@ -12,7 +12,7 @@ describe('env plugins and envVariables', () => {
 	it('adds what the source holds to the declared variables', () => {
 		const config = parseConfig(
 			{
-				environments: { production: { env: source, syncEnv: target } },
+				environments: { production: { envFrom: source, envTo: target } },
 				envVariables: {
 					APP_KEY: { note: 'Never change it.', required: true },
 					PUBLIC_ID: { secret: false },
@@ -21,8 +21,8 @@ describe('env plugins and envVariables', () => {
 			},
 			'a/b',
 		);
-		expect(config.environments['production']?.env).toBe(source);
-		expect(config.environments['production']?.syncEnv).toBe(target);
+		expect(config.environments['production']?.envFrom).toBe(source);
+		expect(config.environments['production']?.envTo).toBe(target);
 		expect(variablesFor(config.envVariables, 'demo', ['ZETA', 'APP_KEY', 'ALPHA'])).toStrictEqual([
 			{ key: 'APP_KEY', note: 'Never change it.', required: true, secret: true },
 			{ key: 'PUBLIC_ID', note: null, required: false, secret: false },
@@ -39,11 +39,14 @@ describe('env plugins and envVariables', () => {
 	});
 
 	it('refuses what is not a plugin or a variable', () => {
-		expect(() => parseConfig({ environments: { app: { env: {} } } }, 'a/b')).toThrow(
-			'"ship.environments.app.env" must be a plugin, such as onePassword({ ... }).',
+		expect(() => parseConfig({ environments: { app: { env: source } } }, 'a/b')).toThrow(
+			'"ship.environments.app.env" is not an option. Where its variables come from is envFrom',
 		);
-		expect(() => parseConfig({ environments: { app: { syncEnv: source } } }, 'a/b')).toThrow(
-			'"ship.environments.app.syncEnv" must be a plugin, such as vercel({ ... }).',
+		expect(() => parseConfig({ environments: { app: { envFrom: {} } } }, 'a/b')).toThrow(
+			'"ship.environments.app.envFrom" must be a plugin, such as onePassword({ ... }).',
+		);
+		expect(() => parseConfig({ environments: { app: { envTo: source } } }, 'a/b')).toThrow(
+			'"ship.environments.app.envTo" must be a plugin, such as vercel({ ... }).',
 		);
 		expect(() => parseConfig({ envVariables: { 'A-B': {} } }, 'a/b')).toThrow('invalid variable name "A-B"');
 		expect(() => parseConfig({ envVariables: { A: { required: 'app' } } }, 'a/b')).toThrow(

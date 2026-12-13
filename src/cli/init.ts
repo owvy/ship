@@ -27,7 +27,7 @@ export default defineConfig({
 	ship: {
 		environments: {
 			production: {
-				name: 'example.com',
+				url: 'https://example.com',
 				beforeDeploy: ['npm test'],
 				deploy: ['npm run deploy'],
 				afterDeploy: [],

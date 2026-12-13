@@ -3,7 +3,7 @@ import { readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 import {
-	foldFragments,
+	buildHistory,
 	foreignFragmentChanges,
 	fragmentPath,
 	historyPath,
@@ -79,7 +79,7 @@ export async function checkChangelog(context: Context, commandArguments: readonl
 
 	const config = await context.loadConfig();
 	const { directory } = config.changelog;
-	const base = revision(givenBase ?? `origin/${config.mainBranch}`, 'The base');
+	const base = revision(givenBase ?? `origin/${config.defaultBranch}`, 'The base');
 	if (head !== undefined) {
 		revision(head, 'The head');
 	}
@@ -134,10 +134,10 @@ export async function checkChangelog(context: Context, commandArguments: readonl
 	context.print(`${fragment} is valid.`);
 }
 
-function parseFoldArguments(commandArguments: readonly string[]): { dryRun: boolean; requested: number[] } {
+function parseBuildArguments(commandArguments: readonly string[]): { dryRun: boolean; requested: number[] } {
 	const unknown = commandArguments.filter((argument) => argument !== '--dry-run' && !isPullNumber(argument));
 	if (unknown.length > 0) {
-		throw new CommandError('Usage: owvy-ship changelog fold [--dry-run] [<pr-number>...]');
+		throw new CommandError('Usage: owvy-ship changelog build [--dry-run] [<pr-number>...]');
 	}
 
 	return {
@@ -147,11 +147,11 @@ function parseFoldArguments(commandArguments: readonly string[]): { dryRun: bool
 }
 
 /**
- * `changelog fold [--dry-run] [<pr>...]`: writes merged pull requests'
+ * `changelog build [--dry-run] [<pr>...]`: writes merged pull requests'
  * fragments into HISTORY.md, oldest merge first, and deletes them. Titles
  * and merge times come from GitHub.
  */
-export async function foldChangelog(
+export async function buildChangelog(
 	context: Context,
 	commandArguments: readonly string[],
 	readPull: (repository: string, number: number, token: string | undefined) => Promise<PullRequest> = async (
@@ -160,7 +160,7 @@ export async function foldChangelog(
 		token,
 	) => fetchPull(repository, number, { token }),
 ): Promise<void> {
-	const { dryRun, requested } = parseFoldArguments(commandArguments);
+	const { dryRun, requested } = parseBuildArguments(commandArguments);
 	const config = await context.loadConfig();
 	const { directory } = config.changelog;
 	const pendingDirectory = path.join(context.rootDirectory, directory, 'pending');
@@ -186,7 +186,7 @@ export async function foldChangelog(
 	}
 
 	const history = path.join(context.rootDirectory, historyPath(directory));
-	const result = foldFragments(await readFile(history, 'utf8'), {
+	const result = buildHistory(await readFile(history, 'utf8'), {
 		fragments,
 		pullUrl: (number) => `${repositoryUrl(config)}/pull/${number}`,
 		pulls,
@@ -195,7 +195,7 @@ export async function foldChangelog(
 		context.print(`Skipped #${number}: ${reason}.`);
 	}
 
-	for (const { alreadyRecorded, number } of result.folded) {
+	for (const { alreadyRecorded, number } of result.added) {
 		context.print(
 			alreadyRecorded ? `#${number} was already in HISTORY.md; removing its fragment.` : `Recorded #${number}.`,
 		);
@@ -205,14 +205,14 @@ export async function foldChangelog(
 		context.print('Dry run: no files changed.');
 	} else {
 		await writeFile(history, result.history);
-		for (const { number } of result.folded) {
+		for (const { number } of result.added) {
 			await rm(path.join(context.rootDirectory, fragmentPath(directory, number)));
 		}
 	}
 
 	if (result.failed.length > 0) {
 		throw new CommandError(
-			result.failed.map(({ message, number }) => `Could not fold #${number}: ${message}`).join('\n'),
+			result.failed.map(({ message, number }) => `Could not add #${number}: ${message}`).join('\n'),
 		);
 	}
 }

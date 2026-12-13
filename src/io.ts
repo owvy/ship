@@ -91,24 +91,24 @@ export async function readSinceLastDeploy(
 	options: { readonly before?: string; readonly head: string; readonly site: string },
 ): Promise<SinceLastDeploy> {
 	const prefix = deployTagPrefix(options.site);
-	await git('fetch', '--quiet', 'origin', config.mainBranch, `+refs/tags/${prefix}*:refs/tags/${prefix}*`);
+	await git('fetch', '--quiet', 'origin', config.defaultBranch, `+refs/tags/${prefix}*:refs/tags/${prefix}*`);
 	const { before } = options;
 	const tags = lines(await git('tag', '--list', `${prefix}*`)).filter((tag) => before === undefined || tag < before);
 	const tag = latestDeployTag(tags, options.site);
 	if (tag === null) {
-		return { commits: [], deployed: null, onMain: true, tag, watched: {} };
+		return { commits: [], deployed: null, onMain: true, riskyFiles: {}, tag };
 	}
 
 	const [deployed = null] = parseCommits(await git('log', '-1', commitFormat, '--date=short', `${tag}^0`));
 	const range = `${tag}..${options.head}`;
 	const commits = parseCommits(await git('log', '--first-parent', commitFormat, '--date=short', range));
-	const watched: Record<string, string[]> = {};
-	for (const [label, pathspec] of Object.entries(config.watch)) {
-		watched[label] = lines(await git('diff', '--name-only', '--diff-filter=A', range, '--', pathspec));
+	const riskyFiles: Record<string, string[]> = {};
+	for (const [label, pathspec] of Object.entries(config.riskyFiles)) {
+		riskyFiles[label] = lines(await git('diff', '--name-only', range, '--', pathspec));
 	}
 
 	const onMain = await isAncestor(git, tag, options.head);
-	return { commits, deployed, onMain, tag, watched };
+	return { commits, deployed, onMain, riskyFiles, tag };
 }
 
 async function isAncestor(git: Git, commit: string, head: string): Promise<boolean> {
