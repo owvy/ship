@@ -99,7 +99,7 @@ beforeEach(() => {
 		'owvy.config.ts',
 		[
 			'const config: { ship: Record<string, unknown> } = {',
-			"\tship: { notify: { slack: {} }, environments: { app: { url: 'https://acme.app', notify: true, deploy: 'echo deploy' }, bad: { deploy: 'fail' }, prod: { dependsOn: ['app'], confirmByTyping: true, beforeDeploy: 'echo check', deploy: { run: 'echo prod', env: { TOKEN: 'env:SHIP_TEST_TOKEN' } }, afterDeploy: 'fail verify', rollbackHint: 'vercel rollback' }, hosted: { beforeDeploy: 'echo long', deploy: 'vercel deploy --prod' }, loud: { notify: true, deploy: 'fail loudly' }, paused: { disabled: 'Neon migration until Friday', deploy: 'echo paused' }, after: { dependsOn: ['paused'], deploy: 'echo after' } } },",
+			"\tship: { notify: { slack: {} }, warnWhenChanged: ['db/migrations/**', 'vercel.json'], environments: { app: { url: 'https://acme.app', notify: true, deploy: 'echo deploy' }, bad: { deploy: 'fail' }, prod: { dependsOn: ['app'], confirmByTyping: true, beforeDeploy: 'echo check', deploy: { run: 'echo prod', env: { TOKEN: 'env:SHIP_TEST_TOKEN' } }, afterDeploy: 'fail verify', rollbackHint: 'vercel rollback' }, hosted: { beforeDeploy: 'echo long', deploy: 'vercel deploy --prod' }, loud: { notify: true, deploy: 'fail loudly' }, paused: { disabled: 'Neon migration until Friday', deploy: 'echo paused' }, after: { dependsOn: ['paused'], deploy: 'echo after' } } },",
 			'};',
 			'export default config;',
 			'',
@@ -195,6 +195,7 @@ describe('owvy-ship', () => {
 		expect(sh('ls-remote', '--tags', 'origin')).toContain('refs/tags/deploy/app/2026-12-13-102030');
 
 		write('page.txt', 'new');
+		write('db/migrations/0002_add.sql', 'ALTER TABLE pets ADD notes text;');
 		commit('Add a page (#12)');
 		write('changelog/media/12/release.md', '# A new page\n- Open it from the menu\n');
 		commit('Add release note (#13)');
@@ -204,6 +205,9 @@ describe('owvy-ship', () => {
 		expect(printed).toContain('2 pull requests merged since:');
 		expect(printed).toContain('*A new page* #12');
 		expect(printed).toContain('Add a page');
+		expect(printed).toContain(
+			'!! 1 file from ship.warnWhenChanged changed since the last deploy:\n  db/migrations/0002_add.sql\n',
+		);
 
 		const before = run.output.length;
 		expect(await main(['pending', 'app', '--preview', '--json'], run)).toBe(0);

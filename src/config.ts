@@ -13,6 +13,7 @@ import {
 	secretPrefixes,
 	section,
 	text,
+	textList,
 } from './config-values.js';
 import { type DeclaredVariable, readEnvVariables, type VariableOptions } from './env/settings.js';
 import { type Environment, type EnvironmentOptions, readEnvironments } from './environments.js';
@@ -61,11 +62,11 @@ export interface ShipConfig {
 	/** Where the agent skills are installed, relative to the repository. */
 	readonly skills: { readonly folders: readonly string[] };
 	/**
-	 * Files that make a deploy risky, by label: a git pathspec each, such as
-	 * `{ migrations: 'prisma/migrations/**' }`. `pending` and `deploy` list
-	 * the ones changed since the last deploy before anything ships.
+	 * Paths to warn about, as git pathspecs, such as
+	 * `['prisma/migrations/**', 'vercel.json']`. `pending` and `deploy` list
+	 * the files under them that changed since the last deploy; they never block.
 	 */
-	readonly riskyFiles: Readonly<Record<string, string>>;
+	readonly warnWhenChanged: readonly string[];
 }
 
 /** A Slack bot that posts releases. */
@@ -91,9 +92,9 @@ export interface ShipOptions {
 	readonly notify?: { readonly slack?: Partial<SlackSettings> };
 	readonly releaseNote?: Partial<ShipConfig['releaseNote']>;
 	readonly screenshots?: Partial<ScreenshotSettings>;
-	/** Files that make a deploy risky, by label: `{ migrations: 'prisma/migrations/**' }`. */
-	readonly riskyFiles?: Readonly<Record<string, string>>;
 	readonly skills?: { readonly folders?: readonly string[] };
+	/** Paths to warn about when they changed since the last deploy: `['prisma/migrations/**']`. */
+	readonly warnWhenChanged?: readonly string[];
 }
 
 /** `owvy.config.ts`: settings for owvy tools, one section each. */
@@ -131,7 +132,7 @@ const shipKeys = Object.keys({
 	releaseNote: true,
 	screenshots: true,
 	skills: true,
-	riskyFiles: true,
+	warnWhenChanged: true,
 } satisfies Record<keyof ShipOptions, true>);
 
 /** Where agent skills go unless `ship.skills.folders` says otherwise. */
@@ -164,25 +165,10 @@ function readSlack(source: Json): SlackSettings | null {
 	return { channel: text(slack, 'channel', 'notify.slack.channel', defaults.slack.channel), token };
 }
 
-function readRiskyFiles(source: Json): Record<string, string> {
-	const riskyFiles: Record<string, string> = {};
-	const entries = Object.entries(section(source, 'riskyFiles'));
-	for (const [label, value] of entries) {
-		riskyFiles[label] = text({ value }, 'value', `riskyFiles.${label}`, '');
-	}
-
-	return riskyFiles;
-}
-
 function readFolders(source: Json): string[] {
 	const skills = section(source, 'skills');
 	onlyKnownKeys(skills, ['folders'], 'skills');
-	const value = skills['folders'] ?? defaultSkillFolders;
-	if (!Array.isArray(value) || value.some((folder) => typeof folder !== 'string' || folder === '')) {
-		throw new ConfigError(`${configFileName}: "ship.skills.folders" must be a list of folders.`);
-	}
-
-	return value.filter((folder) => typeof folder === 'string');
+	return textList(skills['folders'] ?? defaultSkillFolders, 'skills.folders', 'folders');
 }
 
 /**
@@ -242,7 +228,11 @@ export function parseConfig(source: unknown, repository: string | null = null): 
 		repository: repository ?? 'unknown/repository',
 		screenshots: readScreenshots(source),
 		skills: { folders: readFolders(source) },
-		riskyFiles: readRiskyFiles(source),
+		warnWhenChanged: textList(
+			source['warnWhenChanged'] ?? [],
+			'warnWhenChanged',
+			"paths, such as ['prisma/migrations/**']",
+		),
 	};
 }
 

@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 
 import { parseConfig } from './config.js';
-import { fetchPull, githubToken, readSecret, readShipped } from './io.js';
+import { fetchPull, type Git, githubToken, readSecret, readShipped, readSinceLastDeploy } from './io.js';
 
 const reply = (status: number, body: unknown) => async () => Response.json(body, { status });
 
@@ -90,7 +90,7 @@ describe('readShipped', () => {
 			deployed: null,
 			onMain: true,
 			tag: 'deploy/app/2026-11-30-000000',
-			riskyFiles: {},
+			watchedChanges: [],
 		};
 		const shipped = await readShipped(root.path, parseConfig({}, 'acme/app'), since, (warning) => {
 			warnings.push(warning);
@@ -109,5 +109,26 @@ describe('readShipped', () => {
 			expect.stringMatching(/^Not posting #2's release.md: /),
 			"Not posting #4's media: changelog/media/4/shot.png is a link to something outside the repository; commit the file itself.",
 		]);
+	});
+});
+
+/** A git that knows one deploy tag, answers nothing else, and records each call. */
+function fakeGit(calls: string[][]): Git {
+	const replies: Readonly<Record<string, string>> = { tag: 'deploy/app/2026-12-01-000000' };
+	return async (...gitArguments) => {
+		calls.push(gitArguments);
+		return replies[gitArguments[0] ?? ''] ?? '';
+	};
+}
+
+describe('readSinceLastDeploy', () => {
+	it('runs no diff when warnWhenChanged is empty, since a diff with no paths lists every file', async () => {
+		const calls: string[][] = [];
+		const since = await readSinceLastDeploy(fakeGit(calls), parseConfig({}, 'acme/app'), {
+			head: 'HEAD',
+			site: 'app',
+		});
+		expect(since.watchedChanges).toStrictEqual([]);
+		expect(calls.map(([command]) => command)).not.toContain('diff');
 	});
 });

@@ -61,11 +61,11 @@ export default defineConfig({
     notify: {
       slack: { channel: '#release', token: 'op://Acme/Slack release bot/SLACK_BOT_TOKEN' },
     },
-    riskyFiles: { migrations: 'prisma/migrations/**' },
     screenshots: {
       baseUrl: 'http://localhost:3000',
       waitUntilHidden: '.skeleton',
     },
+    warnWhenChanged: ['prisma/migrations/**', 'vercel.json'],
   },
 });
 ```
@@ -92,19 +92,19 @@ Each command is a string, or `{ run, env }` to give that command its own environ
 
 **Everything else:**
 
-| Option                                                           | What it does                                                                                                                                                  | Default                                |
-| ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------- |
-| `notify.slack.channel`, `notify.slack.token`                     | Where releases are posted, and the bot token (a secret reference).                                                                                            | `#release`, `env:SLACK_BOT_TOKEN`      |
-| `envVariables`                                                   | Variables that need more than a value (see Environment variables).                                                                                            | none                                   |
-| `riskyFiles.<label>`                                             | Files that make a deploy risky, as a git pathspec. `pending` and `deploy` list the ones changed since the last deploy under that label, such as `migrations`. | none                                   |
-| `screenshots.baseUrl`                                            | Where the app runs locally; page paths are opened from here.                                                                                                  | `http://localhost:3000`                |
-| `screenshots.waitUntilHidden`                                    | A CSS selector for loading placeholders to wait out.                                                                                                          | none                                   |
-| `screenshots.browserPath`                                        | A Chromium to use instead of Playwright's own.                                                                                                                | none                                   |
-| `skills.folders`                                                 | Where the agent skills are installed.                                                                                                                         | `['.claude/skills', '.agents/skills']` |
-| `changelog.directory`, `changelog.maxBullets`                    | The changelog folder, and bullets per fragment.                                                                                                               | `changelog`, `5`                       |
-| `media.maxFiles`, `media.maxImageBytes`, `media.maxClipBytes`    | Release media limits per pull request.                                                                                                                        | `3`, 1 MB, 5 MB                        |
-| `releaseNote.maxBullets`, `maxBulletLength`, `maxHeadlineLength` | Limits for `release.md`.                                                                                                                                      | `3`, `100`, `60`                       |
-| `defaultBranch`                                                  | The branch deploys ship from (GitHub's default branch).                                                                                                       | `main`                                 |
+| Option                                                           | What it does                                                                                                                                                                                                                               | Default                                |
+| ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------- |
+| `notify.slack.channel`, `notify.slack.token`                     | Where releases are posted, and the bot token (a secret reference).                                                                                                                                                                         | `#release`, `env:SLACK_BOT_TOKEN`      |
+| `envVariables`                                                   | Variables that need more than a value (see Environment variables).                                                                                                                                                                         | none                                   |
+| `warnWhenChanged`                                                | Paths (git pathspecs) that deserve a second look before a deploy, such as `['prisma/migrations/**', 'vercel.json']`. `pending` and `deploy` list the files under them that changed since the last deploy. A warning only; it never blocks. | none                                   |
+| `screenshots.baseUrl`                                            | Where the app runs locally; page paths are opened from here.                                                                                                                                                                               | `http://localhost:3000`                |
+| `screenshots.waitUntilHidden`                                    | A CSS selector for loading placeholders to wait out.                                                                                                                                                                                       | none                                   |
+| `screenshots.browserPath`                                        | A Chromium to use instead of Playwright's own.                                                                                                                                                                                             | none                                   |
+| `skills.folders`                                                 | Where the agent skills are installed.                                                                                                                                                                                                      | `['.claude/skills', '.agents/skills']` |
+| `changelog.directory`, `changelog.maxBullets`                    | The changelog folder, and bullets per fragment.                                                                                                                                                                                            | `changelog`, `5`                       |
+| `media.maxFiles`, `media.maxImageBytes`, `media.maxClipBytes`    | Release media limits per pull request.                                                                                                                                                                                                     | `3`, 1 MB, 5 MB                        |
+| `releaseNote.maxBullets`, `maxBulletLength`, `maxHeadlineLength` | Limits for `release.md`.                                                                                                                                                                                                                   | `3`, `100`, `60`                       |
+| `defaultBranch`                                                  | The branch deploys ship from (GitHub's default branch).                                                                                                                                                                                    | `main`                                 |
 
 The Slack token belongs to a Slack app with `chat:write` and `files:write`, invited to the channel. Secrets are references, never values: `env:NAME` reads an environment variable, `op://…` reads 1Password with its CLI (`op`), and `cmd:<command>` uses what a command prints (for any other vault, e.g. `cmd:pass show slack/release`). They are never printed or written.
 
@@ -146,7 +146,7 @@ jobs:
 npx owvy-ship deploy <env>   # check, deploy, record, verify and post
 ```
 
-`deploy` refuses unless the checkout is a clean default branch that matches origin, then shows what ships (with any `riskyFiles` that changed) and:
+`deploy` refuses unless the checkout is a clean default branch that matches origin, then shows what ships (with any `warnWhenChanged` files that changed) and:
 
 1. makes the automatic checks: when a command calls `vercel`, that `.vercelignore` keeps out every root entry of `.gitignore` (`vercel deploy` uploads the folder from disk) and that `vercel whoami` passes; when one calls `op`, that 1Password is unlocked; and for each environment with an `envFrom` source, that every required variable is there (`env check`). Then it reads every secret the commands need. A check of your own goes first in `beforeDeploy`. Any failure stops it in seconds, not after the tests;
 2. asks (`--yes` answers it; with `confirmByTyping` the key must be typed, or passed as `--confirm <env>`);

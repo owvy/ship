@@ -96,19 +96,20 @@ export async function readSinceLastDeploy(
 	const tags = lines(await git('tag', '--list', `${prefix}*`)).filter((tag) => before === undefined || tag < before);
 	const tag = latestDeployTag(tags, options.site);
 	if (tag === null) {
-		return { commits: [], deployed: null, onMain: true, riskyFiles: {}, tag };
+		return { commits: [], deployed: null, onMain: true, tag, watchedChanges: [] };
 	}
 
 	const [deployed = null] = parseCommits(await git('log', '-1', commitFormat, '--date=short', `${tag}^0`));
 	const range = `${tag}..${options.head}`;
 	const commits = parseCommits(await git('log', '--first-parent', commitFormat, '--date=short', range));
-	const riskyFiles: Record<string, string[]> = {};
-	for (const [label, pathspec] of Object.entries(config.riskyFiles)) {
-		riskyFiles[label] = lines(await git('diff', '--name-only', range, '--', pathspec));
-	}
+	// With no paths, `git diff -- ` would list every changed file.
+	const watchedChanges =
+		config.warnWhenChanged.length === 0
+			? []
+			: lines(await git('diff', '--name-only', range, '--', ...config.warnWhenChanged));
 
 	const onMain = await isAncestor(git, tag, options.head);
-	return { commits, deployed, onMain, riskyFiles, tag };
+	return { commits, deployed, onMain, tag, watchedChanges };
 }
 
 async function isAncestor(git: Git, commit: string, head: string): Promise<boolean> {

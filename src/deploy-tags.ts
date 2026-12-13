@@ -28,8 +28,8 @@ export interface SinceLastDeploy {
 	readonly onMain: boolean;
 	/** The deploy tag, or null when no deploy is recorded. */
 	readonly tag: string | null;
-	/** Files changed since (added, edited or deleted), for each label of the config's `riskyFiles`. */
-	readonly riskyFiles: Readonly<Record<string, readonly string[]>>;
+	/** Files under the config's `warnWhenChanged` paths that were added, edited or deleted since. */
+	readonly watchedChanges: readonly string[];
 }
 
 const pullRequestSubject = /^(?<title>.*) \(#(?<number>\d+)\)$/;
@@ -95,7 +95,7 @@ export function sortCommitsSinceDeploy(commits: readonly Commit[]): {
 
 /** The report `owvy-ship pending` prints for the site named `siteName`. */
 export function formatPendingReport(since: SinceLastDeploy, siteName: string): string {
-	const { commits, deployed, onMain, riskyFiles, tag } = since;
+	const { commits, deployed, onMain, tag, watchedChanges } = since;
 	if (tag === null || deployed === null) {
 		return `No deploy of ${siteName} is recorded yet. \`owvy-ship record\` records one as a git tag.`;
 	}
@@ -130,14 +130,12 @@ export function formatPendingReport(since: SinceLastDeploy, siteName: string): s
 		}
 	}
 
-	for (const [label, files] of Object.entries(riskyFiles)) {
-		if (files.length > 0) {
-			lines.push(
-				'',
-				`!! ${label} changed since the last deploy (${files.length}):`,
-				...files.map((file) => `  ${file}`),
-			);
-		}
+	if (watchedChanges.length > 0) {
+		lines.push(
+			'',
+			`!! ${count(watchedChanges.length, 'file', 'files')} from ship.warnWhenChanged changed since the last deploy:`,
+			...watchedChanges.map((file) => `  ${file}`),
+		);
 	}
 
 	return lines.join('\n');
