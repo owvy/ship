@@ -13,7 +13,14 @@ npx owvy-ship init
 
 ## Agent skills
 
-The package ships skills that teach Claude (and other agents) the process. They go in `.claude/skills/`, and in `.agents/skills/` too when the repo has that folder. `npx owvy-ship skills` brings them up to date after upgrading the package.
+The package ships [Agent Skills](https://agentskills.io) that teach coding agents the process. They go in `.claude/skills/` (Claude Code) and `.agents/skills/` (Codex, Cursor, Copilot, Gemini and other agents that read that folder); `ship.skills.folders` changes the list.
+
+Each installed `SKILL.md` ends with a stamp naming the package version and a hash of its text. After upgrading the package:
+
+- every command warns when installed skills are older than the package;
+- `npx owvy-ship skills` updates the stale ones and adds missing ones;
+- a skill you edited by hand is kept and reported, and `--force` replaces it;
+- `npx owvy-ship skills --check` fails when a skill is missing or stale, for CI.
 
 | Skill                 | What it does                                                                                         |
 | --------------------- | ---------------------------------------------------------------------------------------------------- |
@@ -36,33 +43,37 @@ export default defineConfig({
       demo: { name: 'acme.dev', deploy: 'npm run deploy -- demo' },
       app: { name: 'acme.app', deploy: 'npm run deploy -- app', announce: true }, // announce: posts to Slack
     },
-    slack: {
-      channel: '#release',
-      token: 'op://Acme/Slack release bot/SLACK_BOT_TOKEN', // or 'env:SLACK_BOT_TOKEN' (default)
+    notify: {
+      slack: {
+        channel: '#release',
+        token: 'op://Acme/Slack release bot/SLACK_BOT_TOKEN', // or 'env:SLACK_BOT_TOKEN' (default) or 'cmd:<command>'
+      },
     },
-    migrations: 'prisma/migrations/*/migration.sql', // listed by `pending`; default none
+    watch: { migrations: 'prisma/migrations/*/migration.sql' }, // files `pending` lists by label; default none
     screenshots: {
       baseUrl: 'http://localhost:3000', // the app running locally (default)
       hosts: { staff: 'http://app.localhost:3000' }, // optional, for --host
-      loadingSelector: '.mantine-Skeleton-root', // wait until these are gone
+      loadingSelector: '.skeleton', // optional: wait until these are gone
     },
   },
 });
 ```
 
-| Option                                                            | Default                                               |
-| ----------------------------------------------------------------- | ----------------------------------------------------- |
-| `changelog.directory`                                             | `changelog`                                           |
-| `changelog.maxBullets`                                            | `5`                                                   |
-| `mainBranch`                                                      | `main`                                                |
-| `media.maxFiles`, `media.maxImageBytes`, `media.maxClipBytes`     | `3`, 1 MB, 5 MB                                       |
-| `releaseNote.maxBullets`, `maxBulletLength`, `maxHeadlineLength`  | `3`, `100`, `60`                                      |
-| `slack.channel`, `slack.token`                                    | `#release`, `env:SLACK_BOT_TOKEN`                     |
-| `screenshots.baseUrl`, `hosts`, `loadingSelector`, `chromiumPath` | `http://localhost:3000`, none, none, Playwright's own |
-| `sites.<key>.deploy`                                              | none (no `owvy-ship deploy` for that site)            |
-| `sites.<key>.announce`                                            | `false`                                               |
+| Option                                                            | Default                                                                      |
+| ----------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| `changelog.directory`                                             | `changelog`                                                                  |
+| `changelog.maxBullets`                                            | `5`                                                                          |
+| `mainBranch`                                                      | `main`                                                                       |
+| `media.maxFiles`, `media.maxImageBytes`, `media.maxClipBytes`     | `3`, 1 MB, 5 MB                                                              |
+| `releaseNote.maxBullets`, `maxBulletLength`, `maxHeadlineLength`  | `3`, `100`, `60`                                                             |
+| `notify.slack.channel`, `notify.slack.token`                      | `#release`, `env:SLACK_BOT_TOKEN` (no Slack when `notify.slack` is left out) |
+| `screenshots.baseUrl`, `hosts`, `loadingSelector`, `chromiumPath` | `http://localhost:3000`, none, none, Playwright's own                        |
+| `sites.<key>.deploy`                                              | none (no `owvy-ship deploy` for that site)                                   |
+| `sites.<key>.announce`                                            | `false`                                                                      |
+| `skills.folders`                                                  | `['.claude/skills', '.agents/skills']`                                       |
+| `watch.<label>`                                                   | none (a git pathspec; `pending` lists matching new files under that label)   |
 
-The Slack token belongs to a Slack app with `chat:write` and `files:write`, invited to the channel. `op://` references are read with the 1Password CLI (`op`) on your machine and never printed or written.
+The Slack token belongs to a Slack app with `chat:write` and `files:write`, invited to the channel. Secrets are references, never values: `env:NAME` reads an environment variable, `op://…` reads 1Password with its CLI (`op`), and `cmd:<command>` uses what a command prints (for any other vault, e.g. `cmd:pass show slack/release`). They are never printed or written.
 
 ## Pull requests
 
@@ -106,7 +117,7 @@ npx owvy-ship deploy <site>   # run the site's deploy command, then record it an
 The steps are also commands of their own, for a deploy script that does more:
 
 ```sh
-npx owvy-ship pending [site] [--post]   # what merged since the last deploy, and the post the next one sends
+npx owvy-ship pending [site] [--post] [--json]   # what merged since the last deploy, and the post the next one sends
 npx owvy-ship record <site>             # after a deploy: tag HEAD as deploy/<site>/<UTC time> and push the tag
 npx owvy-ship announce <site> --yes     # post what that deploy shipped to Slack
 npx owvy-ship announce-failure <site> --reason "Migrations failed" [--failed-at demo]

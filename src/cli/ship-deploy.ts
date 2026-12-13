@@ -5,7 +5,7 @@ import { failureMessage } from '../release-post.js';
 import { postLine, postRelease, type SlackClient } from '../slack.js';
 import { parseArguments } from './arguments.js';
 import { CommandError, type Context, repositoryUrl } from './context.js';
-import { lastDeployPost, pickSite, recordDeploy, slackClient } from './deploy.js';
+import { channelName, lastDeployPost, pickSite, recordDeploy, slackClient } from './deploy.js';
 
 /** Why the checkout can't be deployed: it must be a clean main branch that matches origin. */
 async function checkoutProblems(context: Context, config: ShipConfig): Promise<string[]> {
@@ -36,7 +36,7 @@ async function readySlack(context: Context, config: ShipConfig, site: Site): Pro
 	try {
 		return await slackClient(config);
 	} catch (error) {
-		context.error(`!! No ${config.slack.channel} post this time: ${errorText(error)}`);
+		context.error(`!! No ${channelName(config)} post this time: ${errorText(error)}`);
 		return null;
 	}
 }
@@ -80,7 +80,7 @@ export async function deploy(context: Context, commandArguments: readonly string
 			try {
 				await postLine(slack, text);
 			} catch (error) {
-				context.error(`!! Could not tell ${config.slack.channel} the deploy failed: ${errorText(error)}`);
+				context.error(`!! Could not tell ${channelName(config)} the deploy failed: ${errorText(error)}`);
 			}
 		}
 
@@ -91,9 +91,9 @@ export async function deploy(context: Context, commandArguments: readonly string
 	if (slack !== null) {
 		try {
 			await postRelease(slack, await lastDeployPost(context, config, key, site));
-			context.print(`Posted the release to ${config.slack.channel}.`);
+			context.print(`Posted the release to ${channelName(config)}.`);
 		} catch (error) {
-			context.error(`!! ${site.name} is live, but the ${config.slack.channel} post failed: ${errorText(error)}`);
+			context.error(`!! ${site.name} is live, but the ${channelName(config)} post failed: ${errorText(error)}`);
 		}
 	}
 

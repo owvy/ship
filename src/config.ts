@@ -42,11 +42,8 @@ export interface ShipConfig {
 		readonly maxFiles: number;
 		readonly maxImageBytes: number;
 	};
-	/**
-	 * Git pathspec of files that a deploy applies when they are added, such
-	 * as `prisma/migrations/*\/migration.sql`. Listed by `owvy-ship pending`.
-	 */
-	readonly migrations: string | null;
+	/** Where the release post goes; null posts nowhere. */
+	readonly notify: { readonly slack: SlackSettings | null };
 	readonly releaseNote: {
 		readonly maxBulletLength: number;
 		readonly maxBullets: number;
@@ -56,15 +53,25 @@ export interface ShipConfig {
 	readonly repository: string;
 	readonly screenshots: ScreenshotSettings;
 	readonly sites: Readonly<Record<string, Site>>;
-	readonly slack: {
-		/** Channel the release bot posts to; the bot must be a member. */
-		readonly channel: string;
-		/**
-		 * Where the bot token is: `op://vault/item/field` (read with the
-		 * 1Password CLI) or `env:NAME` (an environment variable).
-		 */
-		readonly token: string;
-	};
+	/** Where the agent skills are installed, relative to the repository. */
+	readonly skills: { readonly folders: readonly string[] };
+	/**
+	 * Git pathspecs whose added files `owvy-ship pending` calls out, by
+	 * label, such as `{ migrations: 'prisma/migrations/*\/migration.sql' }`.
+	 */
+	readonly watch: Readonly<Record<string, string>>;
+}
+
+/** A Slack bot that posts releases. */
+export interface SlackSettings {
+	/** Channel the bot posts to; the bot must be a member. */
+	readonly channel: string;
+	/**
+	 * Where the bot token is (`chat:write` and `files:write`):
+	 * `op://vault/item/field` (1Password CLI), `env:NAME` (an environment
+	 * variable) or `cmd:<command>` (whatever the command prints).
+	 */
+	readonly token: string;
 }
 
 /** What you may set under `ship` in `owvy.config.ts`; everything is optional. */
@@ -72,13 +79,14 @@ export interface ShipOptions {
 	readonly changelog?: Partial<ShipConfig['changelog']>;
 	readonly mainBranch?: string;
 	readonly media?: Partial<ShipConfig['media']>;
-	readonly migrations?: string | null;
+	readonly notify?: { readonly slack?: Partial<SlackSettings> };
 	readonly releaseNote?: Partial<ShipConfig['releaseNote']>;
 	/** `owner/name` on GitHub; read from the `origin` remote when left out. */
 	readonly repository?: string;
 	readonly screenshots?: Partial<ScreenshotSettings>;
 	readonly sites?: Readonly<Record<string, Partial<Site>>>;
-	readonly slack?: Partial<ShipConfig['slack']>;
+	readonly skills?: { readonly folders?: readonly string[] };
+	readonly watch?: Readonly<Record<string, string>>;
 }
 
 /** `owvy.config.ts`: settings for owvy tools, one section each. */
@@ -104,10 +112,15 @@ const defaults = {
 	changelog: { directory: 'changelog', maxBullets: 5 },
 	mainBranch: 'main',
 	media: { maxClipBytes: 5_000_000, maxFiles: 3, maxImageBytes: 1_000_000 },
-	migrations: null,
 	releaseNote: { maxBulletLength: 100, maxBullets: 3, maxHeadlineLength: 60 },
 	slack: { channel: '#release', token: 'env:SLACK_BOT_TOKEN' },
 } as const;
+
+/** Where agent skills go unless `ship.skills.folders` says otherwise. */
+export const defaultSkillFolders: readonly string[] = ['.claude/skills', '.agents/skills'];
+
+/** How a secret reference may start: 1Password, an environment variable, or a command. */
+const secretPrefixes = ['op://', 'env:', 'cmd:'] as const;
 
 type Json = Readonly<Record<string, unknown>>;
 
@@ -174,6 +187,40 @@ function readScreenshots(source: Json): ScreenshotSettings {
 	};
 }
 
+function readSlack(source: Json): SlackSettings | null {
+	const notify = section(source, 'notify');
+	if (notify['slack'] === undefined || notify['slack'] === null) {
+		return null;
+	}
+
+	const slack = section(notify, 'slack');
+	const token = text(slack, 'token', 'notify.slack.token', defaults.slack.token);
+	if (secretPrefixes.every((prefix) => !token.startsWith(prefix))) {
+		throw new ConfigError(`${configFileName}: "ship.notify.slack.token" must start with ${secretPrefixes.join(', ')}.`);
+	}
+
+	return { channel: text(slack, 'channel', 'notify.slack.channel', defaults.slack.channel), token };
+}
+
+function readWatch(source: Json): Record<string, string> {
+	const watch: Record<string, string> = {};
+	const entries = Object.entries(section(source, 'watch'));
+	for (const [label, value] of entries) {
+		watch[label] = text({ value }, 'value', `watch.${label}`, '');
+	}
+
+	return watch;
+}
+
+function readFolders(source: Json): string[] {
+	const value = section(source, 'skills')['folders'] ?? defaultSkillFolders;
+	if (!Array.isArray(value) || value.some((folder) => typeof folder !== 'string' || folder === '')) {
+		throw new ConfigError(`${configFileName}: "ship.skills.folders" must be a list of folders.`);
+	}
+
+	return value.filter((folder) => typeof folder === 'string');
+}
+
 function readSites(source: Json): Record<string, Site> {
 	const sites: Record<string, Site> = {};
 	const entries = Object.entries(section(source, 'sites'));
@@ -211,10 +258,10 @@ export function parseConfig(source: unknown, repository = '-'): ShipConfig {
 	const changelog = section(source, 'changelog');
 	const media = section(source, 'media');
 	const releaseNote = section(source, 'releaseNote');
-	const slack = section(source, 'slack');
-	const migrations = source['migrations'] ?? defaults.migrations;
-	if (migrations !== null && (typeof migrations !== 'string' || migrations === '')) {
-		throw new ConfigError(`${configFileName}: "ship.migrations" must be a git pathspec or null.`);
+	if ('slack' in source || 'migrations' in source) {
+		throw new ConfigError(
+			`${configFileName}: "ship.slack" is now "ship.notify.slack", and "ship.migrations" is now "ship.watch.migrations".`,
+		);
 	}
 
 	const named = text(source, 'repository', 'repository', repository);
@@ -222,9 +269,11 @@ export function parseConfig(source: unknown, repository = '-'): ShipConfig {
 		throw new ConfigError(`${configFileName}: "ship.repository" must be "owner/name" on GitHub (found "${named}").`);
 	}
 
-	const token = text(slack, 'token', 'slack.token', defaults.slack.token);
-	if (!token.startsWith('op://') && !token.startsWith('env:')) {
-		throw new ConfigError(`${configFileName}: "ship.slack.token" must start with "op://" or "env:".`);
+	const sites = readSites(source);
+	const slack = readSlack(source);
+	const silent = Object.entries(sites).find(([, site]) => site.announce);
+	if (slack === null && silent !== undefined) {
+		throw new ConfigError(`${configFileName}: "ship.sites.${silent[0]}.announce" needs "ship.notify.slack".`);
 	}
 
 	return {
@@ -238,7 +287,7 @@ export function parseConfig(source: unknown, repository = '-'): ShipConfig {
 			maxFiles: count(media, 'maxFiles', 'media.maxFiles', defaults.media.maxFiles),
 			maxImageBytes: count(media, 'maxImageBytes', 'media.maxImageBytes', defaults.media.maxImageBytes),
 		},
-		migrations,
+		notify: { slack },
 		releaseNote: {
 			maxBulletLength: count(
 				releaseNote,
@@ -256,8 +305,9 @@ export function parseConfig(source: unknown, repository = '-'): ShipConfig {
 		},
 		repository: named,
 		screenshots: readScreenshots(source),
-		sites: readSites(source),
-		slack: { channel: text(slack, 'channel', 'slack.channel', defaults.slack.channel), token },
+		sites,
+		skills: { folders: readFolders(source) },
+		watch: readWatch(source),
 	};
 }
 

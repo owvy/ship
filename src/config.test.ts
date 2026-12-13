@@ -6,22 +6,24 @@ describe('parseConfig', () => {
 			changelog: { directory: 'changelog', maxBullets: 5 },
 			mainBranch: 'main',
 			media: { maxClipBytes: 5_000_000, maxFiles: 3, maxImageBytes: 1_000_000 },
-			migrations: null,
+			notify: { slack: null },
 			releaseNote: { maxBulletLength: 100, maxBullets: 3, maxHeadlineLength: 60 },
 			repository: 'acme/app',
 			screenshots: { baseUrl: 'http://localhost:3000', chromiumPath: null, hosts: {}, loadingSelector: null },
 			sites: {},
-			slack: { channel: '#release', token: 'env:SLACK_BOT_TOKEN' },
+			skills: { folders: ['.claude/skills', '.agents/skills'] },
+			watch: {},
 		});
 	});
 
 	it('reads sites and overrides', () => {
 		const config = parseConfig({
 			changelog: { maxBullets: 3 },
-			migrations: 'prisma/migrations/*/migration.sql',
+			notify: { slack: { channel: '#ship', token: 'op://Acme/Slack/TOKEN' } },
 			repository: 'acme/other',
+			skills: { folders: ['.cursor/skills'] },
+			watch: { migrations: 'prisma/migrations/*/migration.sql' },
 			sites: { app: { announce: true, name: 'acme.app' }, demo: { deploy: 'npm run deploy -- demo' } },
-			slack: { channel: '#ship', token: 'op://Acme/Slack/TOKEN' },
 		});
 		expect(config.changelog.maxBullets).toBe(3);
 		expect(config.repository).toBe('acme/other');
@@ -29,7 +31,13 @@ describe('parseConfig', () => {
 			app: { announce: true, deploy: null, name: 'acme.app' },
 			demo: { announce: false, deploy: 'npm run deploy -- demo', name: 'demo' },
 		});
-		expect(config.slack).toStrictEqual({ channel: '#ship', token: 'op://Acme/Slack/TOKEN' });
+		expect(config.notify.slack).toStrictEqual({ channel: '#ship', token: 'op://Acme/Slack/TOKEN' });
+		expect(config.skills.folders).toStrictEqual(['.cursor/skills']);
+		expect(config.watch).toStrictEqual({ migrations: 'prisma/migrations/*/migration.sql' });
+		expect(parseConfig({ notify: { slack: {} } }, 'a/b').notify.slack).toStrictEqual({
+			channel: '#release',
+			token: 'env:SLACK_BOT_TOKEN',
+		});
 	});
 
 	it('refuses what it cannot use', () => {
@@ -38,9 +46,14 @@ describe('parseConfig', () => {
 		expect(() => parseConfig({ media: { maxFiles: 0 } }, 'a/b')).toThrow(
 			/"ship.media.maxFiles" must be a whole number/,
 		);
-		expect(() => parseConfig({ slack: { token: 'xoxb-secret' } }, 'a/b')).toThrow(
-			/must start with "op:\/\/" or "env:"/,
+		expect(() => parseConfig({ notify: { slack: { token: 'xoxb-secret' } } }, 'a/b')).toThrow(
+			'"ship.notify.slack.token" must start with op://, env:, cmd:.',
 		);
+		expect(() => parseConfig({ sites: { app: { announce: true } } }, 'a/b')).toThrow(
+			'"ship.sites.app.announce" needs "ship.notify.slack".',
+		);
+		expect(() => parseConfig({ slack: {} }, 'a/b')).toThrow(/"ship.slack" is now "ship.notify.slack"/);
+		expect(() => parseConfig({ skills: { folders: [''] } }, 'a/b')).toThrow(/must be a list of folders/);
 		expect(() => parseConfig({ sites: { 'a b': {} } }, 'a/b')).toThrow(/ship.sites "a b" may only use/);
 	});
 });

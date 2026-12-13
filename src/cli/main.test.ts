@@ -10,6 +10,7 @@ import type { Context } from './context.js';
 import { loadConfig } from '../config.js';
 import { createGit } from '../io.js';
 import { main } from './main.js';
+import { stamped } from './skills.js';
 
 const packageRoot = path.resolve(import.meta.dirname, '../..');
 const repo = { root: '' };
@@ -81,7 +82,7 @@ beforeEach(() => {
 		'owvy.config.ts',
 		[
 			'const config: { ship: Record<string, unknown> } = {',
-			"\tship: { repository: 'acme/app', sites: { app: { name: 'acme.app', announce: true, deploy: 'echo deploy' }, bad: { deploy: 'fail' } } },",
+			"\tship: { repository: 'acme/app', notify: { slack: {} }, sites: { app: { name: 'acme.app', announce: true, deploy: 'echo deploy' }, bad: { deploy: 'fail' } } },",
 			'};',
 			'export default config;',
 			'',
@@ -158,6 +159,15 @@ describe('owvy-ship', () => {
 		expect(printed).toContain('2 pull requests merged since:');
 		expect(printed).toContain('*A new page* #12');
 		expect(printed).toContain('Add a page');
+
+		const before = run.output.length;
+		expect(await main(['pending', 'app', '--post', '--json'], run)).toBe(0);
+		const report: unknown = JSON.parse(run.output.slice(before).join('\n'));
+		expect(report).toMatchObject({
+			post: { features: [{ files: [], number: 12 }] },
+			pullRequests: [{ number: 13 }, { number: 12 }],
+			site: { key: 'app', name: 'acme.app' },
+		});
 	});
 
 	it('asks before announcing, and needs a recorded deploy', async () => {
@@ -217,18 +227,39 @@ describe('owvy-ship', () => {
 		expect(sh('tag', '--list', 'deploy/bad/*')).toBe('');
 	});
 
-	it('installs the agent skills, and updates them on request', async () => {
-		mkdirSync(path.join(repo.root, '.agents/skills'), { recursive: true });
+	it('installs the agent skills, updates stale ones, and keeps hand edits', async () => {
 		const run = context();
 		expect(await main(['skills'], run)).toBe(0);
 		for (const folder of ['.claude', '.agents']) {
 			for (const skill of ['release-notes', 'release-screenshots', 'ship-deploy']) {
-				expect(existsSync(path.join(repo.root, folder, 'skills', skill, 'SKILL.md'))).toBe(true);
+				expect(readFileSync(path.join(repo.root, folder, 'skills', skill, 'SKILL.md'), 'utf8')).toMatch(
+					/<!-- @owvy\/ship \S+ [\da-f]{12} -->\n$/,
+				);
 			}
 		}
 
-		write('.claude/skills/ship-deploy/SKILL.md', 'old');
+		expect(await main(['skills', '--check'], run)).toBe(0);
+
+		// An older version of the package installed a different text.
+		write('.claude/skills/ship-deploy/SKILL.md', stamped('# Old text\n', '0.0.1'));
+		// Someone edited this one by hand.
+		const notes = path.join(repo.root, '.claude/skills/release-notes/SKILL.md');
+		writeFileSync(notes, readFileSync(notes, 'utf8').replace('# Release notes', '# Our release notes'));
+
+		expect(await main(['pending', 'app'], run)).toBe(0);
+		expect(run.errors.at(-1)).toMatch(
+			/1 agent skill is from @owvy\/ship 0\.0\.1, older than this .*npx owvy-ship skills/,
+		);
+		expect(await main(['skills', '--check'], run)).toBe(1);
+
 		expect(await main(['skills'], run)).toBe(0);
 		expect(run.output).toContain('  updated  .claude/skills/ship-deploy/SKILL.md');
+		expect(run.output).toContain(
+			'  kept     .claude/skills/release-notes/SKILL.md (edited by hand; --force replaces it)',
+		);
+		expect(readFileSync(notes, 'utf8')).toContain('# Our release notes');
+
+		expect(await main(['skills', '--force'], run)).toBe(0);
+		expect(readFileSync(notes, 'utf8')).not.toContain('# Our release notes');
 	});
 });

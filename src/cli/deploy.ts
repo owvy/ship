@@ -1,5 +1,11 @@
 import { findSite, type ShipConfig, type Site } from '../config.js';
-import { deployTagName, deployTagPrefix, formatPendingReport, latestDeployTag } from '../deploy-tags.js';
+import {
+	deployTagName,
+	deployTagPrefix,
+	formatPendingReport,
+	latestDeployTag,
+	sortCommitsSinceDeploy,
+} from '../deploy-tags.js';
 import { readSecret, readShipped, readSinceLastDeploy } from '../io.js';
 import { failureMessage, formatReleasePreview, type ReleasePost, releasePost } from '../release-post.js';
 import { postLine, postRelease, type SlackClient } from '../slack.js';
@@ -30,29 +36,51 @@ async function warnIfCheckoutDiffers(context: Context, commit: string): Promise<
 	}
 }
 
-/** `pending [site] [--post]`: what merged since the site's last deploy, and the post its next deploy would send. */
+/**
+ * `pending [site] [--post] [--json]`: what merged since the site's last
+ * deploy, and the post its next deploy would send. `--json` prints it for
+ * scripts and agents.
+ */
 export async function pending(context: Context, commandArguments: readonly string[]): Promise<void> {
 	const { flags, positional } = parseArguments(commandArguments);
 	const config = await context.loadConfig();
 	const { key, site } = pickSite(config, positional);
 	const head = `origin/${config.mainBranch}`;
 	const since = await readSinceLastDeploy(context.git, config, { head, site: key });
-	context.print(formatPendingReport(since, site.name));
-	if (!flags.has('--post')) {
+	let post: ReleasePost | null = null;
+	if (flags.has('--post')) {
+		await warnIfCheckoutDiffers(context, head);
+		post = releasePost({
+			...(await readShipped(context.rootDirectory, config, since, context.error)),
+			commit: await context.git('rev-parse', '--short', head),
+			deployed: since.deployed?.sha ?? null,
+			repositoryUrl: repositoryUrl(config),
+			siteName: site.name,
+		});
+	}
+
+	if (flags.has('--json')) {
+		const features = post?.features.map(({ files, number, text }) => ({
+			files: files.map(({ name }) => name),
+			number,
+			text,
+		}));
+		const report = {
+			site: { key, name: site.name },
+			...since,
+			...sortCommitsSinceDeploy(since.commits),
+			post: post === null ? null : { features, header: post.header.text },
+		};
+		context.print(JSON.stringify(report, null, 2));
 		return;
 	}
 
-	await warnIfCheckoutDiffers(context, head);
-	const post = releasePost({
-		...(await readShipped(context.rootDirectory, config, since, context.error)),
-		commit: await context.git('rev-parse', '--short', head),
-		deployed: since.deployed?.sha ?? null,
-		repositoryUrl: repositoryUrl(config),
-		siteName: site.name,
-	});
-	context.print(
-		`\nThe post the next deploy sends (Slack shows *bold*, links and pictures):\n\n${formatReleasePreview(post)}`,
-	);
+	context.print(formatPendingReport(since, site.name));
+	if (post !== null) {
+		context.print(
+			`\nThe post the next deploy sends (Slack shows *bold*, links and pictures):\n\n${formatReleasePreview(post)}`,
+		);
+	}
 }
 
 /** `record <site> [commit]`: tags the deployed commit as `deploy/<site>/<time>` and pushes the tag. */
@@ -72,9 +100,17 @@ export async function recordDeploy(context: Context, key: string, site: Site, sh
 	return tag;
 }
 
+/** The channel releases are posted to, for messages. */
+export const channelName = (config: ShipConfig): string => config.notify.slack?.channel ?? 'Slack';
+
 /** Slack, with the bot token read from where the config says. */
 export async function slackClient(config: ShipConfig): Promise<SlackClient> {
-	return { channel: config.slack.channel, token: await readSecret(config.slack.token) };
+	const slack = config.notify.slack;
+	if (slack === null) {
+		throw new CommandError('Nowhere to post: set ship.notify.slack in owvy.config.ts.');
+	}
+
+	return { channel: slack.channel, token: await readSecret(slack.token) };
 }
 
 export async function lastDeployPost(
@@ -116,14 +152,14 @@ export async function announce(context: Context, commandArguments: readonly stri
 	}
 
 	const post = await lastDeployPost(context, config, key, site);
-	context.print(`The post for ${config.slack.channel}:\n\n${formatReleasePreview(post)}`);
-	if (!flags.has('--yes') && !(await context.confirm(`\nPost it to ${config.slack.channel}?`))) {
+	context.print(`The post for ${channelName(config)}:\n\n${formatReleasePreview(post)}`);
+	if (!flags.has('--yes') && !(await context.confirm(`\nPost it to ${channelName(config)}?`))) {
 		context.print('Not posted. (Pass --yes to post without asking.)');
 		return;
 	}
 
 	await postRelease(await slackClient(config), post);
-	context.print(`Posted to ${config.slack.channel}.`);
+	context.print(`Posted to ${channelName(config)}.`);
 }
 
 /** `announce-failure <site> --reason <text> [--failed-at <site>] [--commit <ref>]`: one line saying a deploy failed. */
@@ -147,5 +183,5 @@ export async function announceFailure(context: Context, commandArguments: readon
 		siteName: site.name,
 	});
 	await postLine(await slackClient(config), text);
-	context.print(`Told ${config.slack.channel} the deploy failed.`);
+	context.print(`Told ${channelName(config)} the deploy failed.`);
 }

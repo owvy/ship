@@ -46,7 +46,7 @@ describe('deploy tags', () => {
 describe('formatPendingReport', () => {
 	it('says when no deploy is recorded', () => {
 		expect(
-			formatPendingReport({ commits: [], deployed: null, migrations: [], onMain: true, tag: null }, 'acme.app'),
+			formatPendingReport({ commits: [], deployed: null, onMain: true, tag: null, watched: {} }, 'acme.app'),
 		).toMatch(/No deploy of acme\.app is recorded yet/);
 	});
 
@@ -59,9 +59,9 @@ describe('formatPendingReport', () => {
 						{ date: '2026-11-16', sha: 'bbb2222', subject: 'Hotfix' },
 					],
 					deployed,
-					migrations: ['db/migrations/0002_add.sql'],
 					onMain: false,
 					tag: 'deploy/app/2026-11-15-083012',
+					watched: { migrations: ['db/migrations/0002_add.sql'], workflows: [] },
 				},
 				'acme.app',
 			),
@@ -78,7 +78,7 @@ describe('formatPendingReport', () => {
 				'1 commit without a pull request:',
 				'  bbb2222  2026-11-16  Hotfix',
 				'',
-				'1 new migration:',
+				'New migrations (1):',
 				'  db/migrations/0002_add.sql',
 			].join('\n'),
 		);
@@ -87,7 +87,7 @@ describe('formatPendingReport', () => {
 	it('says when nothing merged since', () => {
 		expect(
 			formatPendingReport(
-				{ commits: [], deployed, migrations: [], onMain: true, tag: 'deploy/app/2026-11-15-083012' },
+				{ commits: [], deployed, onMain: true, tag: 'deploy/app/2026-11-15-083012', watched: {} },
 				'acme.app',
 			),
 		).toMatch(/Nothing has merged since\. acme\.app runs the main branch\.$/);

@@ -5,7 +5,7 @@ import path from 'node:path';
 import type { Context } from './context.js';
 
 import { emptyHistory, historyPath } from '../changelog.js';
-import { configFileName, readOrEmpty, repositoryFromRemote } from '../config.js';
+import { configFileName, defaultSkillFolders, readOrEmpty, repositoryFromRemote } from '../config.js';
 import { installSkills } from './skills.js';
 
 async function writeNew(context: Context, relative: string, content: Buffer | string): Promise<void> {
@@ -30,7 +30,9 @@ export default defineConfig({
 		sites: {
 			production: { name: 'example.com', announce: true, deploy: 'npm run deploy' },
 		},
-		slack: { channel: '#release', token: 'env:SLACK_BOT_TOKEN' },
+		notify: {
+			slack: { channel: '#release', token: 'env:SLACK_BOT_TOKEN' },
+		},
 		screenshots: { baseUrl: 'http://localhost:3000' },
 	},
 });
@@ -49,7 +51,16 @@ export async function init(context: Context): Promise<void> {
 	await writeNew(context, historyPath('changelog'), emptyHistory());
 	await writeNew(context, 'changelog/pending/.gitkeep', '');
 	await writeNew(context, 'changelog/README.md', await readFile(path.join(context.packageRoot, 'templates/README.md')));
-	await installSkills(context, { overwrite: false });
+	// A new owvy.config.ts imports @owvy/ship, which may not be installed
+	// yet, so the skills go to the default folders when it can't be loaded.
+	let folders = defaultSkillFolders;
+	try {
+		folders = (await context.loadConfig()).skills.folders;
+	} catch {
+		// Not loadable yet: the default folders.
+	}
+
+	await installSkills(context, { folders, force: false, update: false });
 	context.print(
 		[
 			'',

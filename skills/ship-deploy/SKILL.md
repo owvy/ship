@@ -10,11 +10,11 @@ Sites, their deploy commands and the Slack channel are in the `ship` section of 
 ## 1. See what would ship
 
 ```bash
-npx owvy-ship pending <site>          # pull requests merged since the last deploy, and new migrations
-npx owvy-ship pending <site> --post   # also the Slack post the deploy will send
+npx owvy-ship pending <site>          # pull requests merged since the last deploy, and new watched files (e.g. migrations)
+npx owvy-ship pending <site> --post   # also the Slack post the deploy will send (--json for a machine-readable copy)
 ```
 
-Show the person that list (and the post) before deploying, and point out anything risky: migrations, a pull request without its screenshots, commits pushed without a pull request. Fix missing media in a follow-up pull request before the deploy if they want it in the post.
+Show the person that list (and the post) before deploying, and point out anything risky: new watched files such as migrations, a pull request without its screenshots, commits pushed without a pull request. Fix missing media in a follow-up pull request before the deploy if they want it in the post.
 
 ## 2. Deploy
 

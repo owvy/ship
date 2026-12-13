@@ -24,12 +24,12 @@ export interface SinceLastDeploy {
 	readonly commits: readonly Commit[];
 	/** The deployed commit, or null when no deploy is recorded. */
 	readonly deployed: Commit | null;
-	/** Files matching the config's `migrations` added since. */
-	readonly migrations: readonly string[];
 	/** False when the deployed commit is no longer on the main branch. */
 	readonly onMain: boolean;
 	/** The deploy tag, or null when no deploy is recorded. */
 	readonly tag: string | null;
+	/** Files added since, for each of the config's `watch` labels. */
+	readonly watched: Readonly<Record<string, readonly string[]>>;
 }
 
 const pullRequestSubject = /^(?<title>.*) \(#(?<number>\d+)\)$/;
@@ -95,7 +95,7 @@ export function sortCommitsSinceDeploy(commits: readonly Commit[]): {
 
 /** The report `owvy-ship pending` prints for the site named `siteName`. */
 export function formatPendingReport(since: SinceLastDeploy, siteName: string): string {
-	const { commits, deployed, migrations, onMain, tag } = since;
+	const { commits, deployed, onMain, tag, watched } = since;
 	if (tag === null || deployed === null) {
 		return `No deploy of ${siteName} is recorded yet. \`owvy-ship record\` records one as a git tag.`;
 	}
@@ -130,12 +130,10 @@ export function formatPendingReport(since: SinceLastDeploy, siteName: string): s
 		}
 	}
 
-	if (migrations.length > 0) {
-		lines.push(
-			'',
-			`${count(migrations.length, 'new migration', 'new migrations')}:`,
-			...migrations.map((file) => `  ${file}`),
-		);
+	for (const [label, files] of Object.entries(watched)) {
+		if (files.length > 0) {
+			lines.push('', `New ${label} (${files.length}):`, ...files.map((file) => `  ${file}`));
+		}
 	}
 
 	return lines.join('\n');

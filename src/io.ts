@@ -80,18 +80,19 @@ export async function readSinceLastDeploy(
 	const tags = lines(await git('tag', '--list', `${prefix}*`)).filter((tag) => before === undefined || tag < before);
 	const tag = latestDeployTag(tags, options.site);
 	if (tag === null) {
-		return { commits: [], deployed: null, migrations: [], onMain: true, tag };
+		return { commits: [], deployed: null, onMain: true, tag, watched: {} };
 	}
 
 	const [deployed = null] = parseCommits(await git('log', '-1', commitFormat, '--date=short', `${tag}^0`));
 	const range = `${tag}..${options.head}`;
 	const commits = parseCommits(await git('log', '--first-parent', commitFormat, '--date=short', range));
-	const migrations =
-		config.migrations === null
-			? []
-			: lines(await git('diff', '--name-only', '--diff-filter=A', range, '--', config.migrations));
+	const watched: Record<string, string[]> = {};
+	for (const [label, pathspec] of Object.entries(config.watch)) {
+		watched[label] = lines(await git('diff', '--name-only', '--diff-filter=A', range, '--', pathspec));
+	}
+
 	const onMain = await isAncestor(git, tag, options.head);
-	return { commits, deployed, migrations, onMain, tag };
+	return { commits, deployed, onMain, tag, watched };
 }
 
 async function isAncestor(git: Git, commit: string, head: string): Promise<boolean> {
@@ -211,7 +212,8 @@ export async function fetchPull(
 
 /**
  * A secret by reference: `op://vault/item/field` through the 1Password CLI,
- * or `env:NAME` from the environment. Never printed or written.
+ * `env:NAME` from the environment, or `cmd:<command>`, what a shell command
+ * prints (any secret manager's CLI). Never printed or written.
  */
 export async function readSecret(reference: string): Promise<string> {
 	if (reference.startsWith('env:')) {
@@ -222,6 +224,15 @@ export async function readSecret(reference: string): Promise<string> {
 		}
 
 		return value;
+	}
+
+	if (reference.startsWith('cmd:')) {
+		try {
+			const { stdout } = await run('sh', ['-c', reference.slice(4)]);
+			return stdout.trim();
+		} catch (error) {
+			throw new Error(`Could not read a secret with \`${reference.slice(4)}\`: ${errorText(error)}`, { cause: error });
+		}
 	}
 
 	try {
