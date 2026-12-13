@@ -17,7 +17,14 @@ const variableName = /^[A-Z_][\dA-Z_]*$/;
 
 /** The non-empty variable fields of an item, as `op item get --format json` prints it. */
 function fieldsOf(json: string): Map<string, string> {
-	const item: unknown = JSON.parse(json);
+	let item: unknown;
+	try {
+		item = JSON.parse(json);
+	} catch {
+		// JSON.parse's message quotes the text, which holds revealed values.
+		throw new Error('op printed something that is not JSON; update the 1Password CLI.');
+	}
+
 	const list: unknown = isRecord(item) ? item['fields'] : undefined;
 	const entries: readonly unknown[] = Array.isArray(list) ? list : [];
 	const fields = new Map<string, string>();

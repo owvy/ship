@@ -1,6 +1,15 @@
 /* eslint-disable sonarjs/no-os-command-from-path -- these tests drive the git on PATH, as the CLI does */
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	statSync,
+	symlinkSync,
+	writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
@@ -439,6 +448,13 @@ describe('owvy-ship', () => {
 		expect(readFileSync(path.join(repo.root, '.env.local'), 'utf8')).toContain('B="b value"');
 		expect(await main(['env', 'pull', 'local'], optional)).toBe(1);
 		expect(optional.errors.at(-1)).toContain('already exists');
+		const elsewhere = path.join(path.dirname(repo.root), 'elsewhere');
+		writeFileSync(elsewhere, 'untouched');
+		rmSync(path.join(repo.root, '.env.local'));
+		symlinkSync(elsewhere, path.join(repo.root, '.env.local'));
+		expect(await main(['env', 'pull', 'local', '--force'], optional)).toBe(0);
+		expect(readFileSync(elsewhere, 'utf8')).toBe('untouched');
+		expect(statSync(path.join(repo.root, '.env.local')).mode & 0o777).toBe(0o600);
 	});
 
 	it('refuses a disabled environment, and one that depends on it, with the reason', async () => {

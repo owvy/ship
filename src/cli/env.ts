@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { writeFile } from 'node:fs/promises';
+import { rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 import type { EnvSource, EnvTarget, EnvValue, EnvVariable } from '../env/plugin.js';
@@ -160,7 +160,10 @@ async function pull(
 	}
 
 	const { values } = await readValues(context, env);
-	await writeFile(file, dotenvText(values), { mode: 0o600 });
+	// A new file, readable only by you: a replaced one would keep its old
+	// permissions, and a link would be written through.
+	await rm(file, { force: true });
+	await writeFile(file, dotenvText(values), { flag: 'wx', mode: 0o600 });
 	context.print(`\nWrote ${values.length} variables to ${options.file}.`);
 }
 

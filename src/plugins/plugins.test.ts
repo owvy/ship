@@ -27,6 +27,16 @@ function pluginContext(overrides: Partial<PluginContext> = {}): PluginContext {
 	};
 }
 
+/** What `promise` rejects with, or null when it resolves. */
+async function failureOf(promise: Promise<unknown>): Promise<unknown> {
+	try {
+		await promise;
+		return null;
+	} catch (error) {
+		return error;
+	}
+}
+
 describe('onePassword', () => {
 	it("reads the environment's item over the shared one, keeping only variable-like fields", async () => {
 		const calls: string[][] = [];
@@ -72,6 +82,15 @@ describe('onePassword', () => {
 			},
 		});
 		await expect(onePassword({ item: 'Live', vault: 'Acme' }).read(context)).rejects.toThrow('Sign in to the op CLI');
+	});
+
+	it('never puts what op printed in an error', async () => {
+		const context = pluginContext({ exec: async () => '{"fields":[{"label":"API_KEY","value":"s3cret"' });
+		const failure = await failureOf(onePassword({ item: 'Live', vault: 'Acme' }).read(context));
+		expect(failure).toBeInstanceOf(Error);
+		expect(JSON.stringify([String(failure), failure instanceof Error ? String(failure.cause) : ''])).not.toContain(
+			's3cret',
+		);
 	});
 });
 
@@ -139,5 +158,25 @@ describe('vercel', () => {
 			{ body: { value: 'y' }, method: 'PATCH', url: 'https://api.vercel.com/v9/projects/prj_1/env/e1?teamId=team_1' },
 		]);
 		expect((await vercel({ environment: 'preview' }).list(context)).map(({ key }) => key)).toStrictEqual(['B', 'D']);
+	});
+
+	it("names Vercel's error without the body it answered with", async () => {
+		const root = mkdtempSync(path.join(tmpdir(), 'owvy-vercel-'));
+		const answers = [
+			Response.json({ error: { code: 'forbidden', message: 'Not authorized' }, echoed: 's3cret' }, { status: 403 }),
+			new Response('s3cret', { status: 500 }),
+		];
+		const context = pluginContext({
+			fetch: async () => answers.shift() ?? new Response(null, { status: 500 }),
+			rootDirectory: root,
+		});
+		const target = vercel({ environment: 'production', projectId: 'prj_1' });
+		const value = { value: 's3cret', variable: variable('A') };
+		await expect(target.create(context, [value])).rejects.toThrow(
+			'Vercel POST /v10/projects/prj_1/env answered 403: forbidden: Not authorized',
+		);
+		await expect(target.create(context, [value])).rejects.toThrow(
+			/^Vercel POST \/v10\/projects\/prj_1\/env answered 500: no error details$/,
+		);
 	});
 });

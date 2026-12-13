@@ -67,6 +67,27 @@ function envsOf(answer: unknown): VercelEnv[] {
 	});
 }
 
+/**
+ * Vercel's error code and message, never the raw body: an answer to a
+ * request that carried values must not print them.
+ */
+async function vercelError(response: Response): Promise<string> {
+	try {
+		const answer: unknown = await response.json();
+		const error: unknown = isRecord(answer) ? answer['error'] : undefined;
+		if (isRecord(error)) {
+			return [text(error['code']), text(error['message'])]
+				.filter((part) => part !== undefined)
+				.join(': ')
+				.slice(0, 300);
+		}
+	} catch {
+		// Not JSON: say nothing more than the status.
+	}
+
+	return 'no error details';
+}
+
 const comment = (value: EnvValue): Record<string, string> =>
 	value.variable.note === null ? {} : { comment: value.variable.note.slice(0, 500) };
 
@@ -114,7 +135,7 @@ export function vercel(options: VercelOptions): EnvTarget {
 			method,
 		});
 		if (!response.ok) {
-			throw new Error(`Vercel ${method} ${url.pathname} answered ${response.status}: ${await response.text()}`);
+			throw new Error(`Vercel ${method} ${url.pathname} answered ${response.status}: ${await vercelError(response)}`);
 		}
 
 		return response.json();
