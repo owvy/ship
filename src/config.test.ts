@@ -45,6 +45,7 @@ describe('parseConfig', () => {
 			env: null,
 			name: 'demo',
 			notify: false,
+			preflight: [],
 			rollbackHint: null,
 			syncEnv: null,
 		});

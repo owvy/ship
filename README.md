@@ -46,6 +46,7 @@ export default defineConfig({
       production: {
         name: 'acme.app',
         dependsOn: ['demo'],
+        preflight: ['vercel whoami'],
         beforeDeploy: ['npm run ci', 'npm run test:mutation'],
         deploy: [
           'npm run env:sync -- production',
@@ -74,18 +75,19 @@ The GitHub repository is read from the `origin` remote (or `GITHUB_REPOSITORY` i
 
 **Environments** are where the app deploys, keyed by the name you type: `npx owvy-ship deploy production`.
 
-| Option            | What it does                                                                                               | Default               |
-| ----------------- | ---------------------------------------------------------------------------------------------------------- | --------------------- |
-| `name`            | How people know it, in messages and the Slack post.                                                        | the key               |
-| `dependsOn`       | Environments deployed first with the same commit, such as a demo before production.                        | none                  |
-| `beforeDeploy`    | Commands that must pass before anything changes, such as the full test suite.                              | none                  |
-| `deploy`          | The commands that deploy it, in order.                                                                     | none (can't `deploy`) |
-| `afterDeploy`     | Commands that check the live environment, such as read-only smoke tests. A failure can't undo the deploy.  | none                  |
-| `rollbackHint`    | The command shown (never run) when `afterDeploy` fails.                                                    | none                  |
-| `confirmByTyping` | Ask the person to type the environment's key instead of answering yes.                                     | `false`               |
-| `env`             | Where its variables are kept: a source plugin, such as `onePassword({ ... })` (see Environment variables). | none                  |
-| `syncEnv`         | Where `env sync` copies them: a target plugin, such as `vercel({ ... })`.                                  | none                  |
-| `notify`          | Post each deploy to the channels in `ship.notify`.                                                         | `false`               |
+| Option            | What it does                                                                                                                | Default               |
+| ----------------- | --------------------------------------------------------------------------------------------------------------------------- | --------------------- |
+| `name`            | How people know it, in messages and the Slack post.                                                                         | the key               |
+| `dependsOn`       | Environments deployed first with the same commit, such as a demo before production.                                         | none                  |
+| `preflight`       | Quick commands that must pass first, such as `vercel whoami`, so an expired sign-in fails in seconds, not after the checks. | none                  |
+| `beforeDeploy`    | Commands that must pass before anything changes, such as the full test suite. They run after the question.                  | none                  |
+| `deploy`          | The commands that deploy it, in order.                                                                                      | none (can't `deploy`) |
+| `afterDeploy`     | Commands that check the live environment, such as read-only smoke tests. A failure can't undo the deploy.                   | none                  |
+| `rollbackHint`    | The command shown (never run) when `afterDeploy` fails.                                                                     | none                  |
+| `confirmByTyping` | Ask the person to type the environment's key instead of answering yes.                                                      | `false`               |
+| `env`             | Where its variables are kept: a source plugin, such as `onePassword({ ... })` (see Environment variables).                  | none                  |
+| `syncEnv`         | Where `env sync` copies them: a target plugin, such as `vercel({ ... })`.                                                   | none                  |
+| `notify`          | Post each deploy to the channels in `ship.notify`.                                                                          | `false`               |
 
 Each command is a string, or `{ run, env }` to give that command its own environment variables. An `env` value starting with `op://`, `env:` or `cmd:` is a secret, read before anything changes and never printed.
 
@@ -147,14 +149,14 @@ npx owvy-ship deploy <env>   # check, deploy, record, verify and post
 
 `deploy` refuses unless the checkout is a clean main branch that matches origin, then shows what ships and:
 
-1. runs `beforeDeploy` of the environment and of its `dependsOn`, and stops if one fails or the checkout changed while they ran;
-2. reads every secret in the commands' `env`, and stops if one can't be read;
-3. asks (`--yes` answers it; with `confirmByTyping` the key must be typed, or passed as `--confirm <env>`);
+1. runs `preflight` (quick sign-in checks such as `vercel whoami`) and reads every secret the commands need, and stops if one fails;
+2. asks (`--yes` answers it; with `confirmByTyping` the key must be typed, or passed as `--confirm <env>`);
+3. runs `beforeDeploy` of the environment and of its `dependsOn`, and stops if one fails or the checkout changed while they ran;
 4. deploys each `dependsOn` environment, then this one: each `deploy` command in order, then a `deploy/<env>/<time>` tag;
 5. runs `afterDeploy`; a failure can't undo the deploy, so it says so loudly with `rollbackHint`;
 6. posts the release to Slack when `notify` is on, or one line saying what failed.
 
-Nothing changes before step 3. Anything specific to one app (wiping a demo database, pushing a deploy branch) stays a command of its own in `deploy`. Slack problems only warn: they never fail a deploy.
+Everything that needs you (sign-ins, 1Password, the question) happens in the first seconds, so you can walk away during the long checks. Nothing changes before step 4. Anything specific to one app (wiping a demo database, pushing a deploy branch) stays a command of its own in `deploy`. Slack problems only warn: they never fail a deploy.
 
 The steps are also commands of their own, for a deploy script that does more:
 

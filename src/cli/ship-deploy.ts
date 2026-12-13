@@ -81,18 +81,16 @@ function deployChain(config: ShipConfig, key: string, site: Environment): [strin
 	return chain;
 }
 
-/** Runs `beforeDeploy` of every environment; any failure, or a checkout that changed meanwhile, stops the run. */
-async function runChecks(context: Context, chain: readonly [string, Environment][], head: string): Promise<void> {
-	const checks = uniqueSteps(chain.flatMap(([, site]) => site.beforeDeploy));
-	if (checks.length === 0) {
-		return;
-	}
-
-	const failed = await runSteps(context, 'Before deploy', await readySteps(checks));
+/** Runs `steps`; a failure stops the run before anything changed. */
+async function runBefore(context: Context, label: string, steps: readonly ReadyStep[]): Promise<void> {
+	const failed = await runSteps(context, label, steps);
 	if (failed !== null) {
 		throw new CommandError(`Stopped before anything changed: \`${failed.run}\` exited with ${failed.code} (above).`);
 	}
+}
 
+/** Stops the run when the checkout moved while the checks ran. */
+async function requireSameCheckout(context: Context, head: string): Promise<void> {
 	const clean = (await context.git('status', '--porcelain')) === '';
 	if (!clean || (await context.git('rev-parse', 'HEAD')) !== head) {
 		throw new CommandError(
@@ -170,11 +168,12 @@ async function verifySites(context: Context, ready: readonly ReadyEnvironment[],
 
 /**
  * `deploy <env> [--yes | --confirm <env>]`: on a clean, pushed main, runs
- * `beforeDeploy`, reads every secret, asks, then deploys the environment's
- * `dependsOn` and the environment itself (each recorded as a deploy tag),
- * runs `afterDeploy` and posts what shipped. Nothing changes before the
- * question. A failure posts one line saying so. Slack never fails a
- * deploy: its errors only warn.
+ * `preflight` and reads every secret, asks, runs `beforeDeploy`, then
+ * deploys the environment's `dependsOn` and the environment itself (each
+ * recorded as a deploy tag), runs `afterDeploy` and posts what shipped.
+ * Everything that needs a person (sign-ins, secrets, the question) comes
+ * before the long checks, and nothing changes before they pass. A failure
+ * posts one line saying so. Slack never fails a deploy: its errors only warn.
  */
 export async function deploy(context: Context, commandArguments: readonly string[]): Promise<void> {
 	const { flags, positional, values } = parseArguments(commandArguments, ['--confirm']);
@@ -190,12 +189,15 @@ export async function deploy(context: Context, commandArguments: readonly string
 		formatPendingReport(await readSinceLastDeploy(context.git, config, { head: 'HEAD', site: key }), site.name),
 	);
 	const head = await context.git('rev-parse', 'HEAD');
-	await runChecks(context, chain, head);
+	const preflight = uniqueSteps(chain.flatMap(([, each]) => each.preflight));
+	await runBefore(context, 'Preflight', await readySteps(preflight));
+	const checks = await readySteps(uniqueSteps(chain.flatMap(([, each]) => each.beforeDeploy)));
 	const ready: ReadyEnvironment[] = [];
 	for (const [name, each] of chain) {
 		ready.push({ deploy: await readySteps(each.deploy), name, site: each, verify: await readySteps(each.afterDeploy) });
 	}
 
+	const slack = await readySlack(context, config, site);
 	const commit = await context.git('log', '-1', '--format=%h %s');
 	const names = chain.map(([, each]) => each.name).join(', then ');
 	await confirmDeploy(context, {
@@ -205,7 +207,11 @@ export async function deploy(context: Context, commandArguments: readonly string
 		summary: `Deploy ${commit} to ${names}?`,
 		typed: values.get('--confirm'),
 	});
-	const slack = await readySlack(context, config, site);
+	if (checks.length > 0) {
+		await runBefore(context, 'Before deploy', checks);
+		await requireSameCheckout(context, head);
+	}
+
 	const failed = async (failedAt: Environment, reason: string): Promise<void> =>
 		postFailure(context, slack, { config, failedAt: failedAt.name, reason, site });
 	await shipSites(context, { failed, head, ready, site });

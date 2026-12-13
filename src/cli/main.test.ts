@@ -88,7 +88,7 @@ beforeEach(() => {
 		'owvy.config.ts',
 		[
 			'const config: { ship: Record<string, unknown> } = {',
-			"\tship: { notify: { slack: {} }, environments: { app: { name: 'acme.app', notify: true, deploy: 'echo deploy' }, bad: { deploy: 'fail' }, prod: { dependsOn: ['app'], confirmByTyping: true, beforeDeploy: 'echo check', deploy: { run: 'echo prod', env: { TOKEN: 'env:SHIP_TEST_TOKEN' } }, afterDeploy: 'fail verify', rollbackHint: 'vercel rollback' } } },",
+			"\tship: { notify: { slack: {} }, environments: { app: { name: 'acme.app', notify: true, deploy: 'echo deploy' }, bad: { deploy: 'fail' }, prod: { dependsOn: ['app'], confirmByTyping: true, preflight: 'echo signed-in', beforeDeploy: 'echo check', deploy: { run: 'echo prod', env: { TOKEN: 'env:SHIP_TEST_TOKEN' } }, afterDeploy: 'fail verify', rollbackHint: 'vercel rollback' }, late: { preflight: 'fail login', beforeDeploy: 'echo long', deploy: 'echo late' } } },",
 			'};',
 			'export default config;',
 			'',
@@ -232,22 +232,28 @@ describe('owvy-ship', () => {
 		expect(sh('tag', '--list', 'deploy/bad/*')).toBe('');
 	});
 
-	it('runs beforeDeploy, reads secrets and asks before deploying dependsOn, then afterDeploy', async () => {
+	it('runs preflight, reads secrets and asks before the long checks, then deploys dependsOn and verifies', async () => {
 		const run = context();
+		expect(await main(['deploy', 'late', '--yes'], run)).toBe(1);
+		expect(run.errors.at(-1)).toBe('Stopped before anything changed: `fail login` exited with 3 (above).');
+		expect(commands).toStrictEqual(['fail login']);
+
+		commands.length = 0;
 		delete process.env['SHIP_TEST_TOKEN'];
 		expect(await main(['deploy', 'prod', '--confirm', 'prod'], run)).toBe(1);
 		expect(run.errors.at(-1)).toContain('Stopped before anything changed: TOKEN');
-		expect(commands).toStrictEqual(['echo check']);
+		expect(commands).toStrictEqual(['echo signed-in']);
 
 		process.env['SHIP_TEST_TOKEN'] = 's3cret';
 		expect(await main(['deploy', 'prod', '--yes'], run)).toBe(1);
 		expect(run.errors.at(-1)).toContain('pass --confirm prod');
+		expect(commands).toStrictEqual(['echo signed-in', 'echo signed-in']);
 		expect(sh('tag', '--list')).toBe('');
 
 		commands.length = 0;
 		expect(await main(['deploy', 'prod', '--confirm', 'prod'], run)).toBe(1);
 		delete process.env['SHIP_TEST_TOKEN'];
-		expect(commands).toStrictEqual(['echo check', 'echo deploy', 'echo prod', 'fail verify']);
+		expect(commands).toStrictEqual(['echo signed-in', 'echo check', 'echo deploy', 'echo prod', 'fail verify']);
 		expect(environments.at(-2)).toStrictEqual({ TOKEN: 's3cret' });
 		expect(sh('tag', '--list').split('\n')).toStrictEqual([
 			'deploy/app/2026-12-13-102030',
