@@ -84,6 +84,12 @@ function distance(a: string, b: string): number {
  * Refuses a key `source` doesn't know, so a typo such as `beforDeploy`
  * fails loudly instead of skipping the checks it was meant to add.
  */
+/** The option closest to a misspelt `word`, when it is near enough to be what was meant. */
+export function closest(word: string, options: readonly string[]): string | null {
+	const [best] = options.toSorted((a, b) => distance(word, a) - distance(word, b));
+	return best !== undefined && distance(word, best) <= 3 ? best : null;
+}
+
 export function onlyKnownKeys(source: Json, known: readonly string[], where: string): void {
 	const unknown = Object.keys(source).find((key) => !known.includes(key));
 	if (unknown === undefined) {
@@ -91,8 +97,8 @@ export function onlyKnownKeys(source: Json, known: readonly string[], where: str
 	}
 
 	const prefix = where === '' ? 'ship' : `ship.${where}`;
-	const [closest] = known.toSorted((a, b) => distance(unknown, a) - distance(unknown, b));
-	const hint = closest !== undefined && distance(unknown, closest) <= 3 ? ` Did you mean "${closest}"?` : '';
+	const suggestion = closest(unknown, known);
+	const hint = suggestion === null ? '' : ` Did you mean "${suggestion}"?`;
 	throw new ConfigError(
 		`${configFileName}: "${prefix}.${unknown}" is not an option.${hint} Options: ${known.toSorted((a, b) => a.localeCompare(b)).join(', ')}.`,
 	);

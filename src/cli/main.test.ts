@@ -272,7 +272,8 @@ describe('owvy-ship', () => {
 		write('changelog/pending/8.md', '- Added a page.\n');
 		write('changelog/pending/9.md', '- Still open.\n');
 		await expect(buildChangelog(run, ['7'], pulls)).rejects.toThrow('No fragment in changelog/pending/ for #7.');
-		await expect(buildChangelog(run, ['--all'], pulls)).rejects.toThrow('Usage: owvy-ship changelog build');
+		await expect(buildChangelog(run, ['--all'], pulls)).rejects.toThrow('Unknown flag --all. It takes: --dry-run.');
+		await expect(buildChangelog(run, ['latest'], pulls)).rejects.toThrow('Usage: owvy-ship changelog build');
 		await buildChangelog(run, ['--dry-run'], pulls);
 		expect(run.output.slice(-3)).toStrictEqual([
 			'Skipped #9: not merged.',
@@ -317,13 +318,20 @@ describe('owvy-ship', () => {
 		expect(await main(['screenshot', '7', '/', '--name', '../../outside.png'], run)).toBe(1);
 		expect(run.errors.at(-1)).toContain('--name must be a file name ending in .png');
 		expect(await main(['record', 'app', '-q'], run)).toBe(1);
+		expect(run.errors.at(-1)).toBe('Unknown flag -q. This command takes no flags.');
+		expect(await main(['record', 'app', '--', '-q'], run)).toBe(1);
 		expect(run.errors.at(-1)).toBe('The commit must be a commit, branch or tag, not "-q".');
 		write('changelog/pending/7.md', '- Added a page.\n');
-		expect(await main(['changelog', 'check', '7', '--output=/tmp/owvy-ship-test'], run)).toBe(1);
+		expect(await main(['changelog', 'check', '7', '--', '--output=/tmp/owvy-ship-test'], run)).toBe(1);
 		expect(run.errors.at(-1)).toBe('The base must be a commit, branch or tag, not "--output=/tmp/owvy-ship-test".');
-		expect(await main(['changelog', 'check', '7', 'HEAD', '-p'], run)).toBe(1);
+		expect(await main(['changelog', 'check', '7', 'HEAD', '--', '-p'], run)).toBe(1);
+		expect(run.errors.at(-1)).toBe('The head must be a commit, branch or tag, not "-p".');
 		expect(await main(['notify', 'app', '--failed', 'x', '--commit', '-p'], run)).toBe(1);
+		expect(run.errors.at(-1)).toBe('--commit needs a value.');
+		expect(await main(['notify', 'app', '--failed', 'x', '--commit=-p'], run)).toBe(1);
 		expect(run.errors.at(-1)).toBe('--commit must be a commit, branch or tag, not "-p".');
+		expect(await main(['pending', 'app', '--preveiw'], run)).toBe(1);
+		expect(run.errors.at(-1)).toBe('Unknown flag --preveiw. Did you mean --preview? It takes: --preview, --json.');
 	});
 
 	it('deploys a clean main, records it, and stops on a failed command', async () => {

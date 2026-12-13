@@ -42,7 +42,7 @@ async function warnIfCheckoutDiffers(context: Context, commit: string): Promise<
  * `--json` prints it for scripts and agents.
  */
 export async function pending(context: Context, commandArguments: readonly string[]): Promise<void> {
-	const { flags, positional } = parseArguments(commandArguments);
+	const { flags, positional } = parseArguments(commandArguments, { switches: ['--preview', '--json'] });
 	const config = await context.loadConfig();
 	const { key, site } = pickEnvironment(config, positional);
 	const head = `origin/${config.defaultBranch}`;
@@ -148,7 +148,10 @@ export async function lastDeployPost(
  * `--failed <reason>`, posts one line saying a deploy failed instead.
  */
 export async function notify(context: Context, commandArguments: readonly string[]): Promise<void> {
-	const { flags, positional, values } = parseArguments(commandArguments, ['--failed', '--failed-at', '--commit']);
+	const { flags, positional, values } = parseArguments(commandArguments, {
+		switches: ['--yes'],
+		values: ['--failed', '--failed-at', '--commit'],
+	});
 	const config = await context.loadConfig();
 	const { key, site } = pickEnvironment(config, positional);
 	const reason = values.get('--failed');

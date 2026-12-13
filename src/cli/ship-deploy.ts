@@ -217,7 +217,10 @@ async function verifySites(context: Context, ready: readonly ReadyEnvironment[],
  * posts one line saying so. Slack never fails a deploy: its errors only warn.
  */
 export async function deploy(context: Context, commandArguments: readonly string[]): Promise<void> {
-	const { flags, positional, values } = parseArguments(commandArguments, ['--confirm']);
+	const { flags, positional, values } = parseArguments(commandArguments, {
+		switches: ['--yes'],
+		values: ['--confirm'],
+	});
 	const config = await context.loadConfig();
 	const { key, site } = pickEnvironment(config, positional);
 	const chain = deployChain(config, key, site);

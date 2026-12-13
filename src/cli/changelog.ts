@@ -14,7 +14,7 @@ import {
 import { errorText, type ShipConfig } from '../config.js';
 import { changedPendingFiles, fetchPull, githubToken, repositoryFile } from '../io.js';
 import { mediaDirectory, mediaProblems, releaseNoteName, releaseNoteProblems } from '../media.js';
-import { revision } from './arguments.js';
+import { parseArguments, revision } from './arguments.js';
 import { CommandError, type Context, repositoryUrl } from './context.js';
 
 const isPullNumber = (value: string | undefined): value is string => value !== undefined && /^\d+$/.test(value);
@@ -72,7 +72,7 @@ async function mediaFolderProblems(context: Context, config: ShipConfig, pullNum
  * media can be posted.
  */
 export async function checkChangelog(context: Context, commandArguments: readonly string[]): Promise<void> {
-	const [pullNumber, givenBase, head] = commandArguments;
+	const [pullNumber, givenBase, head] = parseArguments(commandArguments).positional;
 	if (!isPullNumber(pullNumber)) {
 		throw new CommandError('Usage: owvy-ship changelog check <pr-number> [base] [head]');
 	}
@@ -135,15 +135,12 @@ export async function checkChangelog(context: Context, commandArguments: readonl
 }
 
 function parseBuildArguments(commandArguments: readonly string[]): { dryRun: boolean; requested: number[] } {
-	const unknown = commandArguments.filter((argument) => argument !== '--dry-run' && !isPullNumber(argument));
-	if (unknown.length > 0) {
+	const { flags, positional } = parseArguments(commandArguments, { switches: ['--dry-run'] });
+	if (positional.some((argument) => !isPullNumber(argument))) {
 		throw new CommandError('Usage: owvy-ship changelog build [--dry-run] [<pr-number>...]');
 	}
 
-	return {
-		dryRun: commandArguments.includes('--dry-run'),
-		requested: commandArguments.filter((argument) => isPullNumber(argument)).map(Number),
-	};
+	return { dryRun: flags.has('--dry-run'), requested: positional.map(Number) };
 }
 
 /**
