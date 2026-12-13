@@ -54,3 +54,37 @@ export function optionalText(source: Json, key: string, where: string): string |
 
 	return value;
 }
+
+// Option names are plain ASCII, so comparing UTF-16 units is enough here.
+function distance(a: string, b: string): number {
+	let previous = Array.from({ length: b.length + 1 }, (_, index) => index);
+	for (let row = 0; row < a.length; row += 1) {
+		const current = [row + 1];
+		for (let column = 0; column < b.length; column += 1) {
+			const substitution = (previous[column] ?? 0) + (a.charAt(row) === b.charAt(column) ? 0 : 1);
+			current.push(Math.min((previous[column + 1] ?? 0) + 1, (current[column] ?? 0) + 1, substitution));
+		}
+
+		previous = current;
+	}
+
+	return previous.at(-1) ?? 0;
+}
+
+/**
+ * Refuses a key `source` doesn't know, so a typo such as `beforDeploy`
+ * fails loudly instead of skipping the checks it was meant to add.
+ */
+export function onlyKnownKeys(source: Json, known: readonly string[], where: string): void {
+	const unknown = Object.keys(source).find((key) => !known.includes(key));
+	if (unknown === undefined) {
+		return;
+	}
+
+	const prefix = where === '' ? 'ship' : `ship.${where}`;
+	const [closest] = known.toSorted((a, b) => distance(unknown, a) - distance(unknown, b));
+	const hint = closest !== undefined && distance(unknown, closest) <= 3 ? ` Did you mean "${closest}"?` : '';
+	throw new ConfigError(
+		`${configFileName}: "${prefix}.${unknown}" is not an option.${hint} Options: ${known.join(', ')}.`,
+	);
+}

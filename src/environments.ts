@@ -1,4 +1,13 @@
-import { ConfigError, configFileName, isObject, type Json, optionalText, section, text } from './config-values.js';
+import {
+	ConfigError,
+	configFileName,
+	isObject,
+	type Json,
+	onlyKnownKeys,
+	optionalText,
+	section,
+	text,
+} from './config-values.js';
 
 /** One shell command of a deploy, with the environment variables it gets. */
 export interface Step {
@@ -63,6 +72,7 @@ function readStep(value: unknown, where: string): Step {
 		throw new ConfigError(`${configFileName}: "ship.${where}" must be a command or { run, env }.`);
 	}
 
+	onlyKnownKeys(value, ['run', 'env'], where);
 	const env: Record<string, string> = {};
 	const variables = Object.entries(section(value, 'env'));
 	for (const [name, variable] of variables) {
@@ -102,8 +112,22 @@ function readDependsOn(source: Json, where: string): string[] {
 	return named;
 }
 
+// Every option, so a new one can't be left out of the unknown-key check.
+const environmentKeys = Object.keys({
+	afterDeploy: true,
+	beforeDeploy: true,
+	confirmByTyping: true,
+	dependsOn: true,
+	deploy: true,
+	name: true,
+	notify: true,
+	preflight: true,
+	rollbackHint: true,
+} satisfies Record<keyof EnvironmentOptions, true>);
+
 function readEnvironment(key: string, source: Json): Environment {
 	const where = `environments.${key}`;
+	onlyKnownKeys(source, environmentKeys, where);
 	return {
 		afterDeploy: readSteps(source, 'afterDeploy', where),
 		beforeDeploy: readSteps(source, 'beforeDeploy', where),
@@ -129,7 +153,13 @@ export function readEnvironments(source: Json): Record<string, Environment> {
 			throw new ConfigError(`${configFileName}: ship.environments "${key}" may only use letters, digits, "-" and "_".`);
 		}
 
-		environments[key] = readEnvironment(key, isObject(value) ? value : {});
+		if (!isObject(value)) {
+			throw new ConfigError(
+				`${configFileName}: "ship.environments.${key}" must be an object, such as { deploy: 'npm run deploy' }.`,
+			);
+		}
+
+		environments[key] = readEnvironment(key, value);
 	}
 
 	for (const [key, environment] of Object.entries(environments)) {

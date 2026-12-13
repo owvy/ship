@@ -24,7 +24,7 @@ npx owvy-ship deploy <env>
 
 It refuses unless the checkout is a clean main branch that matches origin. Then, from the environment's config:
 
-1. checks the Vercel and 1Password sign-ins when its commands use `vercel` or `op`, runs its `preflight`, and reads every secret its commands need, and stops if one fails;
+1. checks `.vercelignore` and the Vercel and 1Password sign-ins when its commands use `vercel` or `op`, runs its `preflight`, and reads every secret its commands need, and stops if one fails;
 2. asks;
 3. runs its `beforeDeploy` (and that of its `dependsOn`), and stops if one fails or the checkout changed meanwhile;
 4. deploys each `dependsOn` environment, then this one: runs each `deploy` command in order and tags the commit `deploy/<env>/<UTC time>`;

@@ -9,6 +9,7 @@ import type { Context } from './context.js';
 
 import { loadConfig } from '../config.js';
 import { createGit } from '../io.js';
+import { foldChangelog } from './changelog.js';
 import { main } from './main.js';
 import { stamped } from './skills.js';
 
@@ -87,7 +88,7 @@ beforeEach(() => {
 		'owvy.config.ts',
 		[
 			'const config: { ship: Record<string, unknown> } = {',
-			"\tship: { notify: { slack: {} }, environments: { app: { name: 'acme.app', notify: true, deploy: 'echo deploy' }, bad: { deploy: 'fail' }, prod: { dependsOn: ['app'], confirmByTyping: true, preflight: 'echo signed-in', beforeDeploy: 'echo check', deploy: { run: 'echo prod', env: { TOKEN: 'env:SHIP_TEST_TOKEN' } }, afterDeploy: 'fail verify', rollbackHint: 'vercel rollback' }, late: { preflight: 'fail login', beforeDeploy: 'echo long', deploy: 'echo late' }, hosted: { beforeDeploy: 'echo long', deploy: 'vercel deploy --prod' } } },",
+			"\tship: { notify: { slack: {} }, environments: { app: { name: 'acme.app', notify: true, deploy: 'echo deploy' }, bad: { deploy: 'fail' }, prod: { dependsOn: ['app'], confirmByTyping: true, preflight: 'echo signed-in', beforeDeploy: 'echo check', deploy: { run: 'echo prod', env: { TOKEN: 'env:SHIP_TEST_TOKEN' } }, afterDeploy: 'fail verify', rollbackHint: 'vercel rollback' }, late: { preflight: 'fail login', beforeDeploy: 'echo long', deploy: 'echo late' }, hosted: { beforeDeploy: 'echo long', deploy: 'vercel deploy --prod' }, loud: { notify: true, deploy: 'fail loudly' } } },",
 			'};',
 			'export default config;',
 			'',
@@ -187,6 +188,78 @@ describe('owvy-ship', () => {
 		expect(run.output.at(-1)).toBe('Not posted. (Pass --yes to post without asking.)');
 	});
 
+	it('tells Slack a deploy failed, naming the environment and the commit', async () => {
+		const sent: { body: string; url: string }[] = [];
+		vi.stubEnv('SLACK_BOT_TOKEN', 'xoxb-test');
+		vi.stubGlobal('fetch', async (url: string, init: { body: URLSearchParams }) => {
+			sent.push({ body: init.body.get('text') ?? '', url });
+			return Response.json({ channel: 'C1', ok: true, ts: '1.2' });
+		});
+		const run = context();
+		expect(await main(['announce-failure', 'app'], run)).toBe(1);
+		expect(run.errors.at(-1)).toContain('Usage: owvy-ship announce-failure app --reason <text>');
+		expect(await main(['announce-failure', 'app', '--reason', 'smoke test failed', '--failed-at', 'prod'], run)).toBe(
+			0,
+		);
+		expect(sent.map(({ url }) => url)).toStrictEqual(['https://slack.com/api/chat.postMessage']);
+		expect(sent[0]?.body).toContain('smoke test failed');
+		expect(run.output.at(-1)).toBe('Told #release the deploy failed.');
+	});
+
+	it('posts the release once live, and one line when a deploy fails', async () => {
+		const texts: string[] = [];
+		vi.stubEnv('SLACK_BOT_TOKEN', 'xoxb-test');
+		vi.stubGlobal('fetch', async (_url: string, init: { body: URLSearchParams }) => {
+			texts.push(init.body.get('text') ?? '');
+			return Response.json({ channel: 'C1', ok: true, ts: '1.2' });
+		});
+		const run = context();
+		expect(await main(['deploy', 'app', '--yes'], run)).toBe(0);
+		expect(run.output).toContain('Posted the release to #release.');
+		expect(texts).toHaveLength(1);
+
+		expect(await main(['deploy', 'loud', '--yes'], run)).toBe(1);
+		expect(texts.at(-1)).toContain('fail loudly');
+
+		vi.stubGlobal('fetch', async () => new Response('{"ok":false,"error":"channel_not_found"}'));
+		expect(await main(['deploy', 'loud', '--yes'], run)).toBe(1);
+		expect(run.errors.join('\n')).toContain('!! Could not tell #release the deploy failed: ');
+		const later = { ...context(), now: () => new Date('2026-12-13T11:00:00Z') };
+		expect(await main(['deploy', 'app', '--yes'], later)).toBe(0);
+		expect(later.errors.at(-1)).toContain('!! acme.app is live, but the #release post failed: ');
+	});
+
+	it('folds merged fragments into HISTORY.md and keeps open ones', async () => {
+		vi.stubEnv('GITHUB_TOKEN', 'test-token');
+		const run = context();
+		const pulls = async (_repository: string, number: number) => ({
+			merged: number !== 9,
+			mergedAt: number === 9 ? null : '2026-12-01T10:00:00Z',
+			title: `Change ${number}`,
+		});
+		expect(await main(['init'], run)).toBe(0);
+		await foldChangelog(run, [], pulls);
+		expect(run.output.at(-1)).toBe('No pending changelog fragments.');
+
+		write('changelog/pending/8.md', '- Added a page.\n');
+		write('changelog/pending/9.md', '- Still open.\n');
+		await expect(foldChangelog(run, ['7'], pulls)).rejects.toThrow('No fragment in changelog/pending/ for #7.');
+		await expect(foldChangelog(run, ['--all'], pulls)).rejects.toThrow('Usage: owvy-ship changelog fold');
+		await foldChangelog(run, ['--dry-run'], pulls);
+		expect(run.output.slice(-3)).toStrictEqual([
+			'Skipped #9: not merged.',
+			'Recorded #8.',
+			'Dry run: no files changed.',
+		]);
+		expect(existsSync(path.join(repo.root, 'changelog/pending/8.md'))).toBe(true);
+
+		await foldChangelog(run, [], pulls);
+		const history = readFileSync(path.join(repo.root, 'changelog/HISTORY.md'), 'utf8');
+		expect(history).toContain('## 2026-12-01\n\n### [Change 8](https://github.com/acme/app/pull/8)\n\n- Added a page.');
+		expect(existsSync(path.join(repo.root, 'changelog/pending/8.md'))).toBe(false);
+		expect(existsSync(path.join(repo.root, 'changelog/pending/9.md'))).toBe(true);
+	});
+
 	it('saves a release screenshot, smaller when the sharp one is too big', async () => {
 		const run = context();
 		expect(await main(['screenshot', '7', '/dashboard/calendar', '--size', 'tablet'], run)).toBe(0);
@@ -263,8 +336,18 @@ describe('owvy-ship', () => {
 		expect([...run.output, ...run.errors].join('\n')).not.toContain('s3cret');
 	});
 
-	it('checks the sign-in of the CLIs the commands use before anything else', async () => {
+	it('checks .vercelignore and the sign-in of the CLIs the commands use before anything else', async () => {
 		const run = context();
+		write('.gitignore', '/.next-e2e/\n');
+		commit('Ignore e2e builds');
+		sh('push', '--quiet', 'origin', 'main');
+		expect(await main(['deploy', 'hosted', '--yes'], run)).toBe(1);
+		expect(run.errors.at(-1)).toContain('Add these to .vercelignore: /.next-e2e');
+		expect(commands).toStrictEqual([]);
+
+		write('.vercelignore', '/.next-e2e\n');
+		commit('Keep e2e builds out of deploys');
+		sh('push', '--quiet', 'origin', 'main');
 		signedOut.add('vercel whoami');
 		expect(await main(['deploy', 'hosted', '--yes'], run)).toBe(1);
 		expect(run.errors.at(-1)).toBe(
