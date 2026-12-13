@@ -31,3 +31,15 @@ export function parseArguments(commandArguments: readonly string[], valued: read
 
 	return { flags, positional, values };
 }
+
+/**
+ * `value` as a git revision (a commit, branch or tag), refused when it
+ * starts with `-`, so git can't read it as an option such as `--output=`.
+ */
+export function revision(value: string, label: string): string {
+	if (value === '' || value.startsWith('-')) {
+		throw new CommandError(`${label} must be a commit, branch or tag, not "${value}".`);
+	}
+
+	return value;
+}

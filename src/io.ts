@@ -2,7 +2,7 @@
 
 import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { readdir, readFile, stat } from 'node:fs/promises';
+import { readdir, readFile, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
 
@@ -20,6 +20,22 @@ import {
 import { mediaDirectory, mediaProblems, readReleaseNote, releaseNoteName, releaseNoteProblems } from './media.js';
 
 const run = promisify(execFile);
+
+/**
+ * The real path of `relative` under `rootDirectory`. Refused when a
+ * symbolic link takes it outside the repository: a pull request could
+ * commit `changelog/media/12/shot.png` as a link to `~/.ssh/id_ed25519`,
+ * and the deploy would post that file to Slack.
+ */
+export async function repositoryFile(rootDirectory: string, relative: string): Promise<string> {
+	const root = await realpath(rootDirectory);
+	const file = await realpath(path.join(rootDirectory, relative));
+	if (!file.startsWith(`${root}${path.sep}`)) {
+		throw new Error(`${relative} is a link to something outside the repository; commit the file itself.`);
+	}
+
+	return file;
+}
 
 /** Runs git in a repository and resolves to its trimmed output. */
 export type Git = (...gitArguments: string[]) => Promise<string>;
@@ -113,15 +129,26 @@ async function readFeature(
 	number: number,
 	warn: Warn,
 ): Promise<Pick<ShippedPullRequest, 'files' | 'note'>> {
-	const directory = path.join(rootDirectory, mediaDirectory(config.changelog.directory, number));
-	if (!existsSync(directory)) {
+	const folder = mediaDirectory(config.changelog.directory, number);
+	if (!existsSync(path.join(rootDirectory, folder))) {
 		return { files: [], note: null };
 	}
 
-	const entries = (await readdir(directory)).filter((name) => !name.startsWith('.'));
+	let entries: { name: string; path: string }[];
+	try {
+		const names = (await readdir(await repositoryFile(rootDirectory, folder))).filter((name) => !name.startsWith('.'));
+		entries = await Promise.all(
+			names.map(async (name) => ({ name, path: await repositoryFile(rootDirectory, `${folder}/${name}`) })),
+		);
+	} catch (error) {
+		warn(`Not posting #${number}'s media: ${errorText(error)}`);
+		return { files: [], note: null };
+	}
+
 	let note = null;
-	if (entries.includes(releaseNoteName)) {
-		const source = await readFile(path.join(directory, releaseNoteName), 'utf8');
+	const releaseNote = entries.find(({ name }) => name === releaseNoteName);
+	if (releaseNote !== undefined) {
+		const source = await readFile(releaseNote.path, 'utf8');
 		const problems = releaseNoteProblems(source, config.releaseNote);
 		if (problems.length > 0) {
 			warn(`Not posting #${number}'s ${releaseNoteName}: ${problems.join(' ')}`);
@@ -130,10 +157,8 @@ async function readFeature(
 		}
 	}
 
-	const names = entries.filter((name) => name !== releaseNoteName).toSorted((a, b) => a.localeCompare(b));
-	const sizes = await Promise.all(
-		names.map(async (name) => ({ name, size: (await stat(path.join(directory, name))).size })),
-	);
+	const media = entries.filter(({ name }) => name !== releaseNoteName).toSorted((a, b) => a.name.localeCompare(b.name));
+	const sizes = await Promise.all(media.map(async (file) => ({ name: file.name, size: (await stat(file.path)).size })));
 	const problems = mediaProblems(sizes, config.media);
 	if (problems.length > 0) {
 		warn(`Not posting #${number}'s pictures: ${problems.join(' ')}`);
@@ -141,7 +166,7 @@ async function readFeature(
 	}
 
 	const files = await Promise.all(
-		names.map(async (name) => ({ bytes: new Uint8Array(await readFile(path.join(directory, name))), name })),
+		media.map(async (file) => ({ bytes: new Uint8Array(await readFile(file.path)), name: file.name })),
 	);
 	return { files, note };
 }

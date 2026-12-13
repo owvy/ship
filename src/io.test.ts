@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
@@ -75,12 +75,16 @@ describe('readShipped', () => {
 		save('changelog/media/1/a.png', new Uint8Array(10));
 		save('changelog/media/2/release.md', 'no headline');
 		save('changelog/media/2/a.png', new Uint8Array(2_000_000));
+		save('../secret-key', 'PRIVATE KEY');
+		mkdirSync(path.join(root.path, 'changelog/media/4'), { recursive: true });
+		symlinkSync(path.join(root.path, '../secret-key'), path.join(root.path, 'changelog/media/4/shot.png'));
 		const warnings: string[] = [];
 		const since = {
 			commits: [
 				{ date: '2026-12-01', sha: 'a', subject: 'Add a page (#1)' },
 				{ date: '2026-12-01', sha: 'b', subject: 'Big picture (#2)' },
 				{ date: '2026-12-01', sha: 'c', subject: 'No media (#3)' },
+				{ date: '2026-12-01', sha: 'e', subject: 'A link to a key (#4)' },
 				{ date: '2026-12-01', sha: 'd', subject: 'Direct commit' },
 			],
 			deployed: null,
@@ -98,9 +102,12 @@ describe('readShipped', () => {
 			[1, 1, 'New page'],
 			[2, 0, null],
 			[3, 0, null],
+			[4, 0, null],
 		]);
-		expect(warnings).toHaveLength(2);
-		expect(warnings[0]).toMatch(/^Not posting #2's release.md: /);
-		expect(warnings[1]).toMatch(/^Not posting #2's pictures: /);
+		expect(warnings.toSorted((a, b) => a.localeCompare(b))).toStrictEqual([
+			expect.stringMatching(/^Not posting #2's pictures: /),
+			expect.stringMatching(/^Not posting #2's release.md: /),
+			"Not posting #4's media: changelog/media/4/shot.png is a link to something outside the repository; commit the file itself.",
+		]);
 	});
 });

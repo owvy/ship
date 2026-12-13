@@ -12,28 +12,55 @@ import {
 	validateChangelogFragment,
 } from '../changelog.js';
 import { errorText, type ShipConfig } from '../config.js';
-import { changedPendingFiles, fetchPull, githubToken } from '../io.js';
+import { changedPendingFiles, fetchPull, githubToken, repositoryFile } from '../io.js';
 import { mediaDirectory, mediaProblems, releaseNoteName, releaseNoteProblems } from '../media.js';
+import { revision } from './arguments.js';
 import { CommandError, type Context, repositoryUrl } from './context.js';
 
 const isPullNumber = (value: string | undefined): value is string => value !== undefined && /^\d+$/.test(value);
 
 async function mediaFolderProblems(context: Context, config: ShipConfig, pullNumber: string): Promise<string[]> {
-	const directory = path.join(context.rootDirectory, mediaDirectory(config.changelog.directory, pullNumber));
-	if (!existsSync(directory)) {
+	const folder = mediaDirectory(config.changelog.directory, pullNumber);
+	if (!existsSync(path.join(context.rootDirectory, folder))) {
 		return [];
 	}
 
+	const inside = async (relative: string): Promise<string | null> => {
+		try {
+			return await repositoryFile(context.rootDirectory, relative);
+		} catch {
+			return null;
+		}
+	};
+	const directory = await inside(folder);
+	if (directory === null) {
+		return [`${folder} is a link to something outside the repository; commit the files themselves.`];
+	}
+
 	const names = (await readdir(directory)).filter((name) => !name.startsWith('.'));
-	const files = await Promise.all(
-		names
-			.filter((name) => name !== releaseNoteName)
-			.map(async (name) => ({ name, size: (await stat(path.join(directory, name))).size })),
+	const problems: string[] = [];
+	const files: { name: string; path: string }[] = [];
+	for (const name of names) {
+		const file = await inside(`${folder}/${name}`);
+		if (file === null) {
+			problems.push(`${name} is a link to something outside the repository; commit the file itself.`);
+		} else {
+			files.push({ name, path: file });
+		}
+	}
+
+	const media = await Promise.all(
+		files
+			.filter(({ name }) => name !== releaseNoteName)
+			.map(async (file) => ({ name: file.name, size: (await stat(file.path)).size })),
 	);
-	const problems = mediaProblems(files, config.media);
-	if (names.includes(releaseNoteName)) {
-		const note = await readFile(path.join(directory, releaseNoteName), 'utf8');
-		problems.push(...releaseNoteProblems(note, config.releaseNote).map((problem) => `${releaseNoteName}: ${problem}`));
+	problems.push(...mediaProblems(media, config.media));
+	const note = files.find(({ name }) => name === releaseNoteName);
+	if (note !== undefined) {
+		const source = await readFile(note.path, 'utf8');
+		problems.push(
+			...releaseNoteProblems(source, config.releaseNote).map((problem) => `${releaseNoteName}: ${problem}`),
+		);
 	}
 
 	return problems;
@@ -52,13 +79,21 @@ export async function checkChangelog(context: Context, commandArguments: readonl
 
 	const config = await context.loadConfig();
 	const { directory } = config.changelog;
-	const base = givenBase ?? `origin/${config.mainBranch}`;
+	const base = revision(givenBase ?? `origin/${config.mainBranch}`, 'The base');
+	if (head !== undefined) {
+		revision(head, 'The head');
+	}
+
 	const fetchHint = givenBase === undefined ? ` If ${base} is out of date, run git fetch first.` : '';
 	const fragment = fragmentPath(directory, pullNumber);
 	let source: string;
 	try {
-		source = await readFile(path.join(context.rootDirectory, fragment), 'utf8');
-	} catch {
+		source = await readFile(await repositoryFile(context.rootDirectory, fragment), 'utf8');
+	} catch (error) {
+		if (existsSync(path.join(context.rootDirectory, fragment))) {
+			throw new CommandError(errorText(error));
+		}
+
 		throw new CommandError(
 			`Missing ${fragment}. Add one to this pull request with one to ${config.changelog.maxBullets} short "- " bullets.`,
 		);
@@ -145,7 +180,7 @@ export async function foldChangelog(
 	const fragments = new Map<number, string>();
 	const pulls = new Map<number, PullRequest>();
 	for (const number of numbers) {
-		const file = path.join(context.rootDirectory, fragmentPath(directory, number));
+		const file = await repositoryFile(context.rootDirectory, fragmentPath(directory, number));
 		fragments.set(number, await readFile(file, 'utf8'));
 		pulls.set(number, await readPull(config.repository, number, token));
 	}
