@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { constants } from 'node:os';
 import { createInterface } from 'node:readline/promises';
 
 import { loadConfig, type ShipConfig } from '../config.js';
@@ -63,20 +64,55 @@ export function processContext(rootDirectory: string, packageRoot: string): Cont
 		packageRoot,
 		print: (text) => process.stdout.write(`${text}\n`),
 		rootDirectory,
-		runCommand: async (command, env = {}) =>
-			new Promise((resolve, reject) => {
-				const child = spawn(command, {
-					cwd: rootDirectory,
-					env: { ...process.env, ...env },
-					shell: true,
-					stdio: 'inherit',
-				});
-				child.on('error', reject);
-				child.on('exit', (code, signal) => {
-					resolve(code ?? (signal === null ? 1 : 128));
-				});
-			}),
+		runCommand: async (command, env = {}) => runInTerminal(command, { cwd: rootDirectory, env }),
 	};
+}
+
+/** The exit code a shell gives a command stopped by `signal`: 128 plus its number. */
+export const signalExitCode = (signal: NodeJS.Signals): number => 128 + constants.signals[signal];
+
+/** While a command runs, Ctrl-C reaches it too; its exit ends the wait. */
+const waitForCommand = (): void => {
+	// Nothing to do: ship carries on once the command stops.
+};
+
+/**
+ * Runs a shell command with this terminal. While it runs, ship doesn't die
+ * on Ctrl-C: the terminal sends it to the command too, and ship waits for the
+ * command to stop so the deploy can say where it stopped. A SIGTERM (a CI
+ * job being cancelled) only reaches ship, so ship passes it on.
+ */
+async function runInTerminal(
+	command: string,
+	options: { readonly cwd: string; readonly env: Readonly<Record<string, string>> },
+): Promise<number> {
+	return new Promise((resolve, reject) => {
+		const child = spawn(command, {
+			cwd: options.cwd,
+			env: { ...process.env, ...options.env },
+			shell: true,
+			stdio: 'inherit',
+		});
+		const passOn = (): void => {
+			child.kill('SIGTERM');
+		};
+
+		process.on('SIGINT', waitForCommand);
+		process.on('SIGTERM', passOn);
+		const done = (): void => {
+			process.off('SIGINT', waitForCommand);
+			process.off('SIGTERM', passOn);
+		};
+
+		child.on('error', (error) => {
+			done();
+			reject(error);
+		});
+		child.on('exit', (code, signal) => {
+			done();
+			resolve(code ?? (signal === null ? 1 : signalExitCode(signal)));
+		});
+	});
 }
 
 /** `https://github.com/owner/name`. */

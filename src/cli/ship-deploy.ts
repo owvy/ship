@@ -10,7 +10,7 @@ import { missingVercelIgnores, signInChecks } from '../sign-ins.js';
 import { postLine, postRelease, type SlackClient } from '../slack.js';
 import { parseArguments } from './arguments.js';
 import { CommandError, type Context, repositoryUrl } from './context.js';
-import { type ReadyStep, readySteps, runSteps, uniqueSteps } from './deploy-steps.js';
+import { howItEnded, type ReadyStep, readySteps, runSteps, uniqueSteps } from './deploy-steps.js';
 import { channelName, lastDeployPost, pickEnvironment, recordDeploy, slackClient } from './deploy.js';
 
 /** Why the checkout can't be deployed: it must be a clean main branch that matches origin. */
@@ -96,7 +96,7 @@ function deployChain(config: ShipConfig, key: string, site: Environment): [strin
 async function runBefore(context: Context, label: string, steps: readonly ReadyStep[]): Promise<void> {
 	const failed = await runSteps(context, label, steps);
 	if (failed !== null) {
-		throw new CommandError(`Stopped before anything changed: \`${failed.run}\` exited with ${failed.code} (above).`);
+		throw new CommandError(`Stopped before anything changed: ${howItEnded(failed)} (above).`);
 	}
 }
 
@@ -184,11 +184,9 @@ async function shipSites(
 	for (const each of ready) {
 		const step = await runSteps(context, each.name, each.deploy);
 		if (step !== null) {
-			await failed(each.site, `\`${step.run}\` exited with ${step.code}.`);
+			await failed(each.site, `${howItEnded(step)}.`);
 			const untouched = each.site === site ? '' : ` ${site.name} wasn't changed.`;
-			throw new CommandError(
-				`\`${step.run}\` exited with ${step.code}. ${each.site.name} may be half deployed; check it.${untouched}`,
-			);
+			throw new CommandError(`${howItEnded(step)}. ${each.site.name} may be half deployed; check it.${untouched}`);
 		}
 
 		await recordDeploy(context, each.name, each.site, head);
@@ -202,7 +200,7 @@ async function verifySites(context: Context, ready: readonly ReadyEnvironment[],
 		if (step !== null) {
 			await failed(each.site, `it is live, but \`${step.run}\` failed.`);
 			const undo = each.site.rollbackHint === null ? '' : ` To undo it: ${each.site.rollbackHint}`;
-			throw new CommandError(`!! ${each.site.name} is LIVE, but \`${step.run}\` exited with ${step.code}.${undo}`);
+			throw new CommandError(`!! ${each.site.name} is LIVE, but ${howItEnded(step)}.${undo}`);
 		}
 	}
 }
