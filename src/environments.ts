@@ -1,0 +1,139 @@
+import { ConfigError, configFileName, isObject, type Json, optionalText, section, text } from './config-values.js';
+
+/** One shell command of a deploy, with the environment variables it gets. */
+export interface Step {
+	/**
+	 * Extra environment variables for this command only. A value starting
+	 * with `op://`, `env:` or `cmd:` is a secret reference, read before
+	 * anything changes and never printed.
+	 */
+	readonly env: Readonly<Record<string, string>>;
+	/** The shell command, run at the repository root. */
+	readonly run: string;
+}
+
+/** A step as written in `owvy.config.ts`: a command, or a command with its environment. */
+export type StepOption = string | { readonly env?: Readonly<Record<string, string>>; readonly run: string };
+
+/** One place an app deploys to, such as `demo` or `production`, keyed by the name used on the command line. */
+export interface Environment {
+	/** Commands that check the live environment after the deploy, such as read-only smoke tests. */
+	readonly afterDeploy: readonly Step[];
+	/** Commands that must pass before anything changes, such as the full test suite. */
+	readonly beforeDeploy: readonly Step[];
+	/** Whether the person must type the environment's key to go on, instead of answering yes. */
+	readonly confirmByTyping: boolean;
+	/** Environments deployed first, with the same commit, such as a demo before production. */
+	readonly dependsOn: readonly string[];
+	/** The commands that deploy it, in order. Empty when it is deployed some other way. */
+	readonly deploy: readonly Step[];
+	/** How people know it, such as `karamelo.app`. */
+	readonly name: string;
+	/** Whether its deploys are posted to the channels in `ship.notify`. */
+	readonly notify: boolean;
+	/** How to undo a deploy, shown (never run) when `afterDeploy` fails, such as `vercel rollback`. */
+	readonly rollbackHint: string | null;
+}
+
+/** An environment as written in `owvy.config.ts`; every key is optional. */
+export interface EnvironmentOptions {
+	readonly afterDeploy?: StepOption | readonly StepOption[];
+	readonly beforeDeploy?: StepOption | readonly StepOption[];
+	readonly confirmByTyping?: boolean;
+	readonly dependsOn?: readonly string[];
+	readonly deploy?: StepOption | readonly StepOption[] | null;
+	readonly name?: string;
+	readonly notify?: boolean;
+	readonly rollbackHint?: string;
+}
+
+function readStep(value: unknown, where: string): Step {
+	if (typeof value === 'string' && value.trim() !== '') {
+		return { env: {}, run: value };
+	}
+
+	if (!isObject(value)) {
+		throw new ConfigError(`${configFileName}: "ship.${where}" must be a command or { run, env }.`);
+	}
+
+	const env: Record<string, string> = {};
+	const variables = Object.entries(section(value, 'env'));
+	for (const [name, variable] of variables) {
+		if (!/^[a-z_]\w*$/i.test(name)) {
+			throw new ConfigError(`${configFileName}: "ship.${where}.env" has an invalid variable name "${name}".`);
+		}
+
+		env[name] = text({ variable }, 'variable', `${where}.env.${name}`, '');
+	}
+
+	return { env, run: text(value, 'run', `${where}.run`, '') };
+}
+
+function readSteps(source: Json, key: string, where: string): Step[] {
+	const value = source[key] ?? [];
+	const list: readonly unknown[] = Array.isArray(value) ? value : [value];
+	return list.map((step, index) => readStep(step, `${where}.${key}[${index}]`));
+}
+
+function flag(source: Json, key: string, where: string): boolean {
+	const value = source[key] ?? false;
+	if (typeof value !== 'boolean') {
+		throw new ConfigError(`${configFileName}: "ship.${where}.${key}" must be true or false.`);
+	}
+
+	return value;
+}
+
+function readDependsOn(source: Json, where: string): string[] {
+	const value: unknown = source['dependsOn'] ?? [];
+	const keys: readonly unknown[] = Array.isArray(value) ? value : [null];
+	const named = keys.filter((key) => typeof key === 'string');
+	if (named.length !== keys.length) {
+		throw new ConfigError(`${configFileName}: "ship.${where}.dependsOn" must be a list of environment keys.`);
+	}
+
+	return named;
+}
+
+function readEnvironment(key: string, source: Json): Environment {
+	const where = `environments.${key}`;
+	return {
+		afterDeploy: readSteps(source, 'afterDeploy', where),
+		beforeDeploy: readSteps(source, 'beforeDeploy', where),
+		confirmByTyping: flag(source, 'confirmByTyping', where),
+		dependsOn: readDependsOn(source, where),
+		deploy: source['deploy'] === null ? [] : readSteps(source, 'deploy', where),
+		name: text(source, 'name', `${where}.name`, key),
+		notify: flag(source, 'notify', where),
+		rollbackHint: optionalText(source, 'rollbackHint', `${where}.rollbackHint`),
+	};
+}
+
+/**
+ * Reads `ship.environments`, checking that `dependsOn` names other
+ * environments that depend on nothing themselves.
+ */
+export function readEnvironments(source: Json): Record<string, Environment> {
+	const environments: Record<string, Environment> = {};
+	const entries = Object.entries(section(source, 'environments'));
+	for (const [key, value] of entries) {
+		if (!/^[\w-]+$/.test(key)) {
+			throw new ConfigError(`${configFileName}: ship.environments "${key}" may only use letters, digits, "-" and "_".`);
+		}
+
+		environments[key] = readEnvironment(key, isObject(value) ? value : {});
+	}
+
+	for (const [key, environment] of Object.entries(environments)) {
+		const wrong = environment.dependsOn.find(
+			(other) => other === key || (environments[other]?.dependsOn.length ?? 1) > 0,
+		);
+		if (wrong !== undefined) {
+			throw new ConfigError(
+				`${configFileName}: "ship.environments.${key}.dependsOn" names "${wrong}", which must be another environment that depends on nothing.`,
+			);
+		}
+	}
+
+	return environments;
+}

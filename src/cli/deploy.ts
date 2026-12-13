@@ -1,4 +1,4 @@
-import { findSite, type ShipConfig, type Site } from '../config.js';
+import { type Environment, findEnvironment, type ShipConfig } from '../config.js';
 import {
 	deployTagName,
 	deployTagPrefix,
@@ -12,20 +12,20 @@ import { postLine, postRelease, type SlackClient } from '../slack.js';
 import { parseArguments } from './arguments.js';
 import { CommandError, type Context, repositoryUrl } from './context.js';
 
-/** The site named first in `positional`, or the only one configured. */
-export function pickSite(config: ShipConfig, positional: readonly string[]): { key: string; site: Site } {
+/** The environment named first in `positional`, or the only one configured. */
+export function pickEnvironment(config: ShipConfig, positional: readonly string[]): { key: string; site: Environment } {
 	const [named] = positional;
-	const keys = Object.keys(config.sites);
+	const keys = Object.keys(config.environments);
 	const key = named ?? (keys.length === 1 ? keys[0] : undefined);
 	if (key === undefined) {
 		throw new CommandError(
 			keys.length === 0
-				? 'No sites in owvy.config.ts. Add one under ship.sites.'
-				: `Name the site: ${keys.join(' or ')}.`,
+				? 'No environments in owvy.config.ts. Add one under ship.environments.'
+				: `Name the environment: ${keys.join(' or ')}.`,
 		);
 	}
 
-	return { key, site: findSite(config, key) };
+	return { key, site: findEnvironment(config, key) };
 }
 
 async function warnIfCheckoutDiffers(context: Context, commit: string): Promise<void> {
@@ -37,14 +37,14 @@ async function warnIfCheckoutDiffers(context: Context, commit: string): Promise<
 }
 
 /**
- * `pending [site] [--post] [--json]`: what merged since the site's last
+ * `pending [env] [--post] [--json]`: what merged since the environment's last
  * deploy, and the post its next deploy would send. `--json` prints it for
  * scripts and agents.
  */
 export async function pending(context: Context, commandArguments: readonly string[]): Promise<void> {
 	const { flags, positional } = parseArguments(commandArguments);
 	const config = await context.loadConfig();
-	const { key, site } = pickSite(config, positional);
+	const { key, site } = pickEnvironment(config, positional);
 	const head = `origin/${config.mainBranch}`;
 	const since = await readSinceLastDeploy(context.git, config, { head, site: key });
 	let post: ReleasePost | null = null;
@@ -83,16 +83,16 @@ export async function pending(context: Context, commandArguments: readonly strin
 	}
 }
 
-/** `record <site> [commit]`: tags the deployed commit as `deploy/<site>/<time>` and pushes the tag. */
+/** `record <env> [commit]`: tags the deployed commit as `deploy/<env>/<time>` and pushes the tag. */
 export async function record(context: Context, commandArguments: readonly string[]): Promise<void> {
 	const { positional } = parseArguments(commandArguments);
 	const config = await context.loadConfig();
-	const { key, site } = pickSite(config, positional);
+	const { key, site } = pickEnvironment(config, positional);
 	await recordDeploy(context, key, site, await context.git('rev-parse', `${positional[1] ?? 'HEAD'}^0`));
 }
 
 /** Tags `sha` as deployed to `site` and pushes the tag; resolves to the tag. */
-export async function recordDeploy(context: Context, key: string, site: Site, sha: string): Promise<string> {
+export async function recordDeploy(context: Context, key: string, site: Environment, sha: string): Promise<string> {
 	const tag = deployTagName(key, context.now());
 	await context.git('tag', '--annotate', '--message', `Deployed to ${site.name}`, tag, sha);
 	await context.git('push', '--quiet', 'origin', tag);
@@ -117,7 +117,7 @@ export async function lastDeployPost(
 	context: Context,
 	config: ShipConfig,
 	key: string,
-	site: Site,
+	site: Environment,
 ): Promise<ReleasePost> {
 	const prefix = deployTagPrefix(key);
 	await context.git('fetch', '--quiet', 'origin', `+refs/tags/${prefix}*:refs/tags/${prefix}*`);
@@ -140,15 +140,15 @@ export async function lastDeployPost(
 }
 
 /**
- * `announce <site> [--yes]`: posts what the site's last recorded deploy
+ * `announce <env> [--yes]`: posts what the environment's last recorded deploy
  * shipped. Shows the post and asks first, unless `--yes`.
  */
 export async function announce(context: Context, commandArguments: readonly string[]): Promise<void> {
 	const { flags, positional } = parseArguments(commandArguments);
 	const config = await context.loadConfig();
-	const { key, site } = pickSite(config, positional);
-	if (!site.announce) {
-		throw new CommandError(`${site.name} doesn't post to Slack. Set announce: true for it in owvy.config.ts.`);
+	const { key, site } = pickEnvironment(config, positional);
+	if (!site.notify) {
+		throw new CommandError(`${site.name} doesn't post to Slack. Set notify: true for it in owvy.config.ts.`);
 	}
 
 	const post = await lastDeployPost(context, config, key, site);
@@ -162,22 +162,22 @@ export async function announce(context: Context, commandArguments: readonly stri
 	context.print(`Posted to ${channelName(config)}.`);
 }
 
-/** `announce-failure <site> --reason <text> [--failed-at <site>] [--commit <ref>]`: one line saying a deploy failed. */
+/** `announce-failure <env> --reason <text> [--failed-at <env>] [--commit <ref>]`: one line saying a deploy failed. */
 export async function announceFailure(context: Context, commandArguments: readonly string[]): Promise<void> {
 	const { positional, values } = parseArguments(commandArguments, ['--reason', '--failed-at', '--commit']);
 	const config = await context.loadConfig();
-	const { key, site } = pickSite(config, positional);
+	const { key, site } = pickEnvironment(config, positional);
 	const reason = values.get('--reason');
 	if (reason === undefined) {
 		throw new CommandError(
-			`Usage: owvy-ship announce-failure ${key} --reason <text> [--failed-at <site>] [--commit <ref>]`,
+			`Usage: owvy-ship announce-failure ${key} --reason <text> [--failed-at <env>] [--commit <ref>]`,
 		);
 	}
 
 	const failedAt = values.get('--failed-at');
 	const text = failureMessage({
 		commit: await context.git('rev-parse', '--short', values.get('--commit') ?? 'HEAD'),
-		...(failedAt !== undefined && { failedAt: findSite(config, failedAt).name }),
+		...(failedAt !== undefined && { failedAt: findEnvironment(config, failedAt).name }),
 		reason,
 		repositoryUrl: repositoryUrl(config),
 		siteName: site.name,

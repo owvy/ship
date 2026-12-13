@@ -11,7 +11,7 @@ A pull request that changes what people see saves one to three pictures in `chan
 
 Use the repository's own way to run the app locally with seeded or demo data (its README, CLAUDE.md, or a verify skill). Never take release pictures on production or with a real customer's data. Wait until the page you need actually loads, not just until the port answers.
 
-`ship.screenshots.baseUrl` in `owvy.config.ts` says where the app runs (default `http://localhost:3000`). Apps with several hosts name them under `ship.screenshots.hosts` and pick one with `--host`.
+`ship.screenshots.baseUrl` in `owvy.config.ts` says where the app runs (default `http://localhost:3000`). For an app with several hosts, pass a full URL instead of a path.
 
 ## 2. Take the shot
 
@@ -25,7 +25,7 @@ npx owvy-ship screenshot <pr-number> /booking --size phone --name booking-phone.
 - `--locale`: the browser language, such as `pt-BR`.
 - `--full-page`: the whole scrolling page instead of the first screen.
 
-It waits for the network to go quiet and for `ship.screenshots.loadingSelector` (when set) to disappear, takes a sharp shot, and retakes it at normal density when it would be over the size limit. It needs Playwright in the repo (`npm i -D playwright`, then `npx playwright install chromium`), or `ship.screenshots.chromiumPath`.
+It waits for the network to go quiet and for `ship.screenshots.waitUntilHidden` (when set) to disappear, takes a sharp shot, and retakes it at normal density when it would be over the size limit. It needs Playwright in the repo (`npm i -D playwright`, then `npx playwright install chromium`), or `ship.screenshots.browserPath`.
 
 For a state you can't reach by URL alone (an open dialog, a filled form, a step in a flow), write a short Playwright script in a scratch folder that drives the page with `getByRole` and `getByLabel`, then save the shot into the same folder at 1440×900 or 390×844. A clip (`.mp4`, under 5 MB) is for a flow that a picture can't show.
 

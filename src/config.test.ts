@@ -1,90 +1,76 @@
-import { findSite, parseConfig, repositoryFromRemote } from './config.js';
+import { describe, expect, it } from 'vitest';
+
+import { findEnvironment, parseConfig, repositoryFromRemote } from './config.js';
 
 describe('parseConfig', () => {
 	it('fills in every default', () => {
 		expect(parseConfig({}, 'acme/app')).toStrictEqual({
 			changelog: { directory: 'changelog', maxBullets: 5 },
+			environments: {},
 			mainBranch: 'main',
 			media: { maxClipBytes: 5_000_000, maxFiles: 3, maxImageBytes: 1_000_000 },
 			notify: { slack: null },
 			releaseNote: { maxBulletLength: 100, maxBullets: 3, maxHeadlineLength: 60 },
 			repository: 'acme/app',
-			screenshots: { baseUrl: 'http://localhost:3000', chromiumPath: null, hosts: {}, loadingSelector: null },
-			sites: {},
+			screenshots: { baseUrl: 'http://localhost:3000', browserPath: null, waitUntilHidden: null },
 			skills: { folders: ['.claude/skills', '.agents/skills'] },
 			watch: {},
 		});
 	});
 
-	it('reads deploy phases, with env per step', () => {
-		const { sites } = parseConfig(
+	it('reads an environment, with env per step', () => {
+		const { environments } = parseConfig(
 			{
-				sites: {
-					app: {
-						checks: 'npm test',
-						confirm: 'type',
-						deploy: ['vercel env pull', { env: { DATABASE_URL: 'op://Acme/Live/url' }, run: 'prisma migrate deploy' }],
-						first: 'demo',
-						rollback: 'vercel rollback',
-						verify: ['npm run smoke'],
-					},
+				environments: {
 					demo: { deploy: 'vercel deploy' },
+					production: {
+						afterDeploy: ['npm run smoke'],
+						beforeDeploy: 'npm test',
+						confirmByTyping: true,
+						dependsOn: ['demo'],
+						deploy: ['vercel env pull', { env: { DATABASE_URL: 'op://Acme/Live/url' }, run: 'prisma migrate deploy' }],
+						rollbackHint: 'vercel rollback',
+					},
 				},
 			},
 			'a/b',
 		);
-		expect(sites['app']).toMatchObject({
-			checks: [{ env: {}, run: 'npm test' }],
-			confirm: 'type',
+		expect(environments['demo']).toStrictEqual({
+			afterDeploy: [],
+			beforeDeploy: [],
+			confirmByTyping: false,
+			dependsOn: [],
+			deploy: [{ env: {}, run: 'vercel deploy' }],
+			name: 'demo',
+			notify: false,
+			rollbackHint: null,
+		});
+		expect(environments['production']).toMatchObject({
+			afterDeploy: [{ env: {}, run: 'npm run smoke' }],
+			beforeDeploy: [{ env: {}, run: 'npm test' }],
+			confirmByTyping: true,
+			dependsOn: ['demo'],
 			deploy: [
 				{ env: {}, run: 'vercel env pull' },
 				{ env: { DATABASE_URL: 'op://Acme/Live/url' }, run: 'prisma migrate deploy' },
 			],
-			first: 'demo',
-			rollback: 'vercel rollback',
-			verify: [{ env: {}, run: 'npm run smoke' }],
+			rollbackHint: 'vercel rollback',
 		});
-		expect(() => parseConfig({ sites: { app: { first: 'app' } } }, 'a/b')).toThrow('"ship.sites.app.first"');
-		expect(() => parseConfig({ sites: { a: { first: 'b' }, b: { first: 'a' } } }, 'a/b')).toThrow('.first"');
-		expect(() => parseConfig({ sites: { app: { confirm: 'maybe' } } }, 'a/b')).toThrow('"ship.sites.app.confirm"');
-		expect(() => parseConfig({ sites: { app: { deploy: [{ env: { 'A-B': 'x' }, run: 'x' }] } } }, 'a/b')).toThrow(
-			'invalid variable name',
-		);
 	});
 
-	it('reads sites and overrides', () => {
-		const config = parseConfig({
-			changelog: { maxBullets: 3 },
-			notify: { slack: { channel: '#ship', token: 'op://Acme/Slack/TOKEN' } },
-			repository: 'acme/other',
-			skills: { folders: ['.cursor/skills'] },
-			watch: { migrations: 'prisma/migrations/*/migration.sql' },
-			sites: { app: { announce: true, name: 'acme.app' }, demo: { deploy: 'npm run deploy -- demo' } },
-		});
+	it('reads overrides', () => {
+		const config = parseConfig(
+			{
+				changelog: { maxBullets: 3 },
+				notify: { slack: { channel: '#ship', token: 'op://Acme/Slack/TOKEN' } },
+				screenshots: { waitUntilHidden: '.skeleton' },
+				skills: { folders: ['.cursor/skills'] },
+				watch: { migrations: 'prisma/migrations/*/migration.sql' },
+			},
+			'acme/other',
+		);
 		expect(config.changelog.maxBullets).toBe(3);
-		expect(config.repository).toBe('acme/other');
-		expect(config.sites).toStrictEqual({
-			app: {
-				announce: true,
-				checks: [],
-				confirm: 'yes',
-				deploy: [],
-				first: null,
-				name: 'acme.app',
-				rollback: null,
-				verify: [],
-			},
-			demo: {
-				announce: false,
-				checks: [],
-				confirm: 'yes',
-				deploy: [{ env: {}, run: 'npm run deploy -- demo' }],
-				first: null,
-				name: 'demo',
-				rollback: null,
-				verify: [],
-			},
-		});
+		expect(config.screenshots.waitUntilHidden).toBe('.skeleton');
 		expect(config.notify.slack).toStrictEqual({ channel: '#ship', token: 'op://Acme/Slack/TOKEN' });
 		expect(config.skills.folders).toStrictEqual(['.cursor/skills']);
 		expect(config.watch).toStrictEqual({ migrations: 'prisma/migrations/*/migration.sql' });
@@ -96,19 +82,32 @@ describe('parseConfig', () => {
 
 	it('refuses what it cannot use', () => {
 		expect(() => parseConfig([])).toThrow('owvy.config.ts: "ship" must be an object.');
-		expect(() => parseConfig({})).toThrow(/"ship.repository" must be "owner\/name"/);
 		expect(() => parseConfig({ media: { maxFiles: 0 } }, 'a/b')).toThrow(
 			/"ship.media.maxFiles" must be a whole number/,
 		);
 		expect(() => parseConfig({ notify: { slack: { token: 'xoxb-secret' } } }, 'a/b')).toThrow(
 			'"ship.notify.slack.token" must start with op://, env:, cmd:.',
 		);
-		expect(() => parseConfig({ sites: { app: { announce: true } } }, 'a/b')).toThrow(
-			'"ship.sites.app.announce" needs "ship.notify.slack".',
+		expect(() => parseConfig({ environments: { app: { notify: true } } }, 'a/b')).toThrow(
+			'"ship.environments.app.notify" needs "ship.notify.slack".',
 		);
-		expect(() => parseConfig({ slack: {} }, 'a/b')).toThrow(/"ship.slack" is now "ship.notify.slack"/);
 		expect(() => parseConfig({ skills: { folders: [''] } }, 'a/b')).toThrow(/must be a list of folders/);
-		expect(() => parseConfig({ sites: { 'a b': {} } }, 'a/b')).toThrow(/ship.sites "a b" may only use/);
+		expect(() => parseConfig({ environments: { 'a b': {} } }, 'a/b')).toThrow(/ship.environments "a b" may only use/);
+		expect(() => parseConfig({ environments: { app: { dependsOn: ['app'] } } }, 'a/b')).toThrow(
+			'"ship.environments.app.dependsOn" names "app"',
+		);
+		expect(() =>
+			parseConfig({ environments: { a: { dependsOn: ['b'] }, b: { dependsOn: ['c'] }, c: {} } }, 'a/b'),
+		).toThrow('"ship.environments.a.dependsOn" names "b"');
+		expect(() => parseConfig({ environments: { app: { dependsOn: 'demo' } } }, 'a/b')).toThrow(
+			'must be a list of environment keys',
+		);
+		expect(() => parseConfig({ environments: { app: { confirmByTyping: 'yes' } } }, 'a/b')).toThrow(
+			'"ship.environments.app.confirmByTyping" must be true or false.',
+		);
+		expect(() =>
+			parseConfig({ environments: { app: { deploy: [{ env: { 'A-B': 'x' }, run: 'x' }] } } }, 'a/b'),
+		).toThrow('invalid variable name');
 	});
 });
 
@@ -120,10 +119,10 @@ describe('repositoryFromRemote', () => {
 	});
 });
 
-describe('findSite', () => {
-	it('names the sites there are when one is unknown', () => {
-		const config = parseConfig({ sites: { app: {}, demo: {} } }, 'a/b');
-		expect(findSite(config, 'app').name).toBe('app');
-		expect(() => findSite(config, 'prod')).toThrow('Unknown site "prod". Use app or demo.');
+describe('findEnvironment', () => {
+	it('names the environments there are when one is unknown', () => {
+		const config = parseConfig({ environments: { demo: {}, production: {} } }, 'a/b');
+		expect(findEnvironment(config, 'demo').name).toBe('demo');
+		expect(() => findEnvironment(config, 'prod')).toThrow('Unknown environment "prod". Use demo or production.');
 	});
 });

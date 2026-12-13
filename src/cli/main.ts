@@ -15,13 +15,13 @@ Usage:
   owvy-ship skills [--check] [--force]             install or update the agent skills (--check: fail when out of date)
   owvy-ship changelog check <pr> [base] [head]     check a pull request's fragment and media
   owvy-ship changelog fold [--dry-run] [<pr>...]   write merged fragments into changelog/HISTORY.md
-  owvy-ship screenshot <pr> <path> [--size desktop|tablet|phone] [--host <name>] [--name <file.png>]
+  owvy-ship screenshot <pr> <path-or-url> [--size desktop|tablet|phone] [--name <file.png>]
                                                    save a release screenshot of the local app
-  owvy-ship pending [site] [--post] [--json]       what merged since the site's last deploy
-  owvy-ship deploy <site> [--yes]                  run the site's deploy command, record it, post it
-  owvy-ship record <site> [commit]                 tag a deploy as deploy/<site>/<time> and push it
-  owvy-ship announce <site> [--yes]                post what the last deploy shipped to Slack
-  owvy-ship announce-failure <site> --reason <text> [--failed-at <site>] [--commit <ref>]
+  owvy-ship pending [env] [--post] [--json]        what merged since the environment's last deploy
+  owvy-ship deploy <env> [--yes | --confirm <env>] check, deploy, record, verify and post an environment
+  owvy-ship record <env> [commit]                  tag a deploy as deploy/<env>/<time> and push it
+  owvy-ship announce <env> [--yes]                 post what the last deploy shipped to Slack
+  owvy-ship announce-failure <env> --reason <text> [--failed-at <env>] [--commit <ref>]
 
 Settings are read from the ship section of owvy.config.ts in the current directory.`;
 

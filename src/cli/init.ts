@@ -5,7 +5,7 @@ import path from 'node:path';
 import type { Context } from './context.js';
 
 import { emptyHistory, historyPath } from '../changelog.js';
-import { configFileName, defaultSkillFolders, readOrEmpty, repositoryFromRemote } from '../config.js';
+import { configFileName, defaultSkillFolders } from '../config.js';
 import { installSkills } from './skills.js';
 
 async function writeNew(context: Context, relative: string, content: Buffer | string): Promise<void> {
@@ -21,19 +21,17 @@ async function writeNew(context: Context, relative: string, content: Buffer | st
 }
 
 /** A starting `owvy.config.ts`. */
-function configTemplate(repository: string): string {
-	return `import { defineConfig } from '@owvy/ship';
+const configTemplate = `import { defineConfig } from '@owvy/ship';
 
 export default defineConfig({
 	ship: {
-		repository: '${repository}',
-		sites: {
+		environments: {
 			production: {
 				name: 'example.com',
-				checks: ['npm test'], // must pass before anything changes
-				deploy: ['npm run deploy'], // commands that ship it, in order
-				verify: [], // commands that check the live site
-				announce: true,
+				beforeDeploy: ['npm test'],
+				deploy: ['npm run deploy'],
+				afterDeploy: [],
+				notify: true,
 			},
 		},
 		notify: {
@@ -43,7 +41,6 @@ export default defineConfig({
 	},
 });
 `;
-}
 
 /**
  * `init`: adds owvy.config.ts, the changelog folder and the agent skills
@@ -51,9 +48,7 @@ export default defineConfig({
  */
 export async function init(context: Context): Promise<void> {
 	context.print('Setting up @owvy/ship:');
-	const origin = await readOrEmpty(async () => context.git('remote', 'get-url', 'origin'));
-	const repository = repositoryFromRemote(origin) ?? 'owner/name';
-	await writeNew(context, configFileName, configTemplate(repository));
+	await writeNew(context, configFileName, configTemplate);
 	await writeNew(context, historyPath('changelog'), emptyHistory());
 	await writeNew(context, 'changelog/pending/.gitkeep', '');
 	await writeNew(context, 'changelog/README.md', await readFile(path.join(context.packageRoot, 'templates/README.md')));
@@ -70,7 +65,7 @@ export async function init(context: Context): Promise<void> {
 	context.print(
 		[
 			'',
-			`Next: name your sites and their deploy commands in ${configFileName}, then add`,
+			`Next: name your environments and their deploy commands in ${configFileName}, then add`,
 			'the changelog workflow to CI (see the @owvy/ship README).',
 		].join('\n'),
 	);

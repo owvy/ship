@@ -13,21 +13,19 @@ import {
 	section,
 	text,
 } from './config-values.js';
-import { readSites, type Site, type SiteOptions } from './sites.js';
+import { type Environment, type EnvironmentOptions, readEnvironments } from './environments.js';
 
 export { configFileName } from './config-values.js';
-export type { Site, SiteOptions, Step, StepOption } from './sites.js';
+export type { Environment, EnvironmentOptions, Step, StepOption } from './environments.js';
 
 /** Where `owvy-ship screenshot` opens pages. */
 export interface ScreenshotSettings {
-	/** Base URL of the app running locally. */
+	/** Where the app runs locally; a page path is opened from here. */
 	readonly baseUrl: string;
-	/** Chromium to use instead of Playwright's own, or null. */
-	readonly chromiumPath: string | null;
-	/** Other base URLs by name, for apps with several hosts (`--host staff`). */
-	readonly hosts: Readonly<Record<string, string>>;
-	/** A CSS selector for loading placeholders; the shot waits until none is left. */
-	readonly loadingSelector: string | null;
+	/** A Chromium to use instead of Playwright's own, or null. */
+	readonly browserPath: string | null;
+	/** A CSS selector for loading placeholders: the shot waits until none is on the page. */
+	readonly waitUntilHidden: string | null;
 }
 
 /** The `ship` settings of `owvy.config.ts`, with defaults filled in. */
@@ -52,10 +50,10 @@ export interface ShipConfig {
 		readonly maxBullets: number;
 		readonly maxHeadlineLength: number;
 	};
-	/** `owner/name` on GitHub. */
+	readonly environments: Readonly<Record<string, Environment>>;
+	/** `owner/name` on GitHub, read from the `origin` remote. */
 	readonly repository: string;
 	readonly screenshots: ScreenshotSettings;
-	readonly sites: Readonly<Record<string, Site>>;
 	/** Where the agent skills are installed, relative to the repository. */
 	readonly skills: { readonly folders: readonly string[] };
 	/**
@@ -80,14 +78,12 @@ export interface SlackSettings {
 /** What you may set under `ship` in `owvy.config.ts`; everything is optional. */
 export interface ShipOptions {
 	readonly changelog?: Partial<ShipConfig['changelog']>;
+	readonly environments?: Readonly<Record<string, EnvironmentOptions>>;
 	readonly mainBranch?: string;
 	readonly media?: Partial<ShipConfig['media']>;
 	readonly notify?: { readonly slack?: Partial<SlackSettings> };
 	readonly releaseNote?: Partial<ShipConfig['releaseNote']>;
-	/** `owner/name` on GitHub; read from the `origin` remote when left out. */
-	readonly repository?: string;
 	readonly screenshots?: Partial<ScreenshotSettings>;
-	readonly sites?: Readonly<Record<string, SiteOptions>>;
 	readonly skills?: { readonly folders?: readonly string[] };
 	readonly watch?: Readonly<Record<string, string>>;
 }
@@ -121,17 +117,10 @@ export const defaultSkillFolders: readonly string[] = ['.claude/skills', '.agent
 
 function readScreenshots(source: Json): ScreenshotSettings {
 	const screenshots = section(source, 'screenshots');
-	const hosts: Record<string, string> = {};
-	const entries = Object.entries(section(screenshots, 'hosts'));
-	for (const [name, value] of entries) {
-		hosts[name] = text({ value }, 'value', `screenshots.hosts.${name}`, '');
-	}
-
 	return {
 		baseUrl: text(screenshots, 'baseUrl', 'screenshots.baseUrl', 'http://localhost:3000'),
-		chromiumPath: optionalText(screenshots, 'chromiumPath', 'screenshots.chromiumPath'),
-		hosts,
-		loadingSelector: optionalText(screenshots, 'loadingSelector', 'screenshots.loadingSelector'),
+		browserPath: optionalText(screenshots, 'browserPath', 'screenshots.browserPath'),
+		waitUntilHidden: optionalText(screenshots, 'waitUntilHidden', 'screenshots.waitUntilHidden'),
 	};
 }
 
@@ -171,10 +160,10 @@ function readFolders(source: Json): string[] {
 
 /**
  * Checks the `ship` section of `owvy.config.ts` and fills in its defaults.
- * `repository` is used when the section names none (`loadConfig` reads it
- * from git).
+ * `repository` is `owner/name` on GitHub (`loadConfig` reads it from git),
+ * or null when it is unknown.
  */
-export function parseConfig(source: unknown, repository = '-'): ShipConfig {
+export function parseConfig(source: unknown, repository: string | null = null): ShipConfig {
 	if (!isObject(source)) {
 		throw new ConfigError(`${configFileName}: "ship" must be an object.`);
 	}
@@ -188,19 +177,15 @@ export function parseConfig(source: unknown, repository = '-'): ShipConfig {
 		);
 	}
 
-	const named = text(source, 'repository', 'repository', repository);
-	if (!/^[\w.-]+\/[\w.-]+$/.test(named)) {
-		throw new ConfigError(`${configFileName}: "ship.repository" must be "owner/name" on GitHub (found "${named}").`);
-	}
-
-	const sites = readSites(source);
+	const environments = readEnvironments(source);
 	const slack = readSlack(source);
-	const silent = Object.entries(sites).find(([, site]) => site.announce);
+	const silent = Object.entries(environments).find(([, environment]) => environment.notify);
 	if (slack === null && silent !== undefined) {
-		throw new ConfigError(`${configFileName}: "ship.sites.${silent[0]}.announce" needs "ship.notify.slack".`);
+		throw new ConfigError(`${configFileName}: "ship.environments.${silent[0]}.notify" needs "ship.notify.slack".`);
 	}
 
 	return {
+		environments,
 		changelog: {
 			directory: text(changelog, 'directory', 'changelog.directory', defaults.changelog.directory),
 			maxBullets: count(changelog, 'maxBullets', 'changelog.maxBullets', defaults.changelog.maxBullets),
@@ -227,9 +212,8 @@ export function parseConfig(source: unknown, repository = '-'): ShipConfig {
 				defaults.releaseNote.maxHeadlineLength,
 			),
 		},
-		repository: named,
+		repository: repository ?? 'unknown/repository',
 		screenshots: readScreenshots(source),
-		sites,
 		skills: { folders: readFolders(source) },
 		watch: readWatch(source),
 	};
@@ -244,8 +228,8 @@ export function repositoryFromRemote(url: string): string | null {
 /**
  * Reads the `ship` section of `owvy.config.ts` (or .mts, .js, .mjs) in
  * `rootDirectory`; no file means every default. Node loads `.ts` itself
- * (22.18 or later). `originUrl` reads the `origin` remote, for the
- * repository when the section names none.
+ * (22.18 or later). `originUrl` reads the `origin` remote, for the GitHub
+ * repository; `GITHUB_REPOSITORY` (set in GitHub Actions) is the fallback.
  */
 export async function loadConfig(rootDirectory: string, originUrl: () => Promise<string>): Promise<ShipConfig> {
 	const file = configFileNames.map((name) => path.join(rootDirectory, name)).find((name) => existsSync(name));
@@ -266,13 +250,12 @@ export async function loadConfig(rootDirectory: string, originUrl: () => Promise
 		ship = config['ship'] ?? {};
 	}
 
-	const named = isObject(ship) ? ship['repository'] : undefined;
-	const repository = named === undefined ? repositoryFromRemote(await readOrEmpty(originUrl)) : null;
-	return parseConfig(ship, repository ?? undefined);
+	const repository = repositoryFromRemote(await readOrEmpty(originUrl)) ?? process.env['GITHUB_REPOSITORY'] ?? null;
+	return parseConfig(ship, repository === '' ? null : repository);
 }
 
 /** What `read` resolves to, or '' when it fails. */
-export async function readOrEmpty(read: () => Promise<string>): Promise<string> {
+async function readOrEmpty(read: () => Promise<string>): Promise<string> {
 	try {
 		return await read();
 	} catch {
@@ -280,18 +263,18 @@ export async function readOrEmpty(read: () => Promise<string>): Promise<string> 
 	}
 }
 
-/** The site called `key`, or an error naming the ones there are. */
-export function findSite(config: ShipConfig, key: string): Site {
-	const site = config.sites[key];
-	if (site !== undefined) {
-		return site;
+/** The environment called `key`, or an error naming the ones there are. */
+export function findEnvironment(config: ShipConfig, key: string): Environment {
+	const environment = config.environments[key];
+	if (environment !== undefined) {
+		return environment;
 	}
 
-	const known = Object.keys(config.sites);
+	const known = Object.keys(config.environments);
 	throw new ConfigError(
 		known.length === 0
-			? `No sites in ${configFileName}. Add one under ship.sites, such as app: { name: 'example.com', announce: true }.`
-			: `Unknown site "${key}". Use ${known.join(' or ')}.`,
+			? `No environments in ${configFileName}. Add one under ship.environments, such as production: { name: 'example.com', deploy: 'npm run deploy' }.`
+			: `Unknown environment "${key}". Use ${known.join(' or ')}.`,
 	);
 }
 

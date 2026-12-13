@@ -11,31 +11,13 @@ import { parseArguments } from './arguments.js';
 import { CommandError, type Context } from './context.js';
 
 const usageText =
-	'Usage: owvy-ship screenshot <pr-number> <path> [--size desktop|tablet|phone] [--host <name>] [--name <file.png>] [--locale <tag>] [--full-page]';
+	'Usage: owvy-ship screenshot <pr-number> <path-or-url> [--size desktop|tablet|phone] [--name <file.png>] [--locale <tag>] [--full-page]';
 
 interface Shot {
 	readonly fullPage: boolean;
 	readonly locale: string;
 	readonly url: string;
 	readonly viewport: { height: number; width: number };
-}
-
-function baseUrl(config: ShipConfig, host: string | undefined): string {
-	if (host === undefined) {
-		return config.screenshots.baseUrl;
-	}
-
-	const url = config.screenshots.hosts[host];
-	if (url === undefined) {
-		const known = Object.keys(config.screenshots.hosts);
-		throw new CommandError(
-			known.length === 0
-				? `No hosts in owvy.config.ts. Add ship.screenshots.hosts, such as { ${host}: 'http://${host}.localhost:3000' }.`
-				: `Unknown host "${host}". Use ${known.join(' or ')}.`,
-		);
-	}
-
-	return url;
 }
 
 async function take(browser: Browser, config: ShipConfig, shot: Shot, scale: number): Promise<Uint8Array> {
@@ -47,12 +29,12 @@ async function take(browser: Browser, config: ShipConfig, shot: Shot, scale: num
 		);
 	}
 
-	const { loadingSelector } = config.screenshots;
-	if (loadingSelector !== null) {
+	const { waitUntilHidden } = config.screenshots;
+	if (waitUntilHidden !== null) {
 		try {
-			await page.locator(loadingSelector).first().waitFor({ state: 'detached', timeout: 120_000 });
+			await page.locator(waitUntilHidden).first().waitFor({ state: 'detached', timeout: 120_000 });
 		} catch {
-			throw new CommandError(`${shot.url} still shows ${loadingSelector} after 2 minutes.`);
+			throw new CommandError(`${shot.url} still shows ${waitUntilHidden} after 2 minutes.`);
 		}
 	}
 
@@ -76,7 +58,7 @@ async function checkRoom(directory: string, name: string, config: ShipConfig): P
  * pixel density when the sharp shot is over the size limit.
  */
 export async function screenshot(context: Context, commandArguments: readonly string[]): Promise<void> {
-	const { flags, positional, values } = parseArguments(commandArguments, ['--size', '--host', '--name', '--locale']);
+	const { flags, positional, values } = parseArguments(commandArguments, ['--size', '--name', '--locale']);
 	const [pullNumber, pagePath] = positional;
 	const size = values.get('--size') ?? 'desktop';
 	if (pullNumber === undefined || pagePath === undefined || !/^\d+$/.test(pullNumber) || !isViewportName(size)) {
@@ -94,10 +76,10 @@ export async function screenshot(context: Context, commandArguments: readonly st
 	const shot = {
 		fullPage: flags.has('--full-page'),
 		locale: values.get('--locale') ?? 'en',
-		url: screenshotUrl(baseUrl(config, values.get('--host')), pagePath),
+		url: screenshotUrl(config.screenshots.baseUrl, pagePath),
 		viewport: viewports[size],
 	};
-	const browser = await context.launchBrowser(context.rootDirectory, config.screenshots.chromiumPath);
+	const browser = await context.launchBrowser(context.rootDirectory, config.screenshots.browserPath);
 	let bytes: Uint8Array;
 	try {
 		bytes = await take(browser, config, shot, 2);

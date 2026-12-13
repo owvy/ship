@@ -74,6 +74,7 @@ function context(): Context & { errors: string[]; output: string[] } {
 }
 
 beforeEach(() => {
+	process.env['GITHUB_REPOSITORY'] = 'acme/app';
 	const parent = mkdtempSync(path.join(tmpdir(), 'owvy-ship-'));
 	execFileSync('git', ['init', '--quiet', '--bare', '-b', 'main', path.join(parent, 'origin.git')]);
 	repo.root = path.join(parent, 'app');
@@ -85,7 +86,7 @@ beforeEach(() => {
 		'owvy.config.ts',
 		[
 			'const config: { ship: Record<string, unknown> } = {',
-			"\tship: { repository: 'acme/app', notify: { slack: {} }, sites: { app: { name: 'acme.app', announce: true, deploy: 'echo deploy' }, bad: { deploy: 'fail' }, prod: { first: 'app', confirm: 'type', checks: 'echo check', deploy: { run: 'echo prod', env: { TOKEN: 'env:SHIP_TEST_TOKEN' } }, verify: 'fail verify', rollback: 'vercel rollback' } } },",
+			"\tship: { notify: { slack: {} }, environments: { app: { name: 'acme.app', notify: true, deploy: 'echo deploy' }, bad: { deploy: 'fail' }, prod: { dependsOn: ['app'], confirmByTyping: true, beforeDeploy: 'echo check', deploy: { run: 'echo prod', env: { TOKEN: 'env:SHIP_TEST_TOKEN' } }, afterDeploy: 'fail verify', rollbackHint: 'vercel rollback' } } },",
 			'};',
 			'export default config;',
 			'',
@@ -195,8 +196,6 @@ describe('owvy-ship', () => {
 
 		expect(await main(['screenshot', '7', '/missing'], run)).toBe(1);
 		expect(run.errors.at(-1)).toBe('http://localhost:3000/missing answered 404. Is the app running?');
-		expect(await main(['screenshot', '7', '/x', '--host', 'staff'], run)).toBe(1);
-		expect(run.errors.at(-1)).toContain('No hosts in owvy.config.ts');
 	});
 
 	it('refuses a fourth picture', async () => {
@@ -231,7 +230,7 @@ describe('owvy-ship', () => {
 		expect(sh('tag', '--list', 'deploy/bad/*')).toBe('');
 	});
 
-	it('runs checks, reads secrets and asks before shipping the first site, then verifies', async () => {
+	it('runs beforeDeploy, reads secrets and asks before deploying dependsOn, then afterDeploy', async () => {
 		const run = context();
 		delete process.env['SHIP_TEST_TOKEN'];
 		expect(await main(['deploy', 'prod', '--confirm', 'prod'], run)).toBe(1);
