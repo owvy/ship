@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
@@ -8,7 +8,8 @@ describe('processContext', () => {
 	const root = { path: '' };
 
 	beforeEach(() => {
-		root.path = mkdtempSync(path.join(tmpdir(), 'owvy-ship-context-'));
+		// realpath: on macOS the temp folder is a symlink (/var is /private/var), and the shell's $PWD is the real path.
+		root.path = realpathSync(mkdtempSync(path.join(tmpdir(), 'owvy-ship-context-')));
 	});
 
 	afterEach(() => {
@@ -18,7 +19,10 @@ describe('processContext', () => {
 	it('runs a command at the root with its own variables and returns its exit code', async () => {
 		const context = processContext(root.path, root.path);
 		await expect(
-			context.runCommand('test "$PWD" = "$EXPECTED" && test "$EXTRA" = yes', { EXPECTED: root.path, EXTRA: 'yes' }),
+			context.runCommand('test "$(pwd -P)" = "$EXPECTED" && test "$EXTRA" = yes', {
+				EXPECTED: root.path,
+				EXTRA: 'yes',
+			}),
 		).resolves.toBe(0);
 		await expect(context.runCommand('exit 4')).resolves.toBe(4);
 		await expect(context.runCommand('kill -TERM $$')).resolves.toBe(143);
