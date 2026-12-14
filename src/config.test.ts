@@ -43,6 +43,7 @@ describe('parseConfig', () => {
 		);
 		expect(environments['demo']).toStrictEqual({
 			afterDeploy: [],
+			anyBranch: false,
 			beforeDeploy: [],
 			confirmByTyping: false,
 			dependsOn: [],

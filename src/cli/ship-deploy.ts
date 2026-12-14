@@ -188,7 +188,10 @@ async function dryRun(
 	const { beforeDeploySkipped, chain, key, site } = options;
 	const commands = chainCommands(chain);
 	const vercelIgnore = await vercelIgnoreProblem(context, commands);
-	const problems = [...(await checkoutProblems(context, config)), ...(vercelIgnore === null ? [] : [vercelIgnore])];
+	const problems = [
+		...(await checkoutProblems(context, config, chain)),
+		...(vercelIgnore === null ? [] : [vercelIgnore]),
+	];
 	const slack = site.notify ? config.notify.slack : null;
 	context.print(
 		formatPendingReport(await readSinceLastDeploy(context.git, config, { head: 'HEAD', site: key }), site.name),
@@ -232,7 +235,7 @@ export async function deploy(context: Context, commandArguments: readonly string
 		return;
 	}
 
-	const problems = await checkoutProblems(context, config);
+	const problems = await checkoutProblems(context, config, chain);
 	if (problems.length > 0) {
 		throw new CommandError(problems.join('\n'));
 	}

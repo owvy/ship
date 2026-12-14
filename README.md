@@ -81,6 +81,7 @@ The GitHub repository is read from the `origin` remote (or `GITHUB_REPOSITORY` i
 | `afterDeploy`     | Commands that check the live environment, such as read-only smoke tests. A failure can't undo the deploy.                                       | none                    |
 | `rollbackHint`    | The command shown (never run) when `afterDeploy` fails.                                                                                         | none                    |
 | `confirmByTyping` | Ask the person to type the environment's key instead of answering yes.                                                                          | `false`                 |
+| `anyBranch`       | Deploy from whatever branch is checked out, such as a preview of a pull request. Otherwise `deploy` needs the default branch, matching origin.  | `false`                 |
 | `keys`            | The keys of the place it reads, such as the 1Password item `Live`: `keys: keys.Live` (see Keys).                                                | none                    |
 | `syncKeysTo`      | Where `env sync` copies them, which `deploy` does by itself before the `deploy` commands, such as `vercel({ ... })`.                            | none                    |
 | `notify`          | Post each deploy to the channels in `notify`.                                                                                                   | `false`                 |

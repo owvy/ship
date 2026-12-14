@@ -104,7 +104,7 @@ beforeEach(() => {
 		'ship.config.ts',
 		[
 			'const config: Record<string, unknown> = {',
-			"\tnotify: { slack: {} }, warnWhenChanged: ['db/migrations/**', 'vercel.json'], environments: { app: { url: 'https://acme.app', notify: true, deploy: 'echo deploy' }, bad: { deploy: 'fail' }, prod: { dependsOn: ['app'], confirmByTyping: true, beforeDeploy: 'echo check', deploy: { run: 'echo prod', env: { TOKEN: 'env:SHIP_TEST_TOKEN' } }, afterDeploy: 'fail verify', rollbackHint: 'vercel rollback' }, hosted: { beforeDeploy: 'echo long', deploy: 'vercel deploy --prod' }, loud: { notify: true, deploy: 'fail loudly' }, paused: { disabled: 'Neon migration until Friday', deploy: 'echo paused' }, after: { dependsOn: ['paused'], deploy: 'echo after' } },",
+			"\tnotify: { slack: {} }, warnWhenChanged: ['db/migrations/**', 'vercel.json'], environments: { app: { url: 'https://acme.app', notify: true, deploy: 'echo deploy' }, bad: { deploy: 'fail' }, prod: { dependsOn: ['app'], confirmByTyping: true, beforeDeploy: 'echo check', deploy: { run: 'echo prod', env: { TOKEN: 'env:SHIP_TEST_TOKEN' } }, afterDeploy: 'fail verify', rollbackHint: 'vercel rollback' }, hosted: { beforeDeploy: 'echo long', deploy: 'vercel deploy --prod' }, loud: { notify: true, deploy: 'fail loudly' }, paused: { disabled: 'Neon migration until Friday', deploy: 'echo paused' }, after: { dependsOn: ['paused'], deploy: 'echo after' }, preview: { anyBranch: true, deploy: 'echo preview' }, late: { dependsOn: ['preview'], deploy: 'echo late' } },",
 			'};',
 			'export default config;',
 			'',
@@ -385,6 +385,29 @@ describe('owvy-ship', () => {
 		expect(await main(['deploy', 'bad', '--yes'], run)).toBe(1);
 		expect(run.errors.at(-1)).toContain('`fail` exited with 3.');
 		expect(sh('tag', '--list', 'deploy/bad/*')).toBe('');
+	});
+
+	it('deploys an anyBranch environment from another branch, and nothing that depends on main', async () => {
+		const run = context();
+		sh('switch', '--quiet', '-c', 'try-it');
+		write('page.txt', 'new');
+		commit('Try a page');
+
+		expect(await main(['deploy', 'app', '--yes'], run)).toBe(1);
+		expect(run.errors.at(-1)).toBe("Switch to main first.\nmain doesn't match origin/main: pull or push first.");
+		expect(await main(['deploy', 'late', '--yes'], run)).toBe(1);
+		expect(run.errors.at(-1)).toContain('Switch to main first.');
+
+		write('dirty.txt', 'x');
+		expect(await main(['deploy', 'preview', '--yes'], run)).toBe(1);
+		expect(run.errors.at(-1)).toBe('Commit or stash your changes first.');
+		rmSync(path.join(repo.root, 'dirty.txt'));
+
+		expect(await main(['deploy', 'preview', '--dry-run'], run)).toBe(0);
+		expect(run.output.at(-1)).not.toContain('It would stop at once');
+		expect(await main(['deploy', 'preview', '--yes'], run)).toBe(0);
+		expect(commands).toStrictEqual(['echo preview']);
+		expect(sh('tag', '--list', 'deploy/preview/*')).toBe('deploy/preview/2026-12-13-102030');
 	});
 
 	it('reads secrets and asks before the long checks, then deploys dependsOn and verifies', async () => {

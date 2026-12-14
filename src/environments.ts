@@ -47,6 +47,11 @@ export interface EnvironmentKeys {
 export interface Environment {
 	/** Commands that check the live environment after the deploy, such as read-only smoke tests. */
 	readonly afterDeploy: readonly Step[];
+	/**
+	 * Whether it deploys from any branch, such as a preview of a pull request.
+	 * Otherwise `deploy` needs the default branch, matching origin.
+	 */
+	readonly anyBranch: boolean;
 	/** Commands that must pass before anything changes, such as the full test suite. Run after the question. */
 	readonly beforeDeploy: readonly Step[];
 	/** Whether the person must type the environment's key to go on, instead of answering yes. */
@@ -77,6 +82,8 @@ export interface Environment {
 /** An environment as written in `ship.config.ts`; every key is optional. */
 export interface EnvironmentOptions {
 	readonly afterDeploy?: StepOption | readonly StepOption[];
+	/** `true` to deploy from whatever branch is checked out, such as a preview. Production should leave it out. */
+	readonly anyBranch?: boolean;
 	readonly beforeDeploy?: StepOption | readonly StepOption[];
 	readonly confirmByTyping?: boolean;
 	readonly dependsOn?: readonly string[];
@@ -190,6 +197,7 @@ function plugin<Plugin>(guard: (value: unknown) => value is Plugin, example: str
 const environment = options(
 	{
 		afterDeploy: steps,
+		anyBranch: flag(),
 		beforeDeploy: steps,
 		confirmByTyping: flag(),
 		dependsOn: textList('environment keys'),

@@ -11,20 +11,30 @@ import { type PreparedEnvironment, prepareForDeploy } from './env.js';
 /** The exit code a shell gives when it can't find the program. */
 const commandNotFound = 127;
 
-/** Why the checkout can't be deployed: it must be a clean main branch that matches origin. */
-export async function checkoutProblems(context: Context, config: ShipConfig): Promise<string[]> {
-	const main = config.defaultBranch;
-	await context.git('fetch', '--quiet', 'origin', main);
+/**
+ * Why the checkout can't be deployed: it must be clean and, unless every
+ * environment of `chain` has `anyBranch`, the default branch matching origin.
+ */
+export async function checkoutProblems(
+	context: Context,
+	config: ShipConfig,
+	chain: readonly (readonly [string, Environment])[],
+): Promise<string[]> {
 	const problems: string[] = [];
-	if ((await context.git('rev-parse', '--abbrev-ref', 'HEAD')) !== main) {
-		problems.push(`Switch to ${main} first.`);
+	const onMain = chain.some(([, each]) => !each.anyBranch);
+	const main = config.defaultBranch;
+	if (onMain) {
+		await context.git('fetch', '--quiet', 'origin', main);
+		if ((await context.git('rev-parse', '--abbrev-ref', 'HEAD')) !== main) {
+			problems.push(`Switch to ${main} first.`);
+		}
 	}
 
 	if ((await context.git('status', '--porcelain')) !== '') {
 		problems.push('Commit or stash your changes first.');
 	}
 
-	if ((await context.git('rev-parse', 'HEAD')) !== (await context.git('rev-parse', `origin/${main}`))) {
+	if (onMain && (await context.git('rev-parse', 'HEAD')) !== (await context.git('rev-parse', `origin/${main}`))) {
 		problems.push(`${main} doesn't match origin/${main}: pull or push first.`);
 	}
 
