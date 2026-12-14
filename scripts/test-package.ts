@@ -4,7 +4,7 @@
 // `npm run build`; it needs the npm registry for the package's dependencies.
 
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
@@ -36,16 +36,11 @@ function check(condition: boolean, what: string): void {
 }
 
 try {
-	// `prepare` may print a build log before the JSON.
-	const packOutput = run('npm', ['pack', '--json', '--pack-destination', work], packageRoot);
-	const jsonStart = packOutput.search(/^\[/mu);
-	if (jsonStart === -1) {
-		throw new Error(`Package test failed: npm pack printed no JSON. It printed:\n${packOutput}`);
-	}
-
-	const packed: unknown = JSON.parse(packOutput.slice(jsonStart));
-	const first: unknown = Array.isArray(packed) ? packed[0] : undefined;
-	const tarball = typeof first === 'object' && first !== null && 'filename' in first ? first.filename : undefined;
+	// The tarball is found on disk, not in npm pack's --json output, whose shape
+	// differs between npm versions (a list in npm 10, an object by name in later ones).
+	run('npm', ['pack', '--pack-destination', work], packageRoot);
+	const tarballs = readdirSync(work).filter((name) => name.endsWith('.tgz'));
+	const tarball = tarballs.length === 1 ? tarballs[0] : undefined;
 	check(typeof tarball === 'string', 'npm pack made a tarball');
 
 	run('git', ['init', '--quiet', '--bare', '-b', 'main', path.join(work, 'origin.git')], work);
