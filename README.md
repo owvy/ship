@@ -201,7 +201,7 @@ export default defineConfig({
     environments: {
       preview: {
         keys,
-        syncKeysTo: vercel({ environment: 'preview', readable: ['NEXT_PUBLIC_*'] }),
+        syncKeysTo: vercel({ environment: 'preview' }),
         deploy: [
           { run: 'npx drizzle-kit migrate', env: { DATABASE_URL: keys.DATABASE_URL_UNPOOLED } },
           'vercel deploy',
@@ -209,7 +209,7 @@ export default defineConfig({
       },
       production: {
         keys,
-        syncKeysTo: vercel({ environment: 'production', readable: ['NEXT_PUBLIC_*'] }),
+        syncKeysTo: vercel({ environment: 'production' }),
         deploy: [
           { run: 'npx drizzle-kit migrate', env: { DATABASE_URL: keys.DATABASE_URL_UNPOOLED } },
           'vercel deploy --prod',
@@ -239,11 +239,11 @@ The keys list is the truth: `sync` only creates and updates, never deletes. It l
 
 ### Built-in plugins
 
-| Plugin                                                | What it does                                                                                                                                                                                                                                                                                                                                                                        |
-| ----------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `onePasswordKeys({ vault, items }, keys)`             | Reads each environment's item with the `op` CLI (signed in, or `OP_SERVICE_ACCOUNT_TOKEN`): a key is the field with its name. Never writes to 1Password.                                                                                                                                                                                                                            |
-| `envFileKeys({ files }, keys)`                        | Reads `.env` files, such as `files: { local: ['.env', '.env.local'], shared: ['.env'] }`; a later file wins.                                                                                                                                                                                                                                                                        |
-| `vercel({ environment, readable?, ignore?, token? })` | Writes to one Vercel environment of the project `vercel link` saved (or `VERCEL_PROJECT_ID`), as you are signed in with `vercel login` (or `VERCEL_TOKEN`, or `token: 'op://…'`). Keys are stored as sensitive (nobody can read them back) except those `readable` names, such as `'NEXT_PUBLIC_*'`. In Vercel's development environment every key is readable, as Vercel requires. |
+| Plugin                                                | What it does                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| ----------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `onePasswordKeys({ vault, items }, keys)`             | Reads each environment's item with the `op` CLI (signed in, or `OP_SERVICE_ACCOUNT_TOKEN`): a key is the field with its name. Never writes to 1Password.                                                                                                                                                                                                                                                                                  |
+| `envFileKeys({ files }, keys)`                        | Reads `.env` files, such as `files: { local: ['.env', '.env.local'], shared: ['.env'] }`; a later file wins.                                                                                                                                                                                                                                                                                                                              |
+| `vercel({ environment, readable?, ignore?, token? })` | Writes to one Vercel environment of the project `vercel link` saved (or `VERCEL_PROJECT_ID`), as you are signed in with `vercel login` (or `VERCEL_TOKEN`, or `token: 'op://…'`). Keys are stored as sensitive (nobody can read them back; 1Password still has them), except `NEXT_PUBLIC_*`, which the browser gets anyway; `readable` changes that list. In Vercel's development environment every key is readable, as Vercel requires. |
 
 Another vault or host needs nothing from this package: `makeKeys` turns a `KeySource` (a name, the keys, and how to read one environment's values) into the object apps use, and a host is a plain `EnvTarget` object:
 

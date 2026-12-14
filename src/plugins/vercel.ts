@@ -16,9 +16,10 @@ export interface VercelOptions {
 	/** Default: `VERCEL_PROJECT_ID`, else the project `vercel link` saved in `.vercel/`. */
 	readonly projectId?: string;
 	/**
-	 * Keys whose value stays readable in Vercel's dashboard, such as public
-	 * keys: names, or a prefix ending in `*` (`'NEXT_PUBLIC_*'`). Every other
-	 * key is stored as sensitive, which nobody can read back.
+	 * Keys whose value stays readable in Vercel's dashboard: names, or a
+	 * prefix ending in `*`. Default `['NEXT_PUBLIC_*']`, the keys Next.js puts
+	 * in the browser anyway. Every other key is stored as sensitive, which
+	 * nobody can read back (1Password still has it).
 	 */
 	readonly readable?: readonly string[];
 	/** Default: `VERCEL_ORG_ID`, else the one `vercel link` saved. */
@@ -179,10 +180,13 @@ async function readProject(options: VercelOptions, rootDirectory: string): Promi
 const matches = (key: string, patterns: readonly string[]): boolean =>
 	patterns.some((pattern) => (pattern.endsWith('*') ? key.startsWith(pattern.slice(0, -1)) : key === pattern));
 
+/** The keys that stay readable when `readable` is left out: they end up in the browser anyway. */
+const publicKeys = ['NEXT_PUBLIC_*'];
+
 /**
  * Writes an environment's keys to one Vercel environment of a project with
  * the REST API, as `sensitive` (unreadable afterwards) unless `readable`
- * names them. Vercel's development environment can't hold sensitive values,
+ * names them (by default `NEXT_PUBLIC_*`). Vercel's development environment can't hold sensitive values,
  * so there every key is `encrypted`. A variable shared by several
  * environments or tied to a Git branch is left alone, since changing it
  * would change more than asked. Nothing is ever deleted.
@@ -238,7 +242,9 @@ export function vercel(options: VercelOptions): EnvTarget {
 					key: value.variable.key,
 					target: [target],
 					type:
-						target === 'development' || matches(value.variable.key, options.readable ?? []) ? 'encrypted' : 'sensitive',
+						target === 'development' || matches(value.variable.key, options.readable ?? publicKeys)
+							? 'encrypted'
+							: 'sensitive',
 					value: value.value,
 				})),
 			);

@@ -230,6 +230,15 @@ describe('vercel', () => {
 		]);
 		const preview = vercel({ environment: 'preview', token: 'env:SHIP_VERCEL_TOKEN' });
 		expect((await preview.list(context)).map(({ key }) => key)).toStrictEqual(['B', 'D']);
+		// Without `readable`, only NEXT_PUBLIC_* keys (in the browser anyway) stay readable.
+		await preview.create(context, [
+			{ value: 'pk', variable: variable('NEXT_PUBLIC_KEY') },
+			{ value: 'id', variable: variable('APP_ID') },
+		]);
+		expect(requests.at(-1)?.body).toStrictEqual([
+			{ key: 'NEXT_PUBLIC_KEY', target: ['preview'], type: 'encrypted', value: 'pk' },
+			{ key: 'APP_ID', target: ['preview'], type: 'sensitive', value: 'id' },
+		]);
 		// Vercel's development environment can't hold sensitive values.
 		await vercel({ environment: 'development', token: 'env:SHIP_VERCEL_TOKEN' }).create(context, [
 			{ value: 'd', variable: variable('DEV') },
