@@ -434,7 +434,14 @@ describe('owvy-ship', () => {
 			},
 		};
 		const config = (required: boolean): ShipConfig => {
-			const keys = vaultKeys({ A: {}, B: {}, C: { required: required ? ['app'] : false } }, vault);
+			const keys = vaultKeys(
+				{
+					A: {},
+					B: {},
+					C: { note: 'Turns on C. Set it in the app item.', required: required ? ['app'] : false },
+				},
+				vault,
+			);
 			return parseConfig(
 				{
 					environments: {
@@ -447,9 +454,14 @@ describe('owvy-ship', () => {
 		};
 		const run = { ...context(), loadConfig: async () => config(true) };
 		expect(await main(['env', 'check', 'app'], run)).toBe(1);
-		expect(run.output.join('\n')).toContain('Not in vault/app:\n  C REQUIRED');
+		expect(run.output.join('\n')).toContain(
+			'Missing in vault/app, required (add them before deploying):\n  C: Turns on C.',
+		);
 		expect(await main(['env', 'check', 'local'], run)).toBe(0);
-		expect(run.output.join('\n')).toContain('Not in vault/local:\n  C\n');
+		expect(run.output.join('\n')).toContain(
+			'Not set in vault/local, optional (fine to leave out):\n  C: Turns on C.\n',
+		);
+		expect(run.output.join('\n')).not.toContain('Missing in vault/local');
 		expect(await main(['deploy', 'app', '--yes'], run)).toBe(1);
 		expect(run.errors.at(-1)).toContain('Stopped before anything changed: app is missing required keys in vault/app');
 		expect(await main(['deploy', 'app', '--dry-run'], run)).toBe(0);

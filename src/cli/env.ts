@@ -46,14 +46,33 @@ async function readValues(
 	const missing = variables.filter(({ key }) => (found.get(key) ?? '') === '');
 	printList(
 		context,
-		`Not in ${describe(env)}:`,
-		missing.map(({ key, required }) => (required ? `${key} REQUIRED` : key)),
+		`Missing in ${describe(env)}, required (add them before deploying):`,
+		missing.filter(({ required }) => required).map(withNote),
+	);
+	printList(
+		context,
+		`Not set in ${describe(env)}, optional (fine to leave out):`,
+		missing.filter(({ required }) => !required).map(withNote),
 	);
 	const values = variables.flatMap((variable): EnvValue[] => {
 		const value = found.get(variable.key);
 		return value === undefined || value === '' ? [] : [{ value, variable }];
 	});
 	return { missingRequired: missing.some(({ required }) => required), values, variables };
+}
+
+/** The longest note shown beside a key; the whole note stays in the config. */
+const noteLength = 100;
+
+/** `KEY: the first sentence of its note`, so a list says what each key is for. */
+function withNote({ key, note }: EnvVariable): string {
+	if (note === null) {
+		return key;
+	}
+
+	const sentence = /^.*?[.!?](?=\s|$)/u.exec(note)?.[0] ?? note;
+	const short = sentence.length > noteLength ? `${sentence.slice(0, noteLength - 1).trimEnd()}…` : sentence;
+	return `${key}: ${short}`;
 }
 
 const keys = (entries: readonly { readonly variable: EnvVariable }[]): string[] =>
