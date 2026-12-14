@@ -1,0 +1,16 @@
+# Filename must stay release.yml: it's the trusted publisher configured on npm.
+name: Release
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+  pull-requests: write
+  id-token: write
+  actions: write
+
+jobs:
+  release:
+    uses: owvy/.github/.github/workflows/release.yml@main

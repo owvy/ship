@@ -1,0 +1,278 @@
+import { existsSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+
+import type { EnvTarget, EnvValue, PluginContext, RemoteVariable } from '../env/plugin.js';
+
+import { request } from '../http.js';
+
+/** Which Vercel project and environment. */
+export interface VercelOptions {
+	/** The Vercel environment: `production`, `preview` or `development`. */
+	readonly environment: string;
+	/** Variables Vercel adds itself, which sync doesn't list as unknown. */
+	readonly ignore?: readonly string[];
+	/** Default: `VERCEL_PROJECT_ID`, else the project `vercel link` saved in `.vercel/`. */
+	readonly projectId?: string;
+	/**
+	 * Keys whose value stays readable in Vercel's dashboard: names, or a
+	 * prefix ending in `*`. Default `['NEXT_PUBLIC_*']`, the keys Next.js puts
+	 * in the browser anyway. Every other key is stored as sensitive, which
+	 * nobody can read back (1Password still has it).
+	 */
+	readonly readable?: readonly string[];
+	/** Default: `VERCEL_ORG_ID`, else the one `vercel link` saved. */
+	readonly teamId?: string;
+	/** A secret reference to a Vercel token. Default: `VERCEL_TOKEN`, else your `vercel login`. */
+	readonly token?: string;
+}
+
+/** Where the Vercel CLI keeps its sign-in (auth.json) on each system. */
+function cliDataFolders(): string[] {
+	const home = os.homedir();
+	const dataHome = process.env['XDG_DATA_HOME'];
+	const appData = process.env['APPDATA'];
+	return [
+		...(dataHome === undefined || dataHome === '' ? [] : [path.join(dataHome, 'com.vercel.cli')]),
+		path.join(home, 'Library', 'Application Support', 'com.vercel.cli'),
+		path.join(home, '.local', 'share', 'com.vercel.cli'),
+		...(appData === undefined || appData === '' ? [] : [path.join(appData, 'com.vercel.cli')]),
+		path.join(home, '.vercel'),
+	];
+}
+
+/** The token in one auth.json, or undefined. Its text is never put in an error: it holds the token. */
+async function tokenIn(file: string): Promise<string | undefined> {
+	try {
+		const saved: unknown = JSON.parse(await readFile(file, 'utf8'));
+		return isRecord(saved) ? text(saved['token']) : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+/** The token `vercel login` saved. `vercel whoami` goes first, so a signed-out CLI stops here and an expiring session is renewed. */
+async function cliToken(context: PluginContext): Promise<string> {
+	try {
+		await context.exec('vercel', ['whoami']);
+	} catch (error) {
+		const missing = isRecord(error) && error['code'] === 'ENOENT';
+		throw new Error(
+			missing
+				? 'The Vercel CLI is not installed. Install it (npm install -g vercel) and run `vercel login`, or set VERCEL_TOKEN.'
+				: 'Sign in to Vercel with `vercel login`, or set VERCEL_TOKEN.',
+			{ cause: error },
+		);
+	}
+
+	for (const folder of cliDataFolders()) {
+		const token = await tokenIn(path.join(folder, 'auth.json'));
+		if (token !== undefined) {
+			return token;
+		}
+	}
+
+	throw new Error("Could not find the Vercel CLI's sign-in. Run `vercel login`, or set VERCEL_TOKEN.");
+}
+
+/** The token from `options.token`, else `VERCEL_TOKEN`, else the Vercel CLI's sign-in. */
+async function readToken(context: PluginContext, reference: string | undefined): Promise<string> {
+	if (reference !== undefined) {
+		return context.readSecret(reference);
+	}
+
+	const fromEnv = process.env['VERCEL_TOKEN'];
+	return fromEnv === undefined || fromEnv === '' ? cliToken(context) : fromEnv;
+}
+
+interface Project {
+	readonly projectId: string;
+	readonly teamId: string | null;
+}
+
+interface VercelEnv {
+	readonly gitBranch: string | null;
+	readonly id: string | null;
+	readonly key: string;
+	readonly targets: readonly string[];
+}
+
+type Json = Readonly<Record<string, unknown>>;
+
+const isRecord = (value: unknown): value is Json =>
+	typeof value === 'object' && value !== null && !Array.isArray(value);
+
+const text = (value: unknown): string | undefined => (typeof value === 'string' && value !== '' ? value : undefined);
+
+async function readJson(file: string): Promise<Json> {
+	if (!existsSync(file)) {
+		return {};
+	}
+
+	const parsed: unknown = JSON.parse(await readFile(file, 'utf8'));
+	return isRecord(parsed) ? parsed : {};
+}
+
+/** The variables in a `GET /v10/projects/:id/env` answer. */
+function envsOf(answer: unknown): VercelEnv[] {
+	const list: unknown = isRecord(answer) ? answer['envs'] : undefined;
+	const entries: readonly unknown[] = Array.isArray(list) ? list : [];
+	return entries.filter(isRecord).flatMap((entry): VercelEnv[] => {
+		const key = text(entry['key']);
+		const target: unknown = entry['target'];
+		const targets: readonly unknown[] = Array.isArray(target) ? target : [target];
+		return key === undefined
+			? []
+			: [
+					{
+						gitBranch: text(entry['gitBranch']) ?? null,
+						id: text(entry['id']) ?? null,
+						key,
+						targets: targets.filter((name) => typeof name === 'string'),
+					},
+				];
+	});
+}
+
+/**
+ * Vercel's error code and message, never the raw body: an answer to a
+ * request that carried values must not print them.
+ */
+async function vercelError(response: Response): Promise<string> {
+	try {
+		const answer: unknown = await response.json();
+		const error: unknown = isRecord(answer) ? answer['error'] : undefined;
+		if (isRecord(error)) {
+			return [text(error['code']), text(error['message'])]
+				.filter((part) => part !== undefined)
+				.join(': ')
+				.slice(0, 300);
+		}
+	} catch {
+		// Not JSON: say nothing more than the status.
+	}
+
+	return 'no error details';
+}
+
+const comment = (value: EnvValue): Record<string, string> =>
+	value.variable.note === null ? {} : { comment: value.variable.note.slice(0, 500) };
+
+/** The project from the options, the environment, or what `vercel link` (or `vercel link --repo`) saved. */
+async function readProject(options: VercelOptions, rootDirectory: string): Promise<Project> {
+	const linked = await readJson(path.join(rootDirectory, '.vercel', 'project.json'));
+	const repo = await readJson(path.join(rootDirectory, '.vercel', 'repo.json'));
+	const list: unknown = repo['projects'];
+	const projects: readonly unknown[] = Array.isArray(list) ? list : [];
+	const root = projects.filter(isRecord).find((project) => project['directory'] === '.') ?? {};
+	const projectId =
+		options.projectId ?? text(process.env['VERCEL_PROJECT_ID']) ?? text(linked['projectId']) ?? text(root['id']);
+	if (projectId === undefined) {
+		throw new Error('No Vercel project: run `vercel link`, set VERCEL_PROJECT_ID, or pass projectId to vercel().');
+	}
+
+	const teamId = options.teamId ?? text(process.env['VERCEL_ORG_ID']) ?? text(linked['orgId']) ?? text(root['orgId']);
+	return { projectId, teamId: teamId?.startsWith('team_') === true ? teamId : null };
+}
+
+/** Whether `key` matches one of `patterns`: a name, or a prefix ending in `*`. */
+const matches = (key: string, patterns: readonly string[]): boolean =>
+	patterns.some((pattern) => (pattern.endsWith('*') ? key.startsWith(pattern.slice(0, -1)) : key === pattern));
+
+/** The keys that stay readable when `readable` is left out: they end up in the browser anyway. */
+const publicKeys = ['NEXT_PUBLIC_*'];
+
+/**
+ * Writes an environment's keys to one Vercel environment of a project with
+ * the REST API, as `sensitive` (unreadable afterwards) unless `readable`
+ * names them (by default `NEXT_PUBLIC_*`). Vercel's development environment can't hold sensitive values,
+ * so there every key is `encrypted`. A variable shared by several
+ * environments or tied to a Git branch is left alone, since changing it
+ * would change more than asked. Nothing is ever deleted.
+ */
+export function vercel(options: VercelOptions): EnvTarget {
+	const target = options.environment;
+	// Read once: a deploy lists the variables early and writes them after the long checks, when 1Password may be locked again.
+	let token: Promise<string> | undefined;
+
+	const callVercel = async (
+		context: PluginContext,
+		method: string,
+		suffix: string,
+		body?: unknown,
+	): Promise<unknown> => {
+		const project = await readProject(options, context.rootDirectory);
+		token ??= readToken(context, options.token);
+		const bearer = await token;
+		const version = method === 'PATCH' ? 'v9' : 'v10';
+		const url = new URL(
+			`https://api.vercel.com/${version}/projects/${encodeURIComponent(project.projectId)}/env${suffix}`,
+		);
+		if (project.teamId !== null) {
+			url.searchParams.set('teamId', project.teamId);
+		}
+
+		// A list or a new value is safe to send twice; a create is not (the second would fail as a duplicate).
+		const response = await request(
+			context.fetch,
+			url,
+			{
+				...(body !== undefined && { body: JSON.stringify(body) }),
+				headers: { Authorization: `Bearer ${bearer}`, 'Content-Type': 'application/json' },
+				method,
+			},
+			{ idempotent: method !== 'POST' },
+		);
+		if (!response.ok) {
+			throw new Error(`Vercel ${method} ${url.pathname} answered ${response.status}: ${await vercelError(response)}`);
+		}
+
+		return response.json();
+	};
+
+	return {
+		create: async (context, values) => {
+			await callVercel(
+				context,
+				'POST',
+				'',
+				values.map((value) => ({
+					...comment(value),
+					key: value.variable.key,
+					target: [target],
+					type:
+						target === 'development' || matches(value.variable.key, options.readable ?? publicKeys)
+							? 'encrypted'
+							: 'sensitive',
+					value: value.value,
+				})),
+			);
+		},
+		list: async (context): Promise<RemoteVariable[]> => {
+			return envsOf(await callVercel(context, 'GET', ''))
+				.filter((entry) => entry.targets.includes(target))
+				.map((entry) => {
+					let lockedBecause: string | null = null;
+					if (entry.gitBranch !== null) {
+						lockedBecause = `only for Git branch ${entry.gitBranch}`;
+					} else if (entry.targets.length > 1) {
+						lockedBecause = `shared by ${entry.targets.join(', ')}`;
+					}
+
+					return { id: entry.id, key: entry.key, lockedBecause };
+				});
+		},
+		ignore: options.ignore ?? [],
+		name: 'Vercel',
+		update: async (context, values) => {
+			for (const value of values) {
+				if (value.id === null) {
+					throw new Error(`Vercel gave no id for ${value.variable.key}.`);
+				}
+
+				await callVercel(context, 'PATCH', `/${encodeURIComponent(value.id)}`, { value: value.value });
+			}
+		},
+	};
+}
