@@ -4,6 +4,12 @@ import { groupedKeys, type Keys } from '../env/keys.js';
 
 /** Where an app's keys are in 1Password, and which keys. */
 export interface OnePasswordOptions<Item extends string, Key extends string, SharedKey extends string> {
+	/**
+	 * The 1Password account to read, as `op signin --account` takes it (`my`,
+	 * `acme.1password.com` or an email). Needed when op knows several accounts;
+	 * `OP_ACCOUNT` does the same without a config change.
+	 */
+	readonly account?: string;
 	/** The items an environment can read, such as `['Preview', 'Live']`; an environment picks one: `keys: keys.Live`. */
 	readonly items: readonly Item[];
 	/** The keys each environment reads from its item. A `required` list names items: `['Live']`. */
@@ -18,6 +24,14 @@ export interface OnePasswordOptions<Item extends string, Key extends string, Sha
 
 const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
 	typeof value === 'object' && value !== null && !Array.isArray(value);
+
+/** op's own reason, from the last line it wrote to stderr, without its timestamp: `account is not signed in`. */
+function opReason(error: unknown): string | null {
+	const stderr = isRecord(error) && typeof error['stderr'] === 'string' ? error['stderr'] : '';
+	const line = stderr.trim().split('\n').at(-1)?.trim() ?? '';
+	const reason = line.replace(/^\[ERROR\]\s+\d{4}\/\d\d\/\d\d\s+[\d:]+\s+/u, '').slice(0, 200);
+	return reason === '' ? null : reason;
+}
 
 /** A field label that names an environment variable: `API_KEY`, not `notesPlain` or `password`. */
 const variableName = /^[A-Z_][\dA-Z_]*$/;
@@ -65,11 +79,22 @@ function fieldsOf(json: string): Map<string, string> {
 export function onePasswordKeys<const Item extends string, Key extends string, SharedKey extends string = never>(
 	options: OnePasswordOptions<Item, Key, SharedKey>,
 ): Keys<Key | SharedKey, Item> {
-	const { items, shared, vault } = options;
+	const { account, items, shared, vault } = options;
+	const accountArguments = account === undefined ? [] : ['--account', account];
 	const readItem = async (context: PluginContext, item: string): Promise<Map<string, string>> => {
 		try {
 			return fieldsOf(
-				await context.exec('op', ['item', 'get', item, '--vault', vault, '--format', 'json', '--reveal']),
+				await context.exec('op', [
+					'item',
+					'get',
+					item,
+					'--vault',
+					vault,
+					...accountArguments,
+					'--format',
+					'json',
+					'--reveal',
+				]),
 			);
 		} catch (error) {
 			if (isRecord(error) && error['code'] === 'ENOENT') {
@@ -81,8 +106,11 @@ export function onePasswordKeys<const Item extends string, Key extends string, S
 				);
 			}
 
+			const reason = opReason(error);
+			const because = reason === null ? '' : ` (op: ${reason})`;
+			const where = account === undefined ? `--vault "${vault}"` : `--vault "${vault}" --account ${account}`;
 			throw new Error(
-				`Could not read "${item}" from the 1Password vault "${vault}". Sign in to the op CLI (or set OP_SERVICE_ACCOUNT_TOKEN) and check \`op item list --vault "${vault}"\`.`,
+				`Could not read "${item}" from the 1Password vault "${vault}"${because}. Sign in to the op CLI (or set OP_SERVICE_ACCOUNT_TOKEN; with several accounts, set account or OP_ACCOUNT) and check \`op item list ${where}\`.`,
 				{ cause: error },
 			);
 		}

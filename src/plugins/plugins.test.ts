@@ -123,6 +123,34 @@ describe('onePasswordKeys', () => {
 		await expect(sourceOf(oneKey()).read(context, 'Live')).rejects.toThrow('Sign in to the op CLI');
 	});
 
+	it("reads from the account it names and gives op's own reason when it fails", async () => {
+		const calls: string[][] = [];
+		const context = pluginContext({
+			exec: async (_command, commandArguments) => {
+				calls.push([...commandArguments]);
+				throw Object.assign(new Error('Command failed'), {
+					stderr: '[ERROR] 2026/12/14 20:10:23 multiple accounts found, use --account\n',
+				});
+			},
+		});
+		const keys = onePasswordKeys({ account: 'my', items, keys: { A: {} }, vault: 'Acme' });
+		await expect(sourceOf(keys).read(context, 'Live')).rejects.toThrow(
+			'Could not read "Live" from the 1Password vault "Acme" (op: multiple accounts found, use --account). Sign in to the op CLI (or set OP_SERVICE_ACCOUNT_TOKEN; with several accounts, set account or OP_ACCOUNT) and check `op item list --vault "Acme" --account my`.',
+		);
+		expect(calls[0]).toStrictEqual([
+			'item',
+			'get',
+			'Live',
+			'--vault',
+			'Acme',
+			'--account',
+			'my',
+			'--format',
+			'json',
+			'--reveal',
+		]);
+	});
+
 	it('says how to install op when it is missing', async () => {
 		const context = pluginContext({
 			exec: async () => {
