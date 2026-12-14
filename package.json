@@ -1,7 +1,7 @@
 {
   "name": "@owvy/ship",
   "description": "Release kit for apps: changelog fragments, release media, deploy tags and Slack release posts",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "license": "MIT",
   "author": "owvy (https://github.com/owvy)",
   "repository": {
