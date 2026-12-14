@@ -5,8 +5,8 @@ import type { EnvTarget, EnvVariable, KeyOptions, KeySource } from './plugin.js'
 import { configProblem, flag, namedRecord, optionalText, options, parseWith, text } from '../config-values.js';
 
 // Symbol.for, not Symbol: the app's owvy.config.ts may load another copy of this package.
-const sourceMark = Symbol.for('@owvy/ship/keys');
-const referenceMark = Symbol.for('@owvy/ship/key-reference');
+const sourceMark: unique symbol = Symbol.for('@owvy/ship/keys');
+const referenceMark: unique symbol = Symbol.for('@owvy/ship/key-reference');
 
 /** A key's value for one step, such as `{ DATABASE_URL: keys.DATABASE_URL_UNPOOLED }`; read for the step's environment. */
 export interface KeyReference {
