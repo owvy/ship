@@ -57,7 +57,12 @@ function deploySection(name: string, each: Environment): string[] {
 	const sync =
 		each.keys === null || each.syncKeysTo === null
 			? []
-			: [{ env: {}, run: `write its keys from ${each.keys.source.describe(name)} to ${each.syncKeysTo.name}` }];
+			: [
+					{
+						env: {},
+						run: `write its keys from ${each.keys.source.describe(each.keys.place)} to ${each.syncKeysTo.name}`,
+					},
+				];
 	return [
 		`Deploy ${each.name}:`,
 		...numbered([...sync, ...each.deploy]),

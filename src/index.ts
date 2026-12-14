@@ -45,9 +45,13 @@ export {
 } from './deploy-tags.js';
 export {
 	type CheckedKey,
+	groupedKeys,
+	type GroupedSource,
+	isKeyPlace,
 	isKeyReference,
 	isKeys,
 	isTarget,
+	type KeyPlace,
 	type KeyReference,
 	type Keys,
 	makeKeys,

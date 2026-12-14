@@ -1,15 +1,18 @@
 import type { KeyOptions, PluginContext } from '../env/plugin.js';
 
-import { type Keys, makeKeys } from '../env/keys.js';
+import { groupedKeys, type Keys } from '../env/keys.js';
 
-/** Where the keys are in 1Password. */
-export interface OnePasswordOptions {
-	/**
-	 * The item of each environment, by its key in `ship.environments`, such
-	 * as `{ preview: 'Preview', production: 'Live' }`, and `shared`: the
-	 * item that keys with `shared: true` come from, such as `'Global'`.
-	 */
-	readonly items: Readonly<Record<string, string>>;
+/** Where an app's keys are in 1Password, and which keys. */
+export interface OnePasswordOptions<Item extends string, Key extends string, SharedKey extends string> {
+	/** The items an environment can read, such as `['Preview', 'Live']`; an environment picks one: `keys: keys.Live`. */
+	readonly items: readonly Item[];
+	/** The keys each environment reads from its item. A `required` list names items: `['Live']`. */
+	readonly keys: Readonly<Record<Key, KeyOptions<NoInfer<Item>>>>;
+	/** Keys with one value for every environment, read from one item, such as `{ item: 'Global', keys: { ... } }`. */
+	readonly shared?: {
+		readonly item: string;
+		readonly keys: Readonly<Record<SharedKey, KeyOptions<NoInfer<Item>>>>;
+	};
 	readonly vault: string;
 }
 
@@ -45,26 +48,28 @@ function fieldsOf(json: string): Map<string, string> {
 
 /**
  * The keys an app uses, kept in 1Password and read with its CLI (`op`,
- * signed in or with `OP_SERVICE_ACCOUNT_TOKEN`). Each environment reads its
- * own item, a field named like the key; a `shared: true` key reads the
- * `shared` item instead. Only the listed keys are read. Nothing is ever
- * written to 1Password.
+ * signed in or with `OP_SERVICE_ACCOUNT_TOKEN`): a key is the field with
+ * its name. Each environment reads `keys` from the item it picks
+ * (`keys: keys.Live`), and `shared.keys` from the shared item. Only the
+ * listed keys are read. Nothing is ever written to 1Password.
  *
  * ```ts
- * const keys = onePasswordKeys(
- *   { vault: 'Acme', items: { preview: 'Preview', production: 'Live', shared: 'Global' } },
- *   { DATABASE_URL: { note: 'Pooled' }, RESEND_API_KEY: { shared: true } },
- * );
+ * const keys = onePasswordKeys({
+ *   vault: 'Acme',
+ *   items: ['Preview', 'Live'],
+ *   keys: { DATABASE_URL: { note: 'Pooled' }, STRIPE_KEY: { required: ['Live'] } },
+ *   shared: { item: 'Global', keys: { RESEND_API_KEY: {} } },
+ * });
  * ```
  */
-export function onePasswordKeys<Key extends string>(
-	options: OnePasswordOptions,
-	keys: Readonly<Record<Key, KeyOptions>>,
-): Keys<Key> {
+export function onePasswordKeys<const Item extends string, Key extends string, SharedKey extends string = never>(
+	options: OnePasswordOptions<Item, Key, SharedKey>,
+): Keys<Key | SharedKey, Item> {
+	const { items, shared, vault } = options;
 	const readItem = async (context: PluginContext, item: string): Promise<Map<string, string>> => {
 		try {
 			return fieldsOf(
-				await context.exec('op', ['item', 'get', item, '--vault', options.vault, '--format', 'json', '--reveal']),
+				await context.exec('op', ['item', 'get', item, '--vault', vault, '--format', 'json', '--reveal']),
 			);
 		} catch (error) {
 			if (isRecord(error) && error['code'] === 'ENOENT') {
@@ -77,51 +82,23 @@ export function onePasswordKeys<Key extends string>(
 			}
 
 			throw new Error(
-				`Could not read "${item}" from the 1Password vault "${options.vault}". Sign in to the op CLI (or set OP_SERVICE_ACCOUNT_TOKEN) and check \`op item list --vault "${options.vault}"\`.`,
+				`Could not read "${item}" from the 1Password vault "${vault}". Sign in to the op CLI (or set OP_SERVICE_ACCOUNT_TOKEN) and check \`op item list --vault "${vault}"\`.`,
 				{ cause: error },
 			);
 		}
 	};
 
-	const entries = Object.entries<KeyOptions>(keys);
-	const sharedKeys = entries.filter(([, each]) => each.shared === true).map(([key]) => key);
-	const itemOf = (environment: string): string | undefined =>
-		environment === 'shared' ? undefined : options.items[environment];
-	const sharedItem = options.items['shared'];
+	const places: Partial<Record<Item, string>> = {};
+	for (const item of items) {
+		places[item] = item;
+	}
 
-	return makeKeys({
-		describe: (environment) => {
-			const own = `op://${options.vault}/${itemOf(environment) ?? '?'}`;
-			return sharedItem === undefined || sharedKeys.length === 0
-				? own
-				: `${own} (shared: op://${options.vault}/${sharedItem})`;
-		},
-		keys,
+	return groupedKeys({
+		describe: (item: string) => `op://${vault}/${item}`,
+		keys: options.keys,
 		name: '1Password',
-		problem: (environment) => {
-			if (itemOf(environment) === undefined) {
-				return `has no 1Password item. Add it to onePasswordKeys: items: { ${environment}: 'Its item' }`;
-			}
-
-			return sharedItem === undefined && sharedKeys.length > 0
-				? `has shared keys (${sharedKeys.join(', ')}) but no shared item. Add items: { shared: 'Global' } to onePasswordKeys`
-				: null;
-		},
-		read: async (context, environment) => {
-			const own = await readItem(context, itemOf(environment) ?? '');
-			const shared =
-				sharedItem === undefined || sharedKeys.length === 0
-					? new Map<string, string>()
-					: await readItem(context, sharedItem);
-			const values = new Map<string, string>();
-			for (const [key, each] of entries) {
-				const value = (each.shared === true ? shared : own).get(key);
-				if (value !== undefined) {
-					values.set(key, value);
-				}
-			}
-
-			return values;
-		},
+		places,
+		read: readItem,
+		shared: shared === undefined ? null : { keys: shared.keys, where: shared.item },
 	});
 }

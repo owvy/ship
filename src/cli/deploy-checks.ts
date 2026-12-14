@@ -58,7 +58,7 @@ export function envChecks(chain: readonly (readonly [string, Environment])[]): s
 		}
 
 		const sync = each.syncKeysTo === null ? '' : `, and list what changes in ${each.syncKeysTo.name}`;
-		checks.push(`check every required key of ${key} in ${each.keys.source.describe(key)}${sync}`);
+		checks.push(`check every required key of ${key} in ${each.keys.source.describe(each.keys.place)}${sync}`);
 	}
 
 	return checks;

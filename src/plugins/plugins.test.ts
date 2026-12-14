@@ -38,9 +38,10 @@ async function failureOf(promise: Promise<unknown>): Promise<unknown> {
 }
 
 describe('onePasswordKeys', () => {
-	const items = { preview: 'Preview', production: 'Live', shared: 'Global' };
+	const items = ['Preview', 'Live'];
+	const oneKey = (): ReturnType<typeof onePasswordKeys> => onePasswordKeys({ items, keys: { A: {} }, vault: 'Acme' });
 
-	it("reads only the listed keys: each from the environment's item, shared ones from the shared item", async () => {
+	it('reads only the listed keys: each from the item the environment picks, shared ones from the shared item', async () => {
 		const calls: string[][] = [];
 		const fields: Record<string, unknown> = {
 			Global: {
@@ -65,9 +66,18 @@ describe('onePasswordKeys', () => {
 				return JSON.stringify(fields[commandArguments[2] ?? '']);
 			},
 		});
-		const keys = onePasswordKeys({ items, vault: 'Acme' }, { A: {}, B: {}, SHARED: { shared: true } });
+		const keys = onePasswordKeys({
+			items: ['Preview', 'Live'],
+			keys: { A: {}, B: { required: ['Live'] } },
+			shared: { item: 'Global', keys: { SHARED: {} } },
+			vault: 'Acme',
+		});
 		const source = sourceOf(keys);
-		expect([...(await source.read(context, 'production'))]).toStrictEqual([
+		expect(source.places).toStrictEqual(['Preview', 'Live']);
+		expect(keys.Live.place).toBe('Live');
+		expect(keys.A.key).toBe('A');
+		expect(keys.SHARED.key).toBe('SHARED');
+		expect([...(await source.read(context, 'Live'))]).toStrictEqual([
 			['A', 'a'],
 			['SHARED', 's'],
 		]);
@@ -75,14 +85,12 @@ describe('onePasswordKeys', () => {
 			['item', 'get', 'Live', '--vault', 'Acme', '--format', 'json', '--reveal'],
 			['item', 'get', 'Global', '--vault', 'Acme', '--format', 'json', '--reveal'],
 		]);
-		expect(keys.A.key).toBe('A');
-		expect(source.describe('production')).toBe('op://Acme/Live (shared: op://Acme/Global)');
-		expect(sourceOf(onePasswordKeys({ items, vault: 'Acme' }, { A: {} })).describe('preview')).toBe(
-			'op://Acme/Preview',
-		);
+		expect(source.describe('Live')).toBe('op://Acme/Live (shared: op://Acme/Global)');
+		expect(source.problem()).toBeNull();
+		expect(sourceOf(oneKey()).describe('Preview')).toBe('op://Acme/Preview');
 	});
 
-	it('reads no shared item when no key is shared', async () => {
+	it('reads no shared item without shared keys', async () => {
 		const calls: string[] = [];
 		const context = pluginContext({
 			exec: async (_command, commandArguments) => {
@@ -90,22 +98,20 @@ describe('onePasswordKeys', () => {
 				return JSON.stringify({ fields: [{ label: 'A', value: 'a' }] });
 			},
 		});
-		await sourceOf(onePasswordKeys({ items, vault: 'Acme' }, { A: {} })).read(context, 'preview');
+		await sourceOf(oneKey()).read(context, 'Preview');
 		expect(calls).toStrictEqual(['Preview']);
 	});
 
-	it('names an environment without an item, and shared keys without a shared item', () => {
-		const keys = onePasswordKeys({ items: { production: 'Live' }, vault: 'Acme' }, { A: { shared: true } });
-		expect(sourceOf(keys).problem('staging')).toBe(
-			"has no 1Password item. Add it to onePasswordKeys: items: { staging: 'Its item' }",
-		);
-		expect(sourceOf(keys).problem('shared')).toContain('has no 1Password item');
-		expect(sourceOf(keys).problem('production')).toBe(
-			"has shared keys (A) but no shared item. Add items: { shared: 'Global' } to onePasswordKeys",
-		);
-		expect(
-			sourceOf(onePasswordKeys({ items, vault: 'Acme' }, { A: { shared: true } })).problem('production'),
-		).toBeNull();
+	it('names a key listed twice, and an item named like a key', () => {
+		const twice = onePasswordKeys({
+			items: ['Live'],
+			keys: { A: {} },
+			shared: { item: 'Global', keys: { A: {} } },
+			vault: 'Acme',
+		});
+		expect(sourceOf(twice).problem()).toBe('lists A both in keys and in shared.keys. Keep each key in one of them');
+		const clash = onePasswordKeys({ items: ['A'], keys: { A: {} }, vault: 'Acme' });
+		expect(sourceOf(clash).problem()).toBe('has a place and a key both named A. Rename one of them');
 	});
 
 	it('says how to sign in when op fails', async () => {
@@ -114,9 +120,7 @@ describe('onePasswordKeys', () => {
 				throw new Error('not signed in');
 			},
 		});
-		await expect(
-			sourceOf(onePasswordKeys({ items, vault: 'Acme' }, { A: {} })).read(context, 'production'),
-		).rejects.toThrow('Sign in to the op CLI');
+		await expect(sourceOf(oneKey()).read(context, 'Live')).rejects.toThrow('Sign in to the op CLI');
 	});
 
 	it('says how to install op when it is missing', async () => {
@@ -125,15 +129,15 @@ describe('onePasswordKeys', () => {
 				throw Object.assign(new Error('spawn op ENOENT'), { code: 'ENOENT' });
 			},
 		});
-		await expect(
-			sourceOf(onePasswordKeys({ items, vault: 'Acme' }, { A: {} })).read(context, 'production'),
-		).rejects.toThrow('The 1Password CLI (op) is not installed. Install it (brew install 1password-cli) and sign in.');
+		await expect(sourceOf(oneKey()).read(context, 'Live')).rejects.toThrow(
+			'The 1Password CLI (op) is not installed. Install it (brew install 1password-cli) and sign in.',
+		);
 	});
 
 	it('never puts what op printed in an error', async () => {
 		const context = pluginContext({ exec: async () => '{"fields":[{"label":"API_KEY","value":"s3cret"' });
 		const failure = await failureOf(
-			sourceOf(onePasswordKeys({ items, vault: 'Acme' }, { API_KEY: {} })).read(context, 'production'),
+			sourceOf(onePasswordKeys({ items, keys: { API_KEY: {} }, vault: 'Acme' })).read(context, 'Live'),
 		);
 		expect(failure).toBeInstanceOf(Error);
 		expect(JSON.stringify([String(failure), failure instanceof Error ? String(failure.cause) : ''])).not.toContain(
@@ -143,27 +147,29 @@ describe('onePasswordKeys', () => {
 });
 
 describe('envFileKeys', () => {
-	it("reads the environment's files in order, the later one winning, and shared keys from the shared files", async () => {
+	it('reads the files of the set the environment picks, the later one winning, and shared keys from the shared files', async () => {
 		const root = mkdtempSync(path.join(tmpdir(), 'owvy-env-'));
 		writeFileSync(path.join(root, '.env'), 'A=1\nB=2\nEMPTY=\nS=shared\n');
 		writeFileSync(path.join(root, '.env.production'), 'B=3\nS=own\nOTHER=x\n');
 		const context = pluginContext({ rootDirectory: root });
-		const files = { demo: ['.env.demo'], production: ['.env', '.env.production'], shared: ['.env'] };
-		const source = sourceOf(envFileKeys({ files }, { A: {}, B: {}, EMPTY: {}, S: { shared: true } }));
+		const keys = envFileKeys({
+			files: { demo: ['.env.demo'], production: ['.env', '.env.production'] },
+			keys: { A: {}, B: {}, EMPTY: {} },
+			shared: { files: ['.env'], keys: { S: {} } },
+		});
+		const source = sourceOf(keys);
+		expect(keys.production.place).toBe('production');
 		expect([...(await source.read(context, 'production'))]).toStrictEqual([
 			['A', '1'],
 			['B', '3'],
 			['S', 'shared'],
 		]);
 		await expect(source.read(context, 'demo')).rejects.toThrow(".env.demo doesn't exist.");
-		expect(source.describe('production')).toBe('.env, .env.production');
-		expect(source.problem('production')).toBeNull();
-		expect(source.problem('local')).toBe(
-			"has no .env files. Add them to envFileKeys: files: { local: ['.env.local'] }",
-		);
-		expect(sourceOf(envFileKeys({ files: { local: ['.env'] } }, { S: { shared: true } })).problem('local')).toBe(
-			"has shared keys (S) but no shared files. Add files: { shared: ['.env'] } to envFileKeys",
-		);
+		expect(source.describe('production')).toBe('.env, .env.production (shared: .env)');
+		expect(source.describe('nowhere')).toBe('? (shared: .env)');
+		expect([...(await source.read(pluginContext({ rootDirectory: root }), 'nowhere'))]).toStrictEqual([
+			['S', 'shared'],
+		]);
 	});
 });
 

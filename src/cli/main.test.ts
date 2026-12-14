@@ -123,12 +123,16 @@ afterEach(() => {
 	rmSync(path.dirname(repo.root), { force: true, recursive: true });
 });
 
-/** Keys kept in a fake vault: `values` for every environment. */
-function vaultKeys<Key extends string>(keys: Record<Key, KeyOptions>, values: ReadonlyMap<string, string>): Keys<Key> {
+/** Keys kept in a fake vault with the places `app` and `local`: `values` in each. */
+function vaultKeys<Key extends string>(
+	keys: Record<Key, KeyOptions<'app' | 'local'>>,
+	values: ReadonlyMap<string, string>,
+): Keys<Key, 'app' | 'local'> {
 	return makeKeys({
-		describe: (environment) => `vault/${environment}`,
+		describe: (place) => `vault/${place}`,
 		keys,
 		name: 'Vault',
+		places: ['app', 'local'],
 		problem: () => null,
 		read: async () => new Map([...values].filter(([key]) => Object.hasOwn(keys, key))),
 	});
@@ -432,7 +436,12 @@ describe('owvy-ship', () => {
 		const config = (required: boolean): ShipConfig => {
 			const keys = vaultKeys({ A: {}, B: {}, C: { required: required ? ['app'] : false } }, vault);
 			return parseConfig(
-				{ environments: { app: { deploy: 'echo ship', keys, syncKeysTo: target }, local: { keys } } },
+				{
+					environments: {
+						app: { deploy: 'echo ship', keys: keys.app, syncKeysTo: target },
+						local: { keys: keys.local },
+					},
+				},
 				'acme/app',
 			);
 		};
@@ -527,13 +536,16 @@ describe('owvy-ship', () => {
 				written.push(...values.map(({ variable }) => `update ${variable.key}`));
 			},
 		});
-		const config = (failing: boolean, from: keyof typeof keys = 'DATABASE_URL_UNPOOLED'): ShipConfig =>
+		const config = (
+			failing: boolean,
+			from: 'DATABASE_URL_UNPOOLED' | 'SEED_URL' = 'DATABASE_URL_UNPOOLED',
+		): ShipConfig =>
 			parseConfig(
 				{
 					environments: {
 						app: {
 							deploy: [{ env: { DATABASE_URL: keys[from] }, run: 'echo migrate' }, 'echo ship'],
-							keys,
+							keys: keys.app,
 							syncKeysTo: target(failing),
 						},
 					},

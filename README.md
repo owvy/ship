@@ -83,7 +83,7 @@ The GitHub repository is read from the `origin` remote (or `GITHUB_REPOSITORY` i
 | `afterDeploy`     | Commands that check the live environment, such as read-only smoke tests. A failure can't undo the deploy.                                       | none                    |
 | `rollbackHint`    | The command shown (never run) when `afterDeploy` fails.                                                                                         | none                    |
 | `confirmByTyping` | Ask the person to type the environment's key instead of answering yes.                                                                          | `false`                 |
-| `keys`            | Its keys: where they are kept and which ones, such as `onePasswordKeys({ ... }, { ... })` (see Keys).                                           | none                    |
+| `keys`            | The keys of the place it reads, such as the 1Password item `Live`: `keys: keys.Live` (see Keys).                                                | none                    |
 | `syncKeysTo`      | Where `env sync` copies them, which `deploy` does by itself before the `deploy` commands, such as `vercel({ ... })`.                            | none                    |
 | `notify`          | Post each deploy to the channels in `ship.notify`.                                                                                              | `false`                 |
 
@@ -173,59 +173,52 @@ npx owvy-ship notify <env> --failed "Migrations failed" [--failed-at demo]
 
 ## Keys
 
-List the keys the app uses once, where they are kept, and give each environment those keys and, if it has a host, where `env sync` copies them (`syncKeysTo`):
+List the keys the app uses once, where they are kept, and let each environment pick the place it reads (a 1Password item) and, if it has a host, where `env sync` copies them (`syncKeysTo`):
 
 ```ts
 // owvy.config.ts
 import { defineConfig } from '@owvy/ship';
 import { onePasswordKeys, vercel } from '@owvy/ship/plugins';
 
-const keys = onePasswordKeys(
-  {
-    vault: 'Acme',
-    // The 1Password item of each environment, and `shared`, the item for shared keys.
-    items: { preview: 'Preview', production: 'Live', shared: 'Global' },
-  },
-  {
+const keys = onePasswordKeys({
+  vault: 'Acme',
+  items: ['Preview', 'Live'],
+  keys: {
     APP_SECRET_KEY: { note: 'Never change it: stored tokens are encrypted with it.' },
     DATABASE_URL: { note: 'Neon, pooled' },
     DATABASE_URL_UNPOOLED: { copy: false }, // only the migration command reads it
-    RESEND_API_KEY: { shared: true }, // one value for every environment, from Global
-    STRIPE_SECRET_KEY: { required: ['production'] }, // missing on preview is fine
+    STRIPE_SECRET_KEY: { required: ['Live'] }, // missing in Preview is fine
     NEXT_PUBLIC_POSTHOG_TOKEN: { required: false },
   },
-);
+  // One value for every environment, from one item.
+  shared: { item: 'Global', keys: { RESEND_API_KEY: {} } },
+});
+
+const migrate = { run: 'npx drizzle-kit migrate', env: { DATABASE_URL: keys.DATABASE_URL_UNPOOLED } };
 
 export default defineConfig({
   ship: {
     environments: {
       preview: {
-        keys,
+        keys: keys.Preview,
         syncKeysTo: vercel({ environment: 'preview' }),
-        deploy: [
-          { run: 'npx drizzle-kit migrate', env: { DATABASE_URL: keys.DATABASE_URL_UNPOOLED } },
-          'vercel deploy',
-        ],
+        deploy: [migrate, 'vercel deploy'],
       },
       production: {
-        keys,
+        keys: keys.Live,
         syncKeysTo: vercel({ environment: 'production' }),
-        deploy: [
-          { run: 'npx drizzle-kit migrate', env: { DATABASE_URL: keys.DATABASE_URL_UNPOOLED } },
-          'vercel deploy --prod',
-        ],
+        deploy: [migrate, 'vercel deploy --prod'],
       },
     },
   },
 });
 ```
 
-Each environment reads its own item, so `DATABASE_URL` is the `DATABASE_URL` field of `Preview` for preview and of `Live` for production. Only the listed keys are read, checked and copied; anything else in the item is left alone. Every environment that uses `keys` needs a line in `items`, and a typo such as `keys.DATABASE_URL_UNPOOLD` is a type error in the editor.
+`DATABASE_URL` is the `DATABASE_URL` field of `Preview` for preview and of `Live` for production; `RESEND_API_KEY` comes from `Global` for both. In a step, `keys.DATABASE_URL_UNPOOLED` is read from the item the step's environment picks. Only the listed keys are read, checked and copied; anything else in an item is left alone. Item and key names are typed, so `keys.Prevew` or `keys.DATABASE_URL_UNPOOLD` is an error in the editor. A key listed both in `keys` and `shared.keys`, or an item named like a key, is a config error.
 
 | Key option | What it does                                                                                                                                 | Default |
 | ---------- | -------------------------------------------------------------------------------------------------------------------------------------------- | ------- |
-| `required` | `true`: every environment needs a value. `false`: none does. A list, such as `['production']`: only those do. It may only name environments. | `true`  |
-| `shared`   | One value for every environment, from the shared item (`items.shared`) instead of the environment's own.                                     | `false` |
+| `required` | `true`: every item needs a value. `false`: none does. A list of items, such as `['Live']`: only those do.                                    | `true`  |
 | `copy`     | `false` keeps it out of `syncKeysTo`, for a key only deploy commands read, such as a migration URL. `env check` and `env pull` still see it. | `true`  |
 | `note`     | Why it exists or how to handle it; Vercel keeps it as the variable's comment.                                                                | none    |
 
@@ -241,22 +234,25 @@ The keys list is the truth: `sync` only creates and updates, never deletes. It l
 
 | Plugin                                                | What it does                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | ----------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `onePasswordKeys({ vault, items }, keys)`             | Reads each environment's item with the `op` CLI (signed in, or `OP_SERVICE_ACCOUNT_TOKEN`): a key is the field with its name. Never writes to 1Password.                                                                                                                                                                                                                                                                                  |
-| `envFileKeys({ files }, keys)`                        | Reads `.env` files, such as `files: { local: ['.env', '.env.local'], shared: ['.env'] }`; a later file wins.                                                                                                                                                                                                                                                                                                                              |
+| `onePasswordKeys({ vault, items, keys, shared? })`    | Reads the item an environment picks (`keys.Live`) with the `op` CLI (signed in, or `OP_SERVICE_ACCOUNT_TOKEN`), and `shared.item` for `shared.keys`: a key is the field with its name. Never writes to 1Password.                                                                                                                                                                                                                         |
+| `envFileKeys({ files, keys, shared? })`               | Reads named sets of `.env` files, such as `files: { local: ['.env', '.env.local'] }` (an environment picks `keys.local`), and `shared: { files: ['.env'], keys }`; a later file wins.                                                                                                                                                                                                                                                     |
 | `vercel({ environment, readable?, ignore?, token? })` | Writes to one Vercel environment of the project `vercel link` saved (or `VERCEL_PROJECT_ID`), as you are signed in with `vercel login` (or `VERCEL_TOKEN`, or `token: 'op://…'`). Keys are stored as sensitive (nobody can read them back; 1Password still has them), except `NEXT_PUBLIC_*`, which the browser gets anyway; `readable` changes that list. In Vercel's development environment every key is readable, as Vercel requires. |
 
-Another vault or host needs nothing from this package: `makeKeys` turns a `KeySource` (a name, the keys, and how to read one environment's values) into the object apps use, and a host is a plain `EnvTarget` object:
+Another vault or host needs nothing from this package. `groupedKeys` builds the same shape from where each place is and how to read one, and a host is a plain `EnvTarget` object:
 
 ```ts
-import { type KeyOptions, makeKeys } from '@owvy/ship';
+import { groupedKeys, type KeyOptions } from '@owvy/ship';
 
-const dopplerKeys = <Key extends string>(configs: Record<string, string>, keys: Record<Key, KeyOptions>) =>
-  makeKeys({
+const dopplerKeys = <const Config extends string, Key extends string>(options: {
+  configs: readonly Config[];
+  keys: Record<Key, KeyOptions<NoInfer<Config>>>;
+}) =>
+  groupedKeys({
     name: 'Doppler',
-    keys,
-    describe: (environment) => `Doppler config ${configs[environment] ?? '?'}`,
-    problem: (environment) => (configs[environment] === undefined ? 'has no Doppler config' : null),
-    read: async (context, environment) => {
+    keys: options.keys,
+    places: Object.fromEntries(options.configs.map((config) => [config, config])),
+    describe: (config: string) => `Doppler config ${config}`,
+    read: async (context, config: string) => {
       const json = await context.exec('doppler', [
         'secrets',
         'download',
@@ -264,13 +260,15 @@ const dopplerKeys = <Key extends string>(configs: Record<string, string>, keys: 
         '--format',
         'json',
         '--config',
-        configs[environment] ?? '',
+        config,
       ]);
-      const all = new Map(Object.entries(JSON.parse(json) as Record<string, string>));
-      return new Map([...all].filter(([key]) => key in keys));
+      return new Map(Object.entries(JSON.parse(json) as Record<string, string>));
     },
+    shared: null,
   });
 ```
+
+`makeKeys` takes a bare `KeySource` (`name`, `keys`, `places`, `describe`, `problem`, `read`) for anything that doesn't fit that shape.
 
 Everything is also exported for scripts: `releasePost`, `postRelease`, `readSinceLastDeploy`, `buildHistory` and the rest (see `dist/index.d.ts`).
 

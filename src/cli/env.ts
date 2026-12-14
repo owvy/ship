@@ -20,7 +20,7 @@ function pickEnv(config: ShipConfig, positional: readonly string[], usage: strin
 	const environment = findEnvironment(config, key);
 	if (environment.keys === null) {
 		throw new CommandError(
-			`${key} has no keys. Set ship.environments.${key}.keys in owvy.config.ts, such as onePasswordKeys({ vault, items }, { ... }).`,
+			`${key} has no keys. Set ship.environments.${key}.keys in owvy.config.ts, such as keys.Live from onePasswordKeys({ ... }).`,
 		);
 	}
 
@@ -34,15 +34,15 @@ interface EnvContext {
 }
 
 /** Where the environment's values come from, for messages: `op://Acme/Live`. */
-const describe = (env: EnvContext): string => env.keys.source.describe(env.key);
+const describe = (env: EnvContext): string => env.keys.source.describe(env.keys.place);
 
 /** The environment's variables and values, after printing the declared ones the source lacks. */
 async function readValues(
 	context: Context,
 	env: EnvContext,
 ): Promise<{ readonly missingRequired: boolean; readonly values: EnvValue[]; readonly variables: EnvVariable[] }> {
-	const found = await env.keys.source.read(context.plugins, env.key);
-	const variables = variablesFor(env.keys.keys, env.key);
+	const found = await env.keys.source.read(context.plugins, env.keys.place);
+	const variables = variablesFor(env.keys.keys, env.keys.place);
 	const missing = variables.filter(({ key }) => (found.get(key) ?? '') === '');
 	printList(
 		context,

@@ -134,7 +134,7 @@ const shipSchema = options(
 	{
 		moved: {
 			envVariables:
-				"Keys are listed where they are kept, such as onePasswordKeys({ vault, items }, { DATABASE_URL: { note: '…' } }), and set on each environment's keys",
+				'Keys are listed where they are kept, such as const keys = onePasswordKeys({ vault, items, keys: { DATABASE_URL: {} } }), and each environment picks one place: keys: keys.Live',
 		},
 	},
 );

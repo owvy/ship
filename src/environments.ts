@@ -6,13 +6,13 @@ import { configProblem, flag, namedRecord, optionalText, options, text, textList
 import {
 	type CheckedKey,
 	checkKeys,
+	isKeyPlace,
 	isKeyReference,
-	isKeys,
 	isTarget,
+	type KeyPlace,
 	type KeyReference,
-	type Keys,
+	placeSource,
 	referenceSource,
-	sourceOf,
 } from './env/keys.js';
 
 /**
@@ -35,9 +35,11 @@ export interface Step {
 /** A step as written in `owvy.config.ts`: a command, or a command with its environment. */
 export type StepOption = string | { readonly env?: Readonly<Record<string, StepValue>>; readonly run: string };
 
-/** An environment's keys: where they are kept and how each behaves. */
+/** An environment's keys: where they are kept, the place it reads, and how each key behaves. */
 export interface EnvironmentKeys {
 	readonly keys: readonly CheckedKey[];
+	/** The place it reads, such as the 1Password item `Live`. */
+	readonly place: string;
 	readonly source: KeySource;
 }
 
@@ -81,8 +83,8 @@ export interface EnvironmentOptions {
 	readonly deploy?: StepOption | readonly StepOption[] | null;
 	/** `true`, or better the reason, to stop deploys for now: `disabled: 'Neon migration until Friday'`. */
 	readonly disabled?: boolean | string;
-	/** Its keys, such as `onePasswordKeys({ vault, items }, { DATABASE_URL: {} })`. */
-	readonly keys?: Keys;
+	/** The keys of the place it reads, such as `keys.Live` from `onePasswordKeys({ ... })`. */
+	readonly keys?: KeyPlace;
 	readonly notify?: boolean;
 	readonly rollbackHint?: string;
 	/** Where `deploy` and `env sync` copy its keys, such as `vercel({ environment })`. */
@@ -94,7 +96,7 @@ export interface EnvironmentOptions {
 const variableName = /^[a-z_]\w*$/i;
 
 /** Why one step's keys can't be used, or null when they can. */
-function keyProblem(keys: Keys | null, step: { readonly env: Readonly<Record<string, StepValue>> }): string | null {
+function keyProblem(keys: KeyPlace | null, step: { readonly env: Readonly<Record<string, StepValue>> }): string | null {
 	for (const value of Object.values(step.env)) {
 		if (!isKeyReference(value)) {
 			continue;
@@ -104,7 +106,7 @@ function keyProblem(keys: Keys | null, step: { readonly env: Readonly<Record<str
 			return `reads keys.${value.key}, but this environment has no keys`;
 		}
 
-		if (referenceSource(value) !== sourceOf(keys)) {
+		if (referenceSource(value) !== placeSource(keys)) {
 			return `reads keys.${value.key} from other keys than this environment's`;
 		}
 	}
@@ -177,6 +179,8 @@ const httpUrl = text().check(
 );
 const optionalUrl = z._default(z.nullable(httpUrl), null);
 
+const keyPlace = z.custom<KeyPlace>(isKeyPlace, { error: 'must be the keys of one place, such as keys.Live' });
+
 /** A plugin object that `guard` recognizes, or null when left out. */
 function plugin<Plugin>(guard: (value: unknown) => value is Plugin, example: string): z.ZodMiniType<Plugin | null> {
 	const recognized = z.custom<Plugin>(guard, { error: `must be a plugin, such as ${example}` });
@@ -191,7 +195,7 @@ const environment = options(
 		dependsOn: textList('environment keys'),
 		deploy: steps,
 		disabled,
-		keys: plugin(isKeys, 'onePasswordKeys({ ... }, { ... })'),
+		keys: z._default(z.nullable(keyPlace), null),
 		notify: flag(),
 		rollbackHint: optionalText(),
 		syncKeysTo: plugin(isTarget, 'vercel({ ... })'),
@@ -199,8 +203,8 @@ const environment = options(
 	} satisfies Record<keyof EnvironmentOptions, z.core.SomeType>,
 	{
 		moved: {
-			env: 'Use keys for its keys, such as keys: onePasswordKeys({ ... }, { ... }); variables for one command go on that step: { run, env }',
-			envFrom: 'Use keys instead, such as keys: onePasswordKeys({ vault, items }, { DATABASE_URL: {} })',
+			env: 'Use keys for its keys, such as keys: keys.Live; variables for one command go on that step: { run, env }',
+			envFrom: 'Use keys instead, such as keys: keys.Live, from const keys = onePasswordKeys({ ... })',
 			envTo: 'Use syncKeysTo instead, such as syncKeysTo: vercel({ environment })',
 		},
 		notObject: "must be an object, such as { deploy: 'npm run deploy' }",
@@ -208,7 +212,7 @@ const environment = options(
 );
 
 /** An environment as the schema checked it, before its keys' options are. */
-type CheckedEnvironment = Omit<Environment, 'keys' | 'name'> & { readonly keys: Keys | null };
+type CheckedEnvironment = Omit<Environment, 'keys' | 'name'> & { readonly keys: KeyPlace | null };
 
 /** The `environments` schema: keys are what the command line uses. */
 export const environmentsSchema: z.ZodMiniType<Record<string, CheckedEnvironment>> = namedRecord(
@@ -237,13 +241,13 @@ export function readEnvironments(checked: Readonly<Record<string, CheckedEnviron
 		if (each.syncKeysTo !== null && each.keys === null) {
 			throw configProblem(
 				['environments', key, 'syncKeysTo'],
-				'needs keys: what it copies comes from there, such as keys: onePasswordKeys({ ... }, { ... })',
+				'needs keys: what it copies comes from there, such as keys: keys.Live',
 			);
 		}
 
 		environments[key] = {
 			...each,
-			keys: each.keys === null ? null : environmentKeys(each.keys, key, { checked, checkedKeys }),
+			keys: each.keys === null ? null : environmentKeys(each.keys, key, checkedKeys),
 			name: each.url === null ? key : new URL(each.url).host,
 		};
 	}
@@ -253,23 +257,18 @@ export function readEnvironments(checked: Readonly<Record<string, CheckedEnviron
 
 /** `keys` of the environment `key`, checked once per source. */
 function environmentKeys(
-	keys: Keys,
+	keys: KeyPlace,
 	key: string,
-	{
-		checked,
-		checkedKeys,
-	}: {
-		readonly checked: Readonly<Record<string, unknown>>;
-		readonly checkedKeys: Map<KeySource, readonly CheckedKey[]>;
-	},
+	checkedKeys: Map<KeySource, readonly CheckedKey[]>,
 ): EnvironmentKeys {
-	const source = sourceOf(keys);
-	const problem = source.problem(key);
+	const source = placeSource(keys);
+	const path = ['environments', key, 'keys'];
+	const problem = source.problem();
 	if (problem !== null) {
-		throw configProblem(['environments', key, 'keys'], problem);
+		throw configProblem(path, `${source.name} ${problem}`);
 	}
 
-	const known = checkedKeys.get(source) ?? checkKeys(source, ['environments', key, 'keys'], Object.keys(checked));
+	const known = checkedKeys.get(source) ?? checkKeys(source, path);
 	checkedKeys.set(source, known);
-	return { keys: known, source };
+	return { keys: known, place: keys.place, source };
 }

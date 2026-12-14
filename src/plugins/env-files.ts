@@ -4,17 +4,24 @@ import path from 'node:path';
 
 import type { KeyOptions, PluginContext } from '../env/plugin.js';
 
-import { type Keys, makeKeys } from '../env/keys.js';
+import { groupedKeys, type Keys } from '../env/keys.js';
 import { parseDotenv } from '../env/plan.js';
 
-/** Where the keys are in `.env` files. */
-export interface EnvFilesOptions {
+/** Where an app's keys are in `.env` files, and which keys. */
+export interface EnvFilesOptions<Place extends string, Key extends string, SharedKey extends string> {
 	/**
-	 * The files of each environment, by its key in `ship.environments`, such
-	 * as `{ local: ['.env', '.env.local'] }`, and `shared`: the files that
-	 * keys with `shared: true` come from. A later file wins over an earlier one.
+	 * Named sets of files an environment can read, such as
+	 * `{ local: ['.env', '.env.local'] }`; an environment picks one:
+	 * `keys: keys.local`. A later file wins.
 	 */
-	readonly files: Readonly<Record<string, readonly string[]>>;
+	readonly files: Readonly<Record<Place, readonly string[]>>;
+	/** The keys each environment reads from its files. A `required` list names sets: `['local']`. */
+	readonly keys: Readonly<Record<Key, KeyOptions<NoInfer<Place>>>>;
+	/** Keys with one value for every environment, from other files: `{ files: ['.env'], keys: { ... } }`. */
+	readonly shared?: {
+		readonly files: readonly string[];
+		readonly keys: Readonly<Record<SharedKey, KeyOptions<NoInfer<Place>>>>;
+	};
 }
 
 /** The values of `files`, relative to the repository; a missing file is an error. */
@@ -35,42 +42,17 @@ async function readFiles(context: PluginContext, files: readonly string[]): Prom
 	return values;
 }
 
-/** The keys an app uses, kept in `.env` files: `envFileKeys({ files: { local: ['.env.local'] } }, { API_KEY: {} })`. */
-export function envFileKeys<Key extends string>(
-	options: EnvFilesOptions,
-	keys: Readonly<Record<Key, KeyOptions>>,
-): Keys<Key> {
-	const entries = Object.entries<KeyOptions>(keys);
-	const sharedKeys = entries.filter(([, each]) => each.shared === true).map(([key]) => key);
-	const filesOf = (environment: string): readonly string[] | undefined =>
-		environment === 'shared' ? undefined : options.files[environment];
-	const sharedFiles = options.files['shared'] ?? [];
-
-	return makeKeys({
-		describe: (environment) => (filesOf(environment) ?? []).join(', '),
-		keys,
+/** The keys an app uses, kept in `.env` files: `envFileKeys({ files: { local: ['.env.local'] }, keys: { API_KEY: {} } })`. */
+export function envFileKeys<const Place extends string, Key extends string, SharedKey extends string = never>(
+	options: EnvFilesOptions<Place, Key, SharedKey>,
+): Keys<Key | SharedKey, Place> {
+	const { shared } = options;
+	return groupedKeys({
+		describe: (list: readonly string[]) => list.join(', '),
+		keys: options.keys,
 		name: '.env files',
-		problem: (environment) => {
-			if (filesOf(environment) === undefined) {
-				return `has no .env files. Add them to envFileKeys: files: { ${environment}: ['.env.${environment}'] }`;
-			}
-
-			return sharedKeys.length > 0 && sharedFiles.length === 0
-				? `has shared keys (${sharedKeys.join(', ')}) but no shared files. Add files: { shared: ['.env'] } to envFileKeys`
-				: null;
-		},
-		read: async (context, environment) => {
-			const own = await readFiles(context, filesOf(environment) ?? []);
-			const shared = sharedKeys.length === 0 ? new Map<string, string>() : await readFiles(context, sharedFiles);
-			const values = new Map<string, string>();
-			for (const [key, each] of entries) {
-				const value = (each.shared === true ? shared : own).get(key);
-				if (value !== undefined && value !== '') {
-					values.set(key, value);
-				}
-			}
-
-			return values;
-		},
+		places: options.files,
+		read: readFiles,
+		shared: shared === undefined ? null : { keys: shared.keys, where: shared.files },
 	});
 }
