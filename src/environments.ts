@@ -72,6 +72,51 @@ export interface EnvironmentOptions {
 
 const variableName = /^[a-z_]\w*$/i;
 
+/** A step's `env` value that takes a variable from the environment's `envFrom` source: `envFrom:DATABASE_URL_UNPOOLED`. */
+export const envFromPrefix = 'envFrom:';
+
+/** Why one step's `envFrom:` values can't be used, or null when they can. */
+function envFromProblem(each: Omit<Environment, 'name'>, step: Step): string | null {
+	for (const value of Object.values(step.env)) {
+		if (!value.startsWith(envFromPrefix)) {
+			continue;
+		}
+
+		const key = value.slice(envFromPrefix.length);
+		if (!variableName.test(key)) {
+			return `names "${key}", which is not a variable name`;
+		}
+
+		if (each.envFrom === null) {
+			return 'reads from envFrom, which this environment does not set';
+		}
+	}
+
+	return null;
+}
+
+/** Checks every `envFrom:` value: only `deploy` and `afterDeploy` may use it, and only with an `envFrom` source. */
+function checkEnvFromValues(key: string, each: Omit<Environment, 'name'>): void {
+	for (const [index, step] of each.beforeDeploy.entries()) {
+		if (Object.values(step.env).some((value) => value.startsWith(envFromPrefix))) {
+			throw configProblem(
+				['environments', key, 'beforeDeploy', index, 'env'],
+				"can't use envFrom: beforeDeploy runs once for the whole deploy. Use op://, env: or cmd: there",
+			);
+		}
+	}
+
+	for (const field of ['deploy', 'afterDeploy'] as const) {
+		const fieldSteps = each[field];
+		for (const [index, step] of fieldSteps.entries()) {
+			const problem = envFromProblem(each, step);
+			if (problem !== null) {
+				throw configProblem(['environments', key, field, index, 'env'], problem);
+			}
+		}
+	}
+}
+
 const stepEnv = namedRecord(variableName, 'is not a valid variable name', text());
 const stepObject = options({ env: stepEnv, run: text() }, { notObject: 'must be a command or { run, env }' });
 const stringAsRun = z.transform((value: unknown) => (typeof value === 'string' ? { run: value } : value));
@@ -164,6 +209,7 @@ export function readEnvironments(
 			);
 		}
 
+		checkEnvFromValues(key, each);
 		if (each.envTo !== null && each.envFrom === null) {
 			throw configProblem(
 				['environments', key, 'envTo'],

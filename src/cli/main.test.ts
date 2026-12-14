@@ -495,7 +495,7 @@ describe('owvy-ship', () => {
 		expect(commands).toStrictEqual(['echo deploy', 'echo prod', 'fail verify']);
 	});
 
-	it('keeps sync: false variables out of envTo, and stops a deploy when writing them fails', async () => {
+	it('keeps sync: false variables out of envTo, gives steps envFrom: values, and stops when writing fails', async () => {
 		const written: string[] = [];
 		const source: EnvSource = {
 			describe: () => 'vault/Live',
@@ -520,10 +520,16 @@ describe('owvy-ship', () => {
 				written.push(...values.map(({ variable }) => `update ${variable.key}`));
 			},
 		});
-		const config = (failing: boolean): ShipConfig =>
+		const config = (failing: boolean, from = 'DATABASE_URL_UNPOOLED'): ShipConfig =>
 			parseConfig(
 				{
-					environments: { app: { deploy: 'echo ship', envFrom: source, envTo: target(failing) } },
+					environments: {
+						app: {
+							deploy: [{ env: { DATABASE_URL: `envFrom:${from}` }, run: 'echo migrate' }, 'echo ship'],
+							envFrom: source,
+							envTo: target(failing),
+						},
+					},
 					envVariables: { DATABASE_URL_UNPOOLED: { sync: false } },
 				},
 				'acme/app',
@@ -533,13 +539,28 @@ describe('owvy-ship', () => {
 		expect(written).toStrictEqual(['create DATABASE_URL']);
 		expect(run.output.join('\n')).not.toContain('not in Vault');
 
+		expect(await main(['deploy', 'app', '--dry-run'], run)).toBe(0);
+		expect(run.output.at(-1)).toContain('  read DATABASE_URL for `echo migrate` from envFrom:DATABASE_URL_UNPOOLED\n');
+		expect(await main(['deploy', 'app', '--yes'], run)).toBe(0);
+		expect(commands).toStrictEqual(['echo migrate', 'echo ship']);
+		expect(environments[0]).toStrictEqual({ DATABASE_URL: 'direct' });
+		expect(run.output.join('\n')).not.toContain('direct');
+		commands.length = 0;
+
+		const typo = { ...context(), loadConfig: async () => config(false, 'DATABASE_URL_UNPOOLD') };
+		expect(await main(['deploy', 'app', '--yes'], typo)).toBe(1);
+		expect(typo.errors.at(-1)).toBe(
+			'Stopped before anything changed: DATABASE_URL for `echo migrate`: DATABASE_URL_UNPOOLD is not in vault/Live.',
+		);
+		expect(commands).toStrictEqual([]);
+
 		const failing = { ...context(), loadConfig: async () => config(true) };
 		expect(await main(['deploy', 'app', '--yes'], failing)).toBe(1);
 		expect(failing.errors.at(-1)).toBe(
 			"app wasn't deployed: writing its variables to Host failed: Vercel POST answered 403: forbidden",
 		);
 		expect(commands).toStrictEqual([]);
-		expect(sh('tag', '--list')).toBe('');
+		expect(sh('tag', '--list')).toBe('deploy/app/2026-12-13-102030');
 	});
 
 	it('refuses a disabled environment, and one that depends on it, with the reason', async () => {

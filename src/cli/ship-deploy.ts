@@ -1,6 +1,7 @@
 import { type Environment, errorText, findEnvironment, type ShipConfig } from '../config.js';
 import { formatPendingReport } from '../deploy-tags.js';
-import { readSinceLastDeploy } from '../io.js';
+import { envFromPrefix } from '../environments.js';
+import { readSecret, readSinceLastDeploy } from '../io.js';
 import { failureMessage } from '../release-post.js';
 import { signInChecks } from '../sign-ins.js';
 import { postLine, postRelease, type SlackClient } from '../slack.js';
@@ -10,7 +11,7 @@ import { automaticChecks, chainCommands, checkoutProblems, envChecks, vercelIgno
 import { formatDeployPlan } from './deploy-plan.js';
 import { howItEnded, type ReadyStep, readySteps, runSteps, uniqueSteps } from './deploy-steps.js';
 import { channelName, lastDeployPost, pickEnvironment, recordDeploy, slackClient } from './deploy.js';
-import { type DeploySync, syncForDeploy } from './env.js';
+import { type DeploySync, type PreparedEnvironment, syncForDeploy } from './env.js';
 
 /** The Slack client, or null (after a warning) when the environment doesn't post or the token can't be read. */
 async function readySlack(context: Context, config: ShipConfig, site: Environment): Promise<SlackClient | null> {
@@ -69,6 +70,23 @@ function deployChain(config: ShipConfig, key: string, site: Environment): [strin
 	}
 
 	return chain;
+}
+
+/** Reads a step's `env` reference: `envFrom:KEY` from what the checks read from the environment's source, the rest as secrets. */
+function referenceReader(prepared: PreparedEnvironment | undefined): (reference: string) => Promise<string> {
+	return async (reference) => {
+		if (!reference.startsWith(envFromPrefix)) {
+			return readSecret(reference);
+		}
+
+		const key = reference.slice(envFromPrefix.length);
+		const value = prepared?.values.get(key);
+		if (value === undefined) {
+			throw new Error(`${key} is not in ${prepared?.source ?? 'its envFrom'}.`);
+		}
+
+		return value;
+	};
 }
 
 /** Runs `steps`; a failure stops the run before anything changed. */
@@ -228,17 +246,18 @@ export async function deploy(context: Context, commandArguments: readonly string
 		formatPendingReport(await readSinceLastDeploy(context.git, config, { head: 'HEAD', site: key }), site.name),
 	);
 	const head = await context.git('rev-parse', 'HEAD');
-	const syncs = await automaticChecks(context, config, chain);
+	const prepared = await automaticChecks(context, config, chain);
 	const before = uniqueSteps(chain.flatMap(([, each]) => each.beforeDeploy));
 	const checks = beforeDeploySkipped ? [] : await readySteps(before);
 	const ready: ReadyEnvironment[] = [];
 	for (const [name, each] of chain) {
+		const read = referenceReader(prepared.get(name));
 		ready.push({
-			deploy: await readySteps(each.deploy),
+			deploy: await readySteps(each.deploy, read),
 			name,
 			site: each,
-			sync: syncs.get(name) ?? null,
-			verify: await readySteps(each.afterDeploy),
+			sync: prepared.get(name)?.sync ?? null,
+			verify: await readySteps(each.afterDeploy, read),
 		});
 	}
 

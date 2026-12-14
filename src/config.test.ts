@@ -135,6 +135,20 @@ describe('parseConfig', () => {
 		expect(() => parseConfig({ environments: { app: { envTo: target } } }, 'a/b')).toThrow(
 			'"ship.environments.app.envTo" needs envFrom: the variables it gets come from there, such as envFrom: onePassword({ ... }).',
 		);
+		const source = { describe: () => 'vault/Live', name: 'Vault', read: async () => new Map() };
+		const migrate = { env: { DATABASE_URL: 'envFrom:DATABASE_URL_UNPOOLED' }, run: 'npx drizzle-kit migrate' };
+		expect(() => parseConfig({ environments: { app: { deploy: [migrate] } } }, 'a/b')).toThrow(
+			'"ship.environments.app.deploy[0].env" reads from envFrom, which this environment does not set.',
+		);
+		expect(() => parseConfig({ environments: { app: { beforeDeploy: [migrate], envFrom: source } } }, 'a/b')).toThrow(
+			'"ship.environments.app.beforeDeploy[0].env" can\'t use envFrom: beforeDeploy runs once for the whole deploy.',
+		);
+		expect(() =>
+			parseConfig(
+				{ environments: { app: { afterDeploy: [{ env: { A: 'envFrom:A-B' }, run: 'x' }], envFrom: source } } },
+				'a/b',
+			),
+		).toThrow('"ship.environments.app.afterDeploy[0].env" names "A-B", which is not a variable name.');
 		expect(() => parseConfig({ envVariables: { A: { sync: 'no' } } }, 'a/b')).toThrow(
 			'"ship.envVariables.A.sync" must be true or false.',
 		);

@@ -6,7 +6,7 @@ import type { Environment, ShipConfig } from '../config.js';
 
 import { missingVercelIgnores, signInChecks } from '../sign-ins.js';
 import { CommandError, type Context } from './context.js';
-import { type DeploySync, prepareForDeploy } from './env.js';
+import { type PreparedEnvironment, prepareForDeploy } from './env.js';
 
 /** The exit code a shell gives when it can't find the program. */
 const commandNotFound = 127;
@@ -69,14 +69,15 @@ export function envChecks(chain: readonly (readonly [string, Environment])[]): s
  * run: `.vercelignore` keeps out what `.gitignore` does, each CLI the
  * commands call is signed in, so an expired sign-in fails now, not after
  * the long checks, and each `envFrom` source has every required value.
- * Returns, by environment, the variables to write to its `envTo` before
- * its deploy commands, read now so nothing needs you later.
+ * Returns, by environment, what was read from its `envFrom` source: what
+ * to write to its `envTo` before its deploy commands, and the values its
+ * steps take with `envFrom:`, read now so nothing needs you later.
  */
 export async function automaticChecks(
 	context: Context,
 	config: ShipConfig,
 	chain: readonly (readonly [string, Environment])[],
-): Promise<ReadonlyMap<string, DeploySync>> {
+): Promise<ReadonlyMap<string, PreparedEnvironment>> {
 	const commands = chainCommands(chain);
 	const problem = await vercelIgnoreProblem(context, commands);
 	if (problem !== null) {
@@ -97,13 +98,12 @@ export async function automaticChecks(
 		}
 	}
 
-	const syncs = new Map<string, DeploySync>();
+	const prepared = new Map<string, PreparedEnvironment>();
 	for (const [key, each] of chain) {
-		const sync = each.envFrom === null ? null : await prepareForDeploy(context, config, key);
-		if (sync !== null) {
-			syncs.set(key, sync);
+		if (each.envFrom !== null) {
+			prepared.set(key, await prepareForDeploy(context, config, key));
 		}
 	}
 
-	return syncs;
+	return prepared;
 }

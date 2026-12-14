@@ -125,14 +125,28 @@ export interface DeploySync {
 	readonly target: EnvTarget;
 }
 
+/** What `deploy` read from an environment's `envFrom` source before anything changed. */
+export interface PreparedEnvironment {
+	/** Where the values came from, for messages. */
+	readonly source: string;
+	/** What to write to its `envTo`, or null without one. */
+	readonly sync: DeploySync | null;
+	/** Every value the source holds, for steps' `envFrom:` values. */
+	readonly values: ReadonlyMap<string, string>;
+}
+
 /**
  * What `deploy` does for each environment it ships that has an `envFrom`
  * source, before anything changes: the same as `env check`, so a missing
  * required value (or a locked 1Password) stops it now, and with `envTo`,
  * what the sync will write, so every value is read in the first seconds.
- * Returns that sync, or null without `envTo`.
+ * Returns what it read, for that sync and for steps' `envFrom:` values.
  */
-export async function prepareForDeploy(context: Context, config: ShipConfig, key: string): Promise<DeploySync | null> {
+export async function prepareForDeploy(
+	context: Context,
+	config: ShipConfig,
+	key: string,
+): Promise<PreparedEnvironment> {
 	const env = pickEnv(config, [key], 'env check <env>');
 	context.print(`\n==> Every required variable of ${key} in ${env.source.describe()}?`);
 	let read: Awaited<ReturnType<typeof readValues>>;
@@ -148,14 +162,18 @@ export async function prepareForDeploy(context: Context, config: ShipConfig, key
 		);
 	}
 
+	const prepared = {
+		source: env.source.describe(),
+		values: new Map(read.values.map(({ value, variable }) => [variable.key, value])),
+	};
 	const { target } = env;
 	if (target === null) {
 		context.print(`${key}: every required value is in ${env.source.name}.`);
-		return null;
+		return { ...prepared, sync: null };
 	}
 
 	try {
-		return { key, plan: await planWrites(context, env, target, read), target };
+		return { ...prepared, sync: { key, plan: await planWrites(context, env, target, read), target } };
 	} catch (error) {
 		throw new CommandError(`Stopped before anything changed: ${errorText(error)}`, { cause: error });
 	}

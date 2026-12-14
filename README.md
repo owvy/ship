@@ -87,7 +87,7 @@ The GitHub repository is read from the `origin` remote (or `GITHUB_REPOSITORY` i
 | `envTo`           | Where `env sync` copies them, which `deploy` does by itself before the `deploy` commands: a target plugin, such as `vercel({ ... })`.           | none                    |
 | `notify`          | Post each deploy to the channels in `ship.notify`.                                                                                              | `false`                 |
 
-Each command is a string, or `{ run, env }` to give that command its own environment variables. An `env` value starting with `op://`, `env:` or `cmd:` is a secret, read before anything changes and never printed.
+Each command is a string, or `{ run, env }` to give that command its own environment variables. An `env` value starting with `op://`, `env:` or `cmd:` is a secret, read before anything changes and never printed. In `deploy` and `afterDeploy`, `envFrom:KEY` takes `KEY` from the environment's `envFrom` source, which deploy has already read: `{ run: 'npx drizzle-kit migrate', env: { DATABASE_URL: 'envFrom:DATABASE_URL_UNPOOLED' } }`. No other command gets the source's values.
 
 **Everything else:**
 

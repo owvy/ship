@@ -1,5 +1,6 @@
 import { secretPrefixes } from '../config-values.js';
 import { errorText, type Step } from '../config.js';
+import { envFromPrefix } from '../environments.js';
 import { readSecret } from '../io.js';
 import { CommandError, type Context, signalExitCode } from './context.js';
 
@@ -15,7 +16,9 @@ export interface FailedStep {
 	readonly run: string;
 }
 
-const isSecret = (value: string): boolean => secretPrefixes.some((prefix) => value.startsWith(prefix));
+/** A value to read before the step runs: a secret, or `envFrom:KEY`. */
+const isSecret = (value: string): boolean =>
+	[...secretPrefixes, envFromPrefix].some((prefix) => value.startsWith(prefix));
 
 /**
  * Reads every secret reference of `steps`, so a missing one stops the run

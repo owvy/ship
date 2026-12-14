@@ -2,6 +2,7 @@ import type { Environment, Step } from '../config.js';
 import type { SignInCheck } from '../sign-ins.js';
 
 import { secretPrefixes } from '../config-values.js';
+import { envFromPrefix } from '../environments.js';
 
 /** What `deploy --dry-run` knows without running, reading or changing anything. */
 export interface DeployPlan {
@@ -31,7 +32,7 @@ const numbered = (steps: readonly Step[]): string[] =>
 const secretsOf = (steps: readonly Step[]): string[] =>
 	steps.flatMap((step) =>
 		Object.entries(step.env)
-			.filter(([, value]) => secretPrefixes.some((prefix) => value.startsWith(prefix)))
+			.filter(([, value]) => [...secretPrefixes, envFromPrefix].some((prefix) => value.startsWith(prefix)))
 			.map(([name, value]) => `  read ${name} for \`${step.run}\` from ${value}`),
 	);
 
