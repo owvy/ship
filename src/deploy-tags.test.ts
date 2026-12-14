@@ -78,7 +78,7 @@ describe('formatPendingReport', () => {
 				'1 commit without a pull request:',
 				'  bbb2222  2026-11-16  Hotfix',
 				'',
-				'!! 2 files from ship.warnWhenChanged changed since the last deploy:',
+				'!! 2 files from warnWhenChanged changed since the last deploy:',
 				'  db/migrations/0002_add.sql',
 				'  vercel.json',
 			].join('\n'),

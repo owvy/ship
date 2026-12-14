@@ -32,7 +32,7 @@ export interface Step {
 	readonly run: string;
 }
 
-/** A step as written in `owvy.config.ts`: a command, or a command with its environment. */
+/** A step as written in `ship.config.ts`: a command, or a command with its environment. */
 export type StepOption = string | { readonly env?: Readonly<Record<string, StepValue>>; readonly run: string };
 
 /** An environment's keys: where they are kept, the place it reads, and how each key behaves. */
@@ -64,7 +64,7 @@ export interface Environment {
 	readonly keys: EnvironmentKeys | null;
 	/** How messages name it: the host of `url`, such as `karamelo.app`, else its key. */
 	readonly name: string;
-	/** Whether its deploys are posted to the channels in `ship.notify`. */
+	/** Whether its deploys are posted to the channels in `notify`. */
 	readonly notify: boolean;
 	/** How to undo a deploy, shown (never run) when `afterDeploy` fails, such as `vercel rollback`. */
 	readonly rollbackHint: string | null;
@@ -74,7 +74,7 @@ export interface Environment {
 	readonly url: string | null;
 }
 
-/** An environment as written in `owvy.config.ts`; every key is optional. */
+/** An environment as written in `ship.config.ts`; every key is optional. */
 export interface EnvironmentOptions {
 	readonly afterDeploy?: StepOption | readonly StepOption[];
 	readonly beforeDeploy?: StepOption | readonly StepOption[];

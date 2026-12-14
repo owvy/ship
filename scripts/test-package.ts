@@ -44,7 +44,7 @@ try {
 	check(run(bin, ['--help']).includes('Usage:'), 'the owvy-ship bin starts');
 
 	run(bin, ['init']);
-	for (const file of ['owvy.config.ts', 'changelog/HISTORY.md', 'changelog/README.md']) {
+	for (const file of ['ship.config.ts', 'changelog/HISTORY.md', 'changelog/README.md']) {
 		check(existsSync(path.join(app, file)), `init writes ${file}`);
 	}
 
@@ -73,13 +73,13 @@ try {
 	run('git', ['add', '-A']);
 	run('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '--quiet', '-m', 'Start']);
 	run('git', ['push', '--quiet', 'origin', 'main']);
-	// Like most apps, this one has no "type": "module", which makes Node warn about owvy.config.ts.
+	// Like most apps, this one has no "type": "module", which makes Node warn about ship.config.ts.
 	const pending = spawnSync(bin, ['pending', 'production'], { cwd: app, encoding: 'utf8' });
 	check(
 		pending.stdout.includes('No deploy of example.com is recorded yet'),
-		"pending loads the app's owvy.config.ts with the installed package",
+		"pending loads the app's ship.config.ts with the installed package",
 	);
-	check(pending.stderr === '', 'no Node warning about owvy.config.ts in an app without "type": "module"');
+	check(pending.stderr === '', 'no Node warning about ship.config.ts in an app without "type": "module"');
 	check(
 		run(bin, ['deploy', 'production', '--dry-run']).includes('Dry run: what `deploy` would do.'),
 		'deploy --dry-run prints the plan',

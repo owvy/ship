@@ -32,7 +32,7 @@ export interface ScreenshotSettings {
 	readonly waitUntilHidden: string | null;
 }
 
-/** The `ship` settings of `owvy.config.ts`, with defaults filled in. */
+/** The settings of `ship.config.ts`, with defaults filled in. */
 export interface ShipConfig {
 	readonly changelog: {
 		/** Folder holding `HISTORY.md`, `pending/` and `media/`. */
@@ -78,7 +78,7 @@ export interface SlackSettings {
 	readonly token: string;
 }
 
-/** What you may set under `ship` in `owvy.config.ts`; everything is optional. */
+/** What you may set in `ship.config.ts`; everything is optional. */
 export interface ShipOptions {
 	readonly changelog?: Partial<ShipConfig['changelog']>;
 	readonly environments?: Readonly<Record<string, EnvironmentOptions>>;
@@ -91,21 +91,19 @@ export interface ShipOptions {
 	readonly warnWhenChanged?: readonly string[];
 }
 
-/** `owvy.config.ts`: settings for owvy tools, one section each. */
-export interface OwvyConfig {
-	readonly ship?: ShipOptions;
-}
-
 /**
- * Types `owvy.config.ts`, so the editor checks and completes it:
- * `export default defineConfig({ ship: { sites: { … } } })`.
+ * Types `ship.config.ts`, so the editor checks and completes it:
+ * `export default defineConfig({ environments: { … } })`.
  */
-export function defineConfig(config: OwvyConfig): OwvyConfig {
+export function defineConfig(config: ShipOptions): ShipOptions {
 	return config;
 }
 
 /** Every name `loadConfig` looks for, in order. */
-const configFileNames = [configFileName, 'owvy.config.mts', 'owvy.config.js', 'owvy.config.mjs'];
+const configFileNames = [configFileName, 'ship.config.mts', 'ship.config.js', 'ship.config.mjs'];
+
+/** The file earlier versions read, with everything under `ship`. */
+const oldConfigFileNames = ['owvy.config.ts', 'owvy.config.mts', 'owvy.config.js', 'owvy.config.mjs'];
 
 const slackSchema = options({
 	channel: textOr('#release'),
@@ -133,6 +131,7 @@ const shipSchema = options(
 	} satisfies Record<keyof ShipOptions, z.core.SomeType>,
 	{
 		moved: {
+			ship: `${configFileName} has no ship section: move what is under ship to the top`,
 			envVariables:
 				'Keys are listed where they are kept, such as const keys = onePasswordKeys({ vault, items, keys: { DATABASE_URL: {} } }), and each environment picks one place: keys: keys.Live',
 		},
@@ -140,7 +139,7 @@ const shipSchema = options(
 );
 
 /**
- * Checks the `ship` section of `owvy.config.ts` and fills in its defaults.
+ * Checks the `ship` section of `ship.config.ts` and fills in its defaults.
  * `repository` is `owner/name` on GitHub (`loadConfig` reads it from git),
  * or null when it is unknown.
  */
@@ -149,7 +148,7 @@ export function parseConfig(source: unknown, repository: string | null = null): 
 	const environments = readEnvironments(ship.environments);
 	const silent = Object.entries(environments).find(([, environment]) => environment.notify);
 	if (silent !== undefined && ship.notify.slack === null) {
-		throw configProblem(['environments', silent[0], 'notify'], 'needs "ship.notify.slack"');
+		throw configProblem(['environments', silent[0], 'notify'], 'needs "notify.slack"');
 	}
 
 	return {
@@ -166,14 +165,23 @@ export function repositoryFromRemote(url: string): string | null {
 }
 
 /**
- * Reads the `ship` section of `owvy.config.ts` (or .mts, .js, .mjs) in
- * `rootDirectory`; no file means every default. Node loads `.ts` itself
- * (22.18 or later). `originUrl` reads the `origin` remote, for the GitHub
- * repository; `GITHUB_REPOSITORY` (set in GitHub Actions) is the fallback.
+ * Reads `ship.config.ts` (or .mts, .js, .mjs) in `rootDirectory`; no file
+ * means every default. Node loads `.ts` itself (22.18 or later).
+ * `originUrl` reads the `origin` remote, for the GitHub repository;
+ * `GITHUB_REPOSITORY` (set in GitHub Actions) is the fallback.
  */
 export async function loadConfig(rootDirectory: string, originUrl: () => Promise<string>): Promise<ShipConfig> {
-	const file = configFileNames.map((name) => path.join(rootDirectory, name)).find((name) => existsSync(name));
-	let ship: unknown = {};
+	const find = (names: readonly string[]): string | undefined =>
+		names.map((name) => path.join(rootDirectory, name)).find((name) => existsSync(name));
+	const file = find(configFileNames);
+	const old = find(oldConfigFileNames);
+	if (file === undefined && old !== undefined) {
+		throw new ConfigError(
+			`${path.basename(old)} is now ${configFileName}, with no ship section: rename it, and move what is under ship to the top.`,
+		);
+	}
+
+	let settings: unknown = {};
 	if (file !== undefined) {
 		let loaded: unknown;
 		try {
@@ -182,16 +190,14 @@ export async function loadConfig(rootDirectory: string, originUrl: () => Promise
 			throw new ConfigError(`Could not load ${path.basename(file)}: ${errorText(error)}`);
 		}
 
-		const config = isObject(loaded) ? loaded['default'] : undefined;
-		if (!isObject(config)) {
+		settings = isObject(loaded) ? loaded['default'] : undefined;
+		if (!isObject(settings)) {
 			throw new ConfigError(`${path.basename(file)} must \`export default defineConfig({ ... })\`.`);
 		}
-
-		ship = config['ship'] ?? {};
 	}
 
 	const repository = repositoryFromRemote(await readOrEmpty(originUrl)) ?? process.env['GITHUB_REPOSITORY'] ?? null;
-	return parseConfig(ship, repository === '' ? null : repository);
+	return parseConfig(settings, repository === '' ? null : repository);
 }
 
 /** What `read` resolves to, or '' when it fails. */
@@ -213,7 +219,7 @@ export function findEnvironment(config: ShipConfig, key: string): Environment {
 	const known = Object.keys(config.environments);
 	throw new ConfigError(
 		known.length === 0
-			? `No environments in ${configFileName}. Add one under ship.environments, such as production: { url: 'https://example.com', deploy: 'npm run deploy' }.`
+			? `No environments in ${configFileName}. Add one under environments, such as production: { url: 'https://example.com', deploy: 'npm run deploy' }.`
 			: `Unknown environment "${key}". Use ${known.join(' or ')}.`,
 	);
 }

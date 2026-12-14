@@ -20,7 +20,7 @@ export function pickEnvironment(config: ShipConfig, positional: readonly string[
 	if (key === undefined) {
 		throw new CommandError(
 			keys.length === 0
-				? 'No environments in owvy.config.ts. Add one under ship.environments.'
+				? 'No environments in ship.config.ts. Add one under environments.'
 				: `Name the environment: ${keys.join(' or ')}.`,
 		);
 	}
@@ -109,7 +109,7 @@ export const channelName = (config: ShipConfig): string => config.notify.slack?.
 export async function slackClient(config: ShipConfig): Promise<SlackClient> {
 	const slack = config.notify.slack;
 	if (slack === null) {
-		throw new CommandError('Nowhere to post: set ship.notify.slack in owvy.config.ts.');
+		throw new CommandError('Nowhere to post: set notify.slack in ship.config.ts.');
 	}
 
 	return { channel: slack.channel, token: await readSecret(slack.token) };
@@ -165,7 +165,7 @@ export async function notify(context: Context, commandArguments: readonly string
 	}
 
 	if (!site.notify) {
-		throw new CommandError(`${site.name} doesn't post to Slack. Set notify: true for it in owvy.config.ts.`);
+		throw new CommandError(`${site.name} doesn't post to Slack. Set notify: true for it in ship.config.ts.`);
 	}
 
 	const post = await lastDeployPost(context, config, key, site);

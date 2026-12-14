@@ -20,7 +20,7 @@ function pickEnv(config: ShipConfig, positional: readonly string[], usage: strin
 	const environment = findEnvironment(config, key);
 	if (environment.keys === null) {
 		throw new CommandError(
-			`${key} has no keys. Set ship.environments.${key}.keys in owvy.config.ts, such as keys.Live from onePasswordKeys({ ... }).`,
+			`${key} has no keys. Set environments.${key}.keys in ship.config.ts, such as keys.Live from onePasswordKeys({ ... }).`,
 		);
 	}
 
@@ -197,7 +197,7 @@ async function runSync(context: Context, env: EnvContext, yes: boolean): Promise
 	const { target } = env;
 	if (target === null) {
 		throw new CommandError(
-			`${env.key} has nowhere to sync to. Set ship.environments.${env.key}.syncKeysTo in owvy.config.ts, such as vercel({ environment }).`,
+			`${env.key} has nowhere to sync to. Set environments.${env.key}.syncKeysTo in ship.config.ts, such as vercel({ environment }).`,
 		);
 	}
 

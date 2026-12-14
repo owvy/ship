@@ -1,6 +1,9 @@
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 
-import { findEnvironment, parseConfig, repositoryFromRemote } from './config.js';
+import { findEnvironment, loadConfig, parseConfig, repositoryFromRemote } from './config.js';
 import { envFileKeys } from './plugins/env-files.js';
 import { onePasswordKeys } from './plugins/one-password.js';
 
@@ -67,13 +70,13 @@ describe('parseConfig', () => {
 			url: 'https://acme.app',
 		});
 		expect(() => parseConfig({ environments: { app: { url: 'acme.app' } } }, 'a/b')).toThrow(
-			'"ship.environments.app.url" must be an http(s) address, such as https://example.com.',
+			'"environments.app.url" must be an http(s) address, such as https://example.com.',
 		);
 		expect(parseConfig({ environments: { app: { disabled: true } } }, 'a/b').environments['app']?.disabled).toBe(
 			'no reason given',
 		);
 		expect(() => parseConfig({ environments: { app: { disabled: '' } } }, 'a/b')).toThrow(
-			'"ship.environments.app.disabled" must be true, false or the reason.',
+			'"environments.app.disabled" must be true, false or the reason.',
 		);
 	});
 
@@ -98,40 +101,38 @@ describe('parseConfig', () => {
 	});
 
 	it('refuses what it cannot use', () => {
-		expect(() => parseConfig([])).toThrow('owvy.config.ts: "ship" must be an object.');
-		expect(() => parseConfig({ media: { maxFiles: 0 } }, 'a/b')).toThrow(
-			/"ship.media.maxFiles" must be a whole number/,
-		);
+		expect(() => parseConfig([])).toThrow('ship.config.ts: the config must be an object.');
+		expect(() => parseConfig({ media: { maxFiles: 0 } }, 'a/b')).toThrow(/"media.maxFiles" must be a whole number/);
 		expect(() => parseConfig({ notify: { slack: { token: 'xoxb-secret' } } }, 'a/b')).toThrow(
-			'"ship.notify.slack.token" must start with op://, env:, cmd:.',
+			'"notify.slack.token" must start with op://, env:, cmd:.',
 		);
 		expect(() => parseConfig({ environments: { app: { notify: true } } }, 'a/b')).toThrow(
-			'"ship.environments.app.notify" needs "ship.notify.slack".',
+			'"environments.app.notify" needs "notify.slack".',
 		);
 		expect(() => parseConfig({ warnWhenChanged: { migrations: 'prisma/migrations/**' } }, 'a/b')).toThrow(
-			`"ship.warnWhenChanged" must be a list of paths, such as ['prisma/migrations/**'].`,
+			`"warnWhenChanged" must be a list of paths, such as ['prisma/migrations/**'].`,
 		);
 		expect(() => parseConfig({ warnWhenChanged: [' '] }, 'a/b')).toThrow(
-			'"ship.warnWhenChanged[0]" must be a non-empty string.',
+			'"warnWhenChanged[0]" must be a non-empty string.',
 		);
 		expect(() => parseConfig({ environments: { 'a b': {} } }, 'a/b')).toThrow(
-			'"ship.environments.a b" may only use letters, digits, "-" and "_".',
+			'"environments.a b" may only use letters, digits, "-" and "_".',
 		);
 		expect(() => parseConfig({ environments: { app: { dependsOn: ['app'] } } }, 'a/b')).toThrow(
-			'"ship.environments.app.dependsOn" names "app"',
+			'"environments.app.dependsOn" names "app"',
 		);
 		expect(() =>
 			parseConfig({ environments: { a: { dependsOn: ['b'] }, b: { dependsOn: ['c'] }, c: {} } }, 'a/b'),
-		).toThrow('"ship.environments.a.dependsOn" names "b"');
+		).toThrow('"environments.a.dependsOn" names "b"');
 		expect(() => parseConfig({ environments: { app: { dependsOn: 'demo' } } }, 'a/b')).toThrow(
 			'must be a list of environment keys',
 		);
 		expect(() => parseConfig({ environments: { app: { confirmByTyping: 'yes' } } }, 'a/b')).toThrow(
-			'"ship.environments.app.confirmByTyping" must be true or false.',
+			'"environments.app.confirmByTyping" must be true or false.',
 		);
 		expect(() =>
 			parseConfig({ environments: { app: { deploy: [{ env: { 'A-B': 'x' }, run: 'x' }] } } }, 'a/b'),
-		).toThrow('"ship.environments.app.deploy[0].env.A-B" is not a valid variable name.');
+		).toThrow('"environments.app.deploy[0].env.A-B" is not a valid variable name.');
 	});
 
 	it('reads keys, checks their options once, and checks every step that reads one', () => {
@@ -184,10 +185,10 @@ describe('parseConfig', () => {
 				parseConfig({ environments }, 'a/b');
 		const withKey = (options: object): unknown => onePasswordKeys({ items, keys: { A: options }, vault: 'Acme' }).Live;
 		expect(problem({ app: { syncKeysTo: target } })).toThrow(
-			'"ship.environments.app.syncKeysTo" needs keys: what it copies comes from there, such as keys: keys.Live.',
+			'"environments.app.syncKeysTo" needs keys: what it copies comes from there, such as keys: keys.Live.',
 		);
 		expect(problem({ app: { keys } })).toThrow(
-			'"ship.environments.app.keys" must be the keys of one place, such as keys.Live.',
+			'"environments.app.keys" must be the keys of one place, such as keys.Live.',
 		);
 		const twice = onePasswordKeys({
 			items,
@@ -196,72 +197,88 @@ describe('parseConfig', () => {
 			vault: 'Acme',
 		});
 		expect(problem({ app: { keys: twice.Live } })).toThrow(
-			'"ship.environments.app.keys" 1Password lists A both in keys and in shared.keys.',
+			'"environments.app.keys" 1Password lists A both in keys and in shared.keys.',
 		);
 		expect(problem({ app: { keys: withKey(typo) } })).toThrow(
-			'"ship.environments.app.keys.A.requird" is not an option. Did you mean "required"?',
+			'"environments.app.keys.A.requird" is not an option. Did you mean "required"?',
 		);
 		expect(problem({ app: { keys: onePasswordKeys({ items, keys: { 'A-B': {} }, vault: 'Acme' }).Live } })).toThrow(
-			'"ship.environments.app.keys.A-B" is not a valid variable name.',
+			'"environments.app.keys.A-B" is not a valid variable name.',
 		);
 		expect(problem({ app: { keys: withKey({ required: ['Prod'] }) } })).toThrow(
-			'"ship.environments.app.keys.A.required" names "Prod", which is not one of Live.',
+			'"environments.app.keys.A.required" names "Prod", which is not one of Live.',
 		);
 		expect(problem({ app: { keys: withKey(notAList) } })).toThrow(
-			'"ship.environments.app.keys.A.required" must be true, false or a list of places, such as [\'Live\'].',
+			'"environments.app.keys.A.required" must be true, false or a list of places, such as [\'Live\'].',
 		);
 
 		const migrate = { env: { DATABASE_URL: keys.A }, run: 'npx drizzle-kit migrate' };
 		expect(problem({ app: { deploy: [migrate] } })).toThrow(
-			'"ship.environments.app.deploy[0].env" reads keys.A, but this environment has no keys.',
+			'"environments.app.deploy[0].env" reads keys.A, but this environment has no keys.',
 		);
 		expect(problem({ app: { beforeDeploy: [migrate], keys: keys.Live } })).toThrow(
-			'"ship.environments.app.beforeDeploy[0].env" can\'t use keys: beforeDeploy runs once for the whole deploy.',
+			'"environments.app.beforeDeploy[0].env" can\'t use keys: beforeDeploy runs once for the whole deploy.',
 		);
 		const fileKeys = envFileKeys({ files: { app: ['.env'] }, keys: { A: {} } });
 		expect(problem({ app: { afterDeploy: [migrate], keys: fileKeys.app } })).toThrow(
-			'"ship.environments.app.afterDeploy[0].env" reads keys.A from other keys than this environment\'s.',
+			'"environments.app.afterDeploy[0].env" reads keys.A from other keys than this environment\'s.',
 		);
 		expect(problem({ app: { deploy: [{ env: { A: 3 }, run: 'x' }] } })).toThrow(
-			'"ship.environments.app.deploy[0].env.A" must be text, a secret reference or a key, such as keys.DATABASE_URL.',
+			'"environments.app.deploy[0].env.A" must be text, a secret reference or a key, such as keys.DATABASE_URL.',
 		);
 		expect(problem({ app: { envFrom: keys } })).toThrow(
-			'"ship.environments.app.envFrom" is not an option. Use keys instead',
+			'"environments.app.envFrom" is not an option. Use keys instead',
 		);
 		expect(problem({ app: { envTo: target } })).toThrow(
-			'"ship.environments.app.envTo" is not an option. Use syncKeysTo instead',
+			'"environments.app.envTo" is not an option. Use syncKeysTo instead',
+		);
+		expect(() => parseConfig({ ship: {} }, 'a/b')).toThrow(
+			'"ship" is not an option. ship.config.ts has no ship section: move what is under ship to the top.',
 		);
 		expect(() => parseConfig({ envVariables: {} }, 'a/b')).toThrow(
-			'"ship.envVariables" is not an option. Keys are listed where they are kept',
+			'"envVariables" is not an option. Keys are listed where they are kept',
 		);
 	});
 
 	it('names every problem at once, one per line', () => {
 		expect(() => parseConfig({ defaultBranch: '', media: { maxFiles: 1.5 } }, 'a/b')).toThrow(
 			[
-				'owvy.config.ts: "ship.defaultBranch" must be a non-empty string.',
-				'owvy.config.ts: "ship.media.maxFiles" must be a whole number of at least 1.',
+				'ship.config.ts: "defaultBranch" must be a non-empty string.',
+				'ship.config.ts: "media.maxFiles" must be a whole number of at least 1.',
 			].join('\n'),
 		);
 	});
 
 	it('refuses a key it does not know, and names the closest one', () => {
 		expect(() => parseConfig({ environments: { app: { beforDeploy: 'npm test' } } }, 'a/b')).toThrow(
-			'"ship.environments.app.beforDeploy" is not an option. Did you mean "beforeDeploy"?',
+			'"environments.app.beforDeploy" is not an option. Did you mean "beforeDeploy"?',
 		);
-		expect(() => parseConfig({ slack: {} }, 'a/b')).toThrow('"ship.slack" is not an option.');
+		expect(() => parseConfig({ slack: {} }, 'a/b')).toThrow('"slack" is not an option.');
 		expect(() => parseConfig({ notify: { slack: { chanel: '#x' } } }, 'a/b')).toThrow(
-			'"ship.notify.slack.chanel" is not an option. Did you mean "channel"?',
+			'"notify.slack.chanel" is not an option. Did you mean "channel"?',
 		);
 		expect(() => parseConfig({ environments: { app: { deploy: { cmd: 'x', run: 'x' } } } }, 'a/b')).toThrow(
-			'"ship.environments.app.deploy[0].cmd" is not an option.',
+			'"environments.app.deploy[0].cmd" is not an option.',
 		);
 		expect(() => parseConfig({ environments: { app: 'npm run deploy' } }, 'a/b')).toThrow(
-			'"ship.environments.app" must be an object',
+			'"environments.app" must be an object',
 		);
 		for (const section of ['changelog', 'media', 'releaseNote', 'screenshots', 'notify']) {
-			expect(() => parseConfig({ [section]: { typo: 1 } }, 'a/b')).toThrow(`"ship.${section}.typo" is not an option.`);
+			expect(() => parseConfig({ [section]: { typo: 1 } }, 'a/b')).toThrow(`"${section}.typo" is not an option.`);
 		}
+	});
+});
+
+describe('loadConfig', () => {
+	it('says to rename owvy.config.ts, from earlier versions, to a flat ship.config.ts', async () => {
+		const root = mkdtempSync(path.join(tmpdir(), 'owvy-config-'));
+		writeFileSync(path.join(root, 'owvy.config.mjs'), 'export default { ship: {} };\n');
+		const origin = async (): Promise<string> => 'https://github.com/acme/app.git';
+		await expect(loadConfig(root, origin)).rejects.toThrow(
+			'owvy.config.mjs is now ship.config.ts, with no ship section: rename it, and move what is under ship to the top.',
+		);
+		writeFileSync(path.join(root, 'ship.config.mjs'), "export default { defaultBranch: 'trunk' };\n");
+		expect((await loadConfig(root, origin)).defaultBranch).toBe('trunk');
 	});
 });
 

@@ -9,7 +9,7 @@ npm install --save-dev @owvy/ship
 npx owvy-ship init
 ```
 
-`init` adds `owvy.config.ts` and `changelog/` (with `HISTORY.md` and `pending/`). It never overwrites a file.
+`init` adds `ship.config.ts` and `changelog/` (with `HISTORY.md` and `pending/`). It never overwrites a file.
 
 ## Agent skills
 
@@ -28,44 +28,42 @@ Add `"prepare": "skills sync -y"` to the scripts in `package.json` to relink the
 | `release-screenshots` | Run the app on demo data, take the shots with `owvy-ship screenshot`, look at them, keep them small.         |
 | `ship-deploy`         | Preview what ships, deploy an environment with `owvy-ship deploy`, post it to Slack, and fix or redo a post. |
 
-Needs Node 22.18 or later, which loads `owvy.config.ts` without a build step.
+Needs Node 22.18 or later, which loads `ship.config.ts` without a build step.
 
 ## Configuration
 
 ```ts
-// owvy.config.ts
+// ship.config.ts
 import { defineConfig } from '@owvy/ship';
 
 export default defineConfig({
-  ship: {
-    environments: {
-      demo: {
-        url: 'https://acme.dev',
-        deploy: 'vercel deploy',
-      },
-      production: {
-        url: 'https://acme.app',
-        dependsOn: ['demo'],
-        beforeDeploy: ['npm run ci', 'npm run test:mutation'],
-        deploy: [
-          { run: 'npx prisma migrate deploy', env: { DATABASE_URL: 'op://Acme/Live/DATABASE_URL_UNPOOLED' } },
-          'vercel deploy --prod',
-        ],
-        afterDeploy: ['npm run test:smoke'],
-        rollbackHint: 'vercel rollback',
-        confirmByTyping: true,
-        notify: true,
-      },
+  environments: {
+    demo: {
+      url: 'https://acme.dev',
+      deploy: 'vercel deploy',
     },
-    notify: {
-      slack: { channel: '#release', token: 'op://Acme/Slack release bot/SLACK_BOT_TOKEN' },
+    production: {
+      url: 'https://acme.app',
+      dependsOn: ['demo'],
+      beforeDeploy: ['npm run ci', 'npm run test:mutation'],
+      deploy: [
+        { run: 'npx prisma migrate deploy', env: { DATABASE_URL: 'op://Acme/Live/DATABASE_URL_UNPOOLED' } },
+        'vercel deploy --prod',
+      ],
+      afterDeploy: ['npm run test:smoke'],
+      rollbackHint: 'vercel rollback',
+      confirmByTyping: true,
+      notify: true,
     },
-    screenshots: {
-      baseUrl: 'http://localhost:3000',
-      waitUntilHidden: '.skeleton',
-    },
-    warnWhenChanged: ['prisma/migrations/**', 'vercel.json'],
   },
+  notify: {
+    slack: { channel: '#release', token: 'op://Acme/Slack release bot/SLACK_BOT_TOKEN' },
+  },
+  screenshots: {
+    baseUrl: 'http://localhost:3000',
+    waitUntilHidden: '.skeleton',
+  },
+  warnWhenChanged: ['prisma/migrations/**', 'vercel.json'],
 });
 ```
 
@@ -85,7 +83,7 @@ The GitHub repository is read from the `origin` remote (or `GITHUB_REPOSITORY` i
 | `confirmByTyping` | Ask the person to type the environment's key instead of answering yes.                                                                          | `false`                 |
 | `keys`            | The keys of the place it reads, such as the 1Password item `Live`: `keys: keys.Live` (see Keys).                                                | none                    |
 | `syncKeysTo`      | Where `env sync` copies them, which `deploy` does by itself before the `deploy` commands, such as `vercel({ ... })`.                            | none                    |
-| `notify`          | Post each deploy to the channels in `ship.notify`.                                                                                              | `false`                 |
+| `notify`          | Post each deploy to the channels in `notify`.                                                                                                   | `false`                 |
 
 Each command is a string, or `{ run, env }` to give that command its own environment variables. An `env` value starting with `op://`, `env:` or `cmd:` is a secret, read before anything changes and never printed. In `deploy` and `afterDeploy`, a value can also be one of the environment's keys, which deploy has already read: `{ run: 'npx drizzle-kit migrate', env: { DATABASE_URL: keys.DATABASE_URL_UNPOOLED } }`. No other command gets the keys' values.
 
@@ -176,7 +174,7 @@ npx owvy-ship notify <env> --failed "Migrations failed" [--failed-at demo]
 List the keys the app uses once, where they are kept, and let each environment pick the place it reads (a 1Password item) and, if it has a host, where `env sync` copies them (`syncKeysTo`):
 
 ```ts
-// owvy.config.ts
+// ship.config.ts
 import { defineConfig } from '@owvy/ship';
 import { onePasswordKeys, vercel } from '@owvy/ship/plugins';
 
@@ -197,18 +195,16 @@ const keys = onePasswordKeys({
 const migrate = { run: 'npx drizzle-kit migrate', env: { DATABASE_URL: keys.DATABASE_URL_UNPOOLED } };
 
 export default defineConfig({
-  ship: {
-    environments: {
-      preview: {
-        keys: keys.Preview,
-        syncKeysTo: vercel({ environment: 'preview' }),
-        deploy: [migrate, 'vercel deploy'],
-      },
-      production: {
-        keys: keys.Live,
-        syncKeysTo: vercel({ environment: 'production' }),
-        deploy: [migrate, 'vercel deploy --prod'],
-      },
+  environments: {
+    preview: {
+      keys: keys.Preview,
+      syncKeysTo: vercel({ environment: 'preview' }),
+      deploy: [migrate, 'vercel deploy'],
+    },
+    production: {
+      keys: keys.Live,
+      syncKeysTo: vercel({ environment: 'production' }),
+      deploy: [migrate, 'vercel deploy --prod'],
     },
   },
 });

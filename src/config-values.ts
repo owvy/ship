@@ -1,13 +1,13 @@
 /**
- * The building blocks for checking `owvy.config.ts`, on zod/mini, with
- * errors that name the key: `owvy.config.ts: "ship.media.maxFiles" must be
+ * The building blocks for checking `ship.config.ts`, on zod/mini, with
+ * errors that name the key: `ship.config.ts: "media.maxFiles" must be
  * a whole number of at least 1.`
  */
 
 import * as z from 'zod/mini';
 
 /** The config file `loadConfig` reads first, at the repository root. */
-export const configFileName = 'owvy.config.ts';
+export const configFileName = 'ship.config.ts';
 
 /** How a secret reference may start: 1Password, an environment variable, or a command. */
 export const secretPrefixes = ['op://', 'env:', 'cmd:'] as const;
@@ -130,12 +130,15 @@ export const namedRecord = <Value extends z.core.SomeType>(
 	return z._default(z.record(name, value), {});
 };
 
-/** Where a value sits in the config, such as `ship.environments.app.deploy[0]`. */
+/** Where a value sits in the config, such as `environments.app.deploy[0]`. */
 function where(path: readonly PropertyKey[]): string {
-	return path.reduce<string>(
-		(joined, part) => (typeof part === 'number' ? `${joined}[${String(part)}]` : `${joined}.${String(part)}`),
-		'ship',
-	);
+	return path.reduce<string>((joined, part) => {
+		if (typeof part === 'number') {
+			return `${joined}[${String(part)}]`;
+		}
+
+		return joined === '' ? String(part) : `${joined}.${String(part)}`;
+	}, '');
 }
 
 /** One line per problem, naming where it is. */
@@ -145,7 +148,8 @@ function problemLine(issue: z.core.$ZodIssue, prefix: readonly PropertyKey[]): s
 	}
 
 	const message = issue.code === 'invalid_key' ? (issue.issues[0]?.message ?? issue.message) : issue.message;
-	return `${configFileName}: "${where([...prefix, ...issue.path])}" ${message}.`;
+	const at = where([...prefix, ...issue.path]);
+	return at === '' ? `${configFileName}: the config ${message}.` : `${configFileName}: "${at}" ${message}.`;
 }
 
 /** The words for a problem no schema has its own words for. */
@@ -155,7 +159,7 @@ function fallbackMessage(issue: z.core.$ZodRawIssue): string {
 
 /**
  * `value` checked by `schema`, or a ConfigError naming each problem and
- * where it is; `prefix` is where `value` sits under `ship`.
+ * where it is; `prefix` is where `value` sits in the config.
  */
 export function parseWith<Output>(
 	schema: z.ZodMiniType<Output>,

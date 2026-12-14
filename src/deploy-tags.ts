@@ -133,7 +133,7 @@ export function formatPendingReport(since: SinceLastDeploy, siteName: string): s
 	if (watchedChanges.length > 0) {
 		lines.push(
 			'',
-			`!! ${count(watchedChanges.length, 'file', 'files')} from ship.warnWhenChanged changed since the last deploy:`,
+			`!! ${count(watchedChanges.length, 'file', 'files')} from warnWhenChanged changed since the last deploy:`,
 			...watchedChanges.map((file) => `  ${file}`),
 		);
 	}

@@ -19,30 +19,28 @@ async function writeNew(context: Context, relative: string, content: Buffer | st
 	context.print(`  created  ${relative}`);
 }
 
-/** A starting `owvy.config.ts`. */
+/** A starting `ship.config.ts`. */
 const configTemplate = `import { defineConfig } from '@owvy/ship';
 
 export default defineConfig({
-	ship: {
-		environments: {
-			production: {
-				url: 'https://example.com',
-				beforeDeploy: ['npm test'],
-				deploy: ['npm run deploy'],
-				afterDeploy: [],
-				notify: true,
-			},
+	environments: {
+		production: {
+			url: 'https://example.com',
+			beforeDeploy: ['npm test'],
+			deploy: ['npm run deploy'],
+			afterDeploy: [],
+			notify: true,
 		},
-		notify: {
-			slack: { channel: '#release', token: 'env:SLACK_BOT_TOKEN' },
-		},
-		screenshots: { baseUrl: 'http://localhost:3000' },
 	},
+	notify: {
+		slack: { channel: '#release', token: 'env:SLACK_BOT_TOKEN' },
+	},
+	screenshots: { baseUrl: 'http://localhost:3000' },
 });
 `;
 
 /**
- * `init`: adds owvy.config.ts and the changelog folder to a repository,
+ * `init`: adds ship.config.ts and the changelog folder to a repository,
  * leaving any file that exists alone.
  */
 export async function init(context: Context): Promise<void> {

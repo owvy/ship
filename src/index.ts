@@ -21,7 +21,6 @@ export {
 	type EnvironmentOptions,
 	findEnvironment,
 	loadConfig,
-	type OwvyConfig,
 	parseConfig,
 	repositoryFromRemote,
 	type ScreenshotSettings,

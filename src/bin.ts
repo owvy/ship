@@ -7,7 +7,7 @@ import { main } from './cli/main.js';
 import { configFileName } from './config-values.js';
 
 // An app without "type": "module" in package.json makes Node warn on every
-// run that owvy.config.ts was parsed twice. The file is ours to load, so
+// run that ship.config.ts was parsed twice. The file is ours to load, so
 // that one warning is left out; every other warning still shows.
 const nodeWarnings = process.listeners('warning');
 process.removeAllListeners('warning');

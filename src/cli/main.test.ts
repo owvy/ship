@@ -101,10 +101,10 @@ beforeEach(() => {
 	sh('config', 'user.name', 'Test');
 	sh('remote', 'add', 'origin', path.join(parent, 'origin.git'));
 	write(
-		'owvy.config.ts',
+		'ship.config.ts',
 		[
-			'const config: { ship: Record<string, unknown> } = {',
-			"\tship: { notify: { slack: {} }, warnWhenChanged: ['db/migrations/**', 'vercel.json'], environments: { app: { url: 'https://acme.app', notify: true, deploy: 'echo deploy' }, bad: { deploy: 'fail' }, prod: { dependsOn: ['app'], confirmByTyping: true, beforeDeploy: 'echo check', deploy: { run: 'echo prod', env: { TOKEN: 'env:SHIP_TEST_TOKEN' } }, afterDeploy: 'fail verify', rollbackHint: 'vercel rollback' }, hosted: { beforeDeploy: 'echo long', deploy: 'vercel deploy --prod' }, loud: { notify: true, deploy: 'fail loudly' }, paused: { disabled: 'Neon migration until Friday', deploy: 'echo paused' }, after: { dependsOn: ['paused'], deploy: 'echo after' } } },",
+			'const config: Record<string, unknown> = {',
+			"\tnotify: { slack: {} }, warnWhenChanged: ['db/migrations/**', 'vercel.json'], environments: { app: { url: 'https://acme.app', notify: true, deploy: 'echo deploy' }, bad: { deploy: 'fail' }, prod: { dependsOn: ['app'], confirmByTyping: true, beforeDeploy: 'echo check', deploy: { run: 'echo prod', env: { TOKEN: 'env:SHIP_TEST_TOKEN' } }, afterDeploy: 'fail verify', rollbackHint: 'vercel rollback' }, hosted: { beforeDeploy: 'echo long', deploy: 'vercel deploy --prod' }, loud: { notify: true, deploy: 'fail loudly' }, paused: { disabled: 'Neon migration until Friday', deploy: 'echo paused' }, after: { dependsOn: ['paused'], deploy: 'echo after' } },",
 			'};',
 			'export default config;',
 			'',
@@ -152,10 +152,10 @@ describe('owvy-ship', () => {
 	});
 
 	it('sets a repository up without overwriting anything', async () => {
-		rmSync(path.join(repo.root, 'owvy.config.ts'));
+		rmSync(path.join(repo.root, 'ship.config.ts'));
 		const run = context();
 		expect([await main(['init'], run), ...run.errors]).toStrictEqual([0]);
-		expect(readFileSync(path.join(repo.root, 'owvy.config.ts'), 'utf8')).toContain('defineConfig({');
+		expect(readFileSync(path.join(repo.root, 'ship.config.ts'), 'utf8')).toContain('defineConfig({');
 		expect(readFileSync(path.join(repo.root, 'changelog/HISTORY.md'), 'utf8')).toContain('<!-- changelog:entries -->');
 		expect(run.output.join('\n')).toContain('"prepare": "skills sync -y"');
 		expect(await main(['init'], run)).toBe(0);
@@ -227,7 +227,7 @@ describe('owvy-ship', () => {
 		expect(printed).toContain('*A new page* #12');
 		expect(printed).toContain('Add a page');
 		expect(printed).toContain(
-			'!! 1 file from ship.warnWhenChanged changed since the last deploy:\n  db/migrations/0002_add.sql\n',
+			'!! 1 file from warnWhenChanged changed since the last deploy:\n  db/migrations/0002_add.sql\n',
 		);
 
 		const before = run.output.length;
@@ -585,7 +585,7 @@ describe('owvy-ship', () => {
 		const run = context();
 		expect(await main(['deploy', 'paused', '--yes'], run)).toBe(1);
 		expect(run.errors.at(-1)).toBe(
-			'paused is disabled (Neon migration until Friday). Remove ship.environments.paused.disabled in owvy.config.ts to deploy it again.',
+			'paused is disabled (Neon migration until Friday). Remove environments.paused.disabled in ship.config.ts to deploy it again.',
 		);
 		expect(await main(['deploy', 'after', '--yes'], run)).toBe(1);
 		expect(run.errors.at(-1)).toContain('paused is disabled');

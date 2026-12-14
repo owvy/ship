@@ -11,7 +11,7 @@ import { deploy } from './ship-deploy.js';
 const usage = `owvy-ship: changelog fragments, release media, deploy tags and Slack release posts
 
 Usage:
-  owvy-ship init                                   add owvy.config.ts and changelog/
+  owvy-ship init                                   add ship.config.ts and changelog/
   owvy-ship changelog check <pr> [base] [head]     check a pull request's fragment and media
   owvy-ship changelog build [--dry-run] [<pr>...]  write merged fragments into changelog/HISTORY.md
   owvy-ship screenshot <pr> <path-or-url> [--size desktop|tablet|phone] [--name <file.png>]
@@ -26,7 +26,7 @@ Usage:
                                                    post one line saying a deploy failed
   owvy-ship env check|sync|pull <env> [--yes]     check, sync to the host, or write .env.local from the source
 
-Settings are read from the ship section of owvy.config.ts in the current directory.`;
+Settings are read from ship.config.ts in the current directory.`;
 
 type Command = (context: Context, commandArguments: readonly string[]) => Promise<void>;
 

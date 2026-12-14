@@ -5,7 +5,7 @@ description: Changelog fragment, release screenshots and release.md for a pull r
 
 # Release notes for a pull request
 
-This repository records what ships with `@owvy/ship`. Settings are in the `ship` section of `owvy.config.ts`; the folder below is `changelog/` unless `ship.changelog.directory` says otherwise.
+This repository records what ships with `@owvy/ship`. Settings are in `ship.config.ts`; the folder below is `changelog/` unless `changelog.directory` says otherwise.
 
 ## Every pull request: a changelog fragment
 

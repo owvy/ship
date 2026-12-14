@@ -4,7 +4,7 @@ import type { EnvTarget, EnvVariable, KeyOptions, KeySource, PluginContext } fro
 
 import { configProblem, flag, namedRecord, optionalText, options, parseWith, text } from '../config-values.js';
 
-// Symbol.for, not Symbol: the app's owvy.config.ts may load another copy of this package.
+// Symbol.for, not Symbol: the app's ship.config.ts may load another copy of this package.
 const sourceMark: unique symbol = Symbol.for('@owvy/ship/keys');
 const referenceMark: unique symbol = Symbol.for('@owvy/ship/key-reference');
 const placeMark: unique symbol = Symbol.for('@owvy/ship/key-place');
