@@ -19,7 +19,10 @@ describe('processContext', () => {
 	it('runs a command at the root with its own variables and returns its exit code', async () => {
 		const context = processContext(root.path, root.path);
 		await expect(
-			context.runCommand('test "$(pwd -P)" = "$EXPECTED" && test "$EXTRA" = yes', { EXPECTED: root.path, EXTRA: 'yes' }),
+			context.runCommand('test "$(pwd -P)" = "$EXPECTED" && test "$EXTRA" = yes', {
+				EXPECTED: root.path,
+				EXTRA: 'yes',
+			}),
 		).resolves.toBe(0);
 		await expect(context.runCommand('exit 4')).resolves.toBe(4);
 		await expect(context.runCommand('kill -TERM $$')).resolves.toBe(143);
