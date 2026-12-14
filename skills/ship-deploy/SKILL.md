@@ -24,7 +24,7 @@ npx owvy-ship deploy <env>
 
 It refuses unless the checkout is a clean default branch that matches origin. Then, from the environment's config:
 
-1. checks `.vercelignore` and the Vercel and 1Password sign-ins when its commands use `vercel` or `op`, checks that its `envFrom` source has every required variable, and reads every secret its commands need, and stops if one fails;
+1. checks `.vercelignore` and the Vercel and 1Password sign-ins when its commands use `vercel` or `op`, checks that its `keys` have every required value, and reads every secret its commands need, and stops if one fails;
 2. asks;
 3. runs its `beforeDeploy` (and that of its `dependsOn`), and stops if one fails or the checkout changed meanwhile;
 4. deploys each `dependsOn` environment, then this one: runs each `deploy` command in order and tags the commit `deploy/<env>/<UTC time>`;
@@ -44,7 +44,7 @@ Nothing changes before step 4. When a command fails it posts one line saying so 
 
 ## Environment variables
 
-When an environment in `owvy.config.ts` has an `envFrom` source, `npx owvy-ship env check <env>` says which values are missing from the source, and `env sync <env>` copies them to its host (`envTo`) after asking. Syncing changes what the live app reads on its next deploy, so run `sync` only when the person asked for it. Never print, paste or write a secret value yourself; `env pull` writes `.env.local` for local work.
+When an environment in `owvy.config.ts` has `keys`, `npx owvy-ship env check <env>` says which keys have no value where they are kept, and `env sync <env>` copies them to its host (`syncKeysTo`) after asking. Syncing changes what the live app reads on its next deploy, so run `sync` only when the person asked for it. Never print, paste or write a secret value yourself; `env pull` writes `.env.local` for local work.
 
 ## 3. After a deploy, or to fix a post
 

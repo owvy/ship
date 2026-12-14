@@ -1,6 +1,6 @@
 import { secretPrefixes } from '../config-values.js';
-import { errorText, type Step } from '../config.js';
-import { envFromPrefix } from '../environments.js';
+import { errorText, type Step, type StepValue } from '../config.js';
+import { isKeyReference, type KeyReference } from '../env/keys.js';
 import { readSecret } from '../io.js';
 import { CommandError, type Context, signalExitCode } from './context.js';
 
@@ -16,24 +16,39 @@ export interface FailedStep {
 	readonly run: string;
 }
 
-/** A value to read before the step runs: a secret, or `envFrom:KEY`. */
-const isSecret = (value: string): boolean =>
-	[...secretPrefixes, envFromPrefix].some((prefix) => value.startsWith(prefix));
+/** How a step's values are read: secret references, and keys (none by default). */
+export interface StepReaders {
+	readonly key: (reference: KeyReference) => string;
+	readonly secret: (reference: string) => Promise<string>;
+}
+
+const defaultReaders: StepReaders = {
+	key: (reference) => {
+		throw new Error(`keys.${reference.key} can't be read here.`);
+	},
+	secret: readSecret,
+};
+
+/** A step's value as the command gets it: a key's value, a secret's, or the text. */
+async function readValue(value: StepValue, readers: StepReaders): Promise<string> {
+	if (isKeyReference(value)) {
+		return readers.key(value);
+	}
+
+	return secretPrefixes.some((prefix) => value.startsWith(prefix)) ? readers.secret(value) : value;
+}
 
 /**
- * Reads every secret reference of `steps`, so a missing one stops the run
- * before anything changed. Values never reach the output.
+ * Reads every secret reference and key of `steps`, so a missing one stops
+ * the run before anything changed. Values never reach the output.
  */
-export async function readySteps(
-	steps: readonly Step[],
-	read: (reference: string) => Promise<string> = readSecret,
-): Promise<ReadyStep[]> {
+export async function readySteps(steps: readonly Step[], readers: StepReaders = defaultReaders): Promise<ReadyStep[]> {
 	const ready: ReadyStep[] = [];
 	for (const step of steps) {
 		const env: Record<string, string> = {};
 		for (const [name, value] of Object.entries(step.env)) {
 			try {
-				env[name] = isSecret(value) ? await read(value) : value;
+				env[name] = await readValue(value, readers);
 			} catch (error) {
 				throw new CommandError(`Stopped before anything changed: ${name} for \`${step.run}\`: ${errorText(error)}`, {
 					cause: error,

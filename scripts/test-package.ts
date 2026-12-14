@@ -63,11 +63,11 @@ try {
 	const plugins = run('node', [
 		'--input-type=module',
 		'-e',
-		"import('@owvy/ship/plugins').then((m) => console.log([m.onePassword, m.vercel, m.envFiles].map((each) => typeof each).join(' ')))",
+		"import('@owvy/ship/plugins').then((m) => console.log([m.onePasswordKeys, m.vercel, m.envFileKeys].map((each) => typeof each).join(' ')))",
 	]);
 	check(
 		plugins.trim() === 'function function function',
-		'import @owvy/ship/plugins gives onePassword, vercel and envFiles',
+		'import @owvy/ship/plugins gives onePasswordKeys, vercel and envFileKeys',
 	);
 
 	run('git', ['add', '-A']);

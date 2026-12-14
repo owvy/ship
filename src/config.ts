@@ -17,11 +17,10 @@ import {
 	textList,
 	textOr,
 } from './config-values.js';
-import { type DeclaredVariable, envVariablesSchema, readEnvVariables, type VariableOptions } from './env/settings.js';
 import { type Environment, type EnvironmentOptions, environmentsSchema, readEnvironments } from './environments.js';
 
 export { configFileName } from './config-values.js';
-export type { Environment, EnvironmentOptions, Step, StepOption } from './environments.js';
+export type { Environment, EnvironmentKeys, EnvironmentOptions, Step, StepOption, StepValue } from './environments.js';
 
 /** Where `owvy-ship screenshot` opens pages. */
 export interface ScreenshotSettings {
@@ -55,8 +54,6 @@ export interface ShipConfig {
 		readonly maxBullets: number;
 		readonly maxHeadlineLength: number;
 	};
-	/** Variables that need more than a value, for `owvy-ship env`. */
-	readonly envVariables: readonly DeclaredVariable[];
 	readonly environments: Readonly<Record<string, Environment>>;
 	/** `owner/name` on GitHub, read from the `origin` remote. */
 	readonly repository: string;
@@ -84,8 +81,6 @@ export interface SlackSettings {
 /** What you may set under `ship` in `owvy.config.ts`; everything is optional. */
 export interface ShipOptions {
 	readonly changelog?: Partial<ShipConfig['changelog']>;
-	/** Variables that need more than a value: required ones, public ones, notes. */
-	readonly envVariables?: Readonly<Record<string, VariableOptions>>;
 	readonly environments?: Readonly<Record<string, EnvironmentOptions>>;
 	readonly defaultBranch?: string;
 	readonly media?: Partial<ShipConfig['media']>;
@@ -121,21 +116,28 @@ const optionalSlack = z._default(z.nullable(slackSchema), null);
 
 // Every option of ShipOptions has a schema (the `satisfies`), and an
 // option the schema doesn't know is an error with a "Did you mean".
-const shipSchema = options({
-	changelog: group({ directory: textOr('changelog'), maxBullets: count(5) }),
-	defaultBranch: textOr('main'),
-	envVariables: envVariablesSchema,
-	environments: environmentsSchema,
-	media: group({ maxClipBytes: count(5_000_000), maxFiles: count(3), maxImageBytes: count(1_000_000) }),
-	notify: group({ slack: optionalSlack }),
-	releaseNote: group({ maxBulletLength: count(100), maxBullets: count(3), maxHeadlineLength: count(60) }),
-	screenshots: group({
-		baseUrl: textOr('http://localhost:3000'),
-		browserPath: optionalText(),
-		waitUntilHidden: optionalText(),
-	}),
-	warnWhenChanged: textList("paths, such as ['prisma/migrations/**']"),
-} satisfies Record<keyof ShipOptions, z.core.SomeType>);
+const shipSchema = options(
+	{
+		changelog: group({ directory: textOr('changelog'), maxBullets: count(5) }),
+		defaultBranch: textOr('main'),
+		environments: environmentsSchema,
+		media: group({ maxClipBytes: count(5_000_000), maxFiles: count(3), maxImageBytes: count(1_000_000) }),
+		notify: group({ slack: optionalSlack }),
+		releaseNote: group({ maxBulletLength: count(100), maxBullets: count(3), maxHeadlineLength: count(60) }),
+		screenshots: group({
+			baseUrl: textOr('http://localhost:3000'),
+			browserPath: optionalText(),
+			waitUntilHidden: optionalText(),
+		}),
+		warnWhenChanged: textList("paths, such as ['prisma/migrations/**']"),
+	} satisfies Record<keyof ShipOptions, z.core.SomeType>,
+	{
+		moved: {
+			envVariables:
+				"Keys are listed where they are kept, such as onePasswordKeys({ vault, items }, { DATABASE_URL: { note: '…' } }), and set on each environment's keys",
+		},
+	},
+);
 
 /**
  * Checks the `ship` section of `owvy.config.ts` and fills in its defaults.
@@ -152,7 +154,6 @@ export function parseConfig(source: unknown, repository: string | null = null): 
 
 	return {
 		...ship,
-		envVariables: readEnvVariables(ship.envVariables, Object.keys(environments)),
 		environments,
 		repository: repository ?? 'unknown/repository',
 	};

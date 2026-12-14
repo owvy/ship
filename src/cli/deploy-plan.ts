@@ -2,7 +2,7 @@ import type { Environment, Step } from '../config.js';
 import type { SignInCheck } from '../sign-ins.js';
 
 import { secretPrefixes } from '../config-values.js';
-import { envFromPrefix } from '../environments.js';
+import { isKeyReference } from '../env/keys.js';
 
 /** What `deploy --dry-run` knows without running, reading or changing anything. */
 export interface DeployPlan {
@@ -12,7 +12,7 @@ export interface DeployPlan {
 	readonly beforeDeploySkipped: boolean;
 	/** The environments in order: `dependsOn` first, then the one asked for. */
 	readonly chain: readonly (readonly [string, Environment])[];
-	/** Other checks made before anything changes, such as an environment's variables. */
+	/** Other checks made before anything changes, such as an environment's keys. */
 	readonly checks: readonly string[];
 	/** The environment asked for. */
 	readonly key: string;
@@ -28,20 +28,36 @@ export interface DeployPlan {
 const numbered = (steps: readonly Step[]): string[] =>
 	steps.map((step, index) => `  ${String(index + 1)}. ${step.run}`);
 
-/** Each secret a step reads, by variable, with where it comes from. */
-const secretsOf = (steps: readonly Step[]): string[] =>
-	steps.flatMap((step) =>
-		Object.entries(step.env)
-			.filter(([, value]) => [...secretPrefixes, envFromPrefix].some((prefix) => value.startsWith(prefix)))
-			.map(([name, value]) => `  read ${name} for \`${step.run}\` from ${value}`),
-	);
+/** Where a step's value comes from, when it is read rather than given: `keys.DATABASE_URL` or the reference. */
+function readFrom(value: Step['env'][string]): string | null {
+	if (isKeyReference(value)) {
+		return `keys.${value.key}`;
+	}
 
-/** What deploying one environment does: its variables to `envTo`, its commands, then the tag. */
+	return secretPrefixes.some((prefix) => value.startsWith(prefix)) ? value : null;
+}
+
+/** Each secret a step reads, by variable, with where it comes from. */
+function secretsOf(steps: readonly Step[]): string[] {
+	const lines: string[] = [];
+	for (const step of steps) {
+		for (const [name, value] of Object.entries(step.env)) {
+			const from = readFrom(value);
+			if (from !== null) {
+				lines.push(`  read ${name} for \`${step.run}\` from ${from}`);
+			}
+		}
+	}
+
+	return lines;
+}
+
+/** What deploying one environment does: its keys to `syncKeysTo`, its commands, then the tag. */
 function deploySection(name: string, each: Environment): string[] {
 	const sync =
-		each.envFrom === null || each.envTo === null
+		each.keys === null || each.syncKeysTo === null
 			? []
-			: [{ env: {}, run: `write its variables from ${each.envFrom.describe()} to ${each.envTo.name}` }];
+			: [{ env: {}, run: `write its keys from ${each.keys.source.describe(name)} to ${each.syncKeysTo.name}` }];
 	return [
 		`Deploy ${each.name}:`,
 		...numbered([...sync, ...each.deploy]),

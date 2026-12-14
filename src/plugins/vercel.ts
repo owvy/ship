@@ -15,6 +15,12 @@ export interface VercelOptions {
 	readonly ignore?: readonly string[];
 	/** Default: `VERCEL_PROJECT_ID`, else the project `vercel link` saved in `.vercel/`. */
 	readonly projectId?: string;
+	/**
+	 * Keys whose value stays readable in Vercel's dashboard, such as public
+	 * keys: names, or a prefix ending in `*` (`'NEXT_PUBLIC_*'`). Every other
+	 * key is stored as sensitive, which nobody can read back.
+	 */
+	readonly readable?: readonly string[];
 	/** Default: `VERCEL_ORG_ID`, else the one `vercel link` saved. */
 	readonly teamId?: string;
 	/** A secret reference to a Vercel token. Default: `VERCEL_TOKEN`, else your `vercel login`. */
@@ -169,10 +175,15 @@ async function readProject(options: VercelOptions, rootDirectory: string): Promi
 	return { projectId, teamId: teamId?.startsWith('team_') === true ? teamId : null };
 }
 
+/** Whether `key` matches one of `patterns`: a name, or a prefix ending in `*`. */
+const matches = (key: string, patterns: readonly string[]): boolean =>
+	patterns.some((pattern) => (pattern.endsWith('*') ? key.startsWith(pattern.slice(0, -1)) : key === pattern));
+
 /**
- * Writes an environment's variables to one Vercel environment of a project
- * with the REST API; secrets are stored as `sensitive` (unreadable
- * afterwards), the rest as `encrypted`. A variable shared by several
+ * Writes an environment's keys to one Vercel environment of a project with
+ * the REST API, as `sensitive` (unreadable afterwards) unless `readable`
+ * names them. Vercel's development environment can't hold sensitive values,
+ * so there every key is `encrypted`. A variable shared by several
  * environments or tied to a Git branch is left alone, since changing it
  * would change more than asked. Nothing is ever deleted.
  */
@@ -226,7 +237,8 @@ export function vercel(options: VercelOptions): EnvTarget {
 					...comment(value),
 					key: value.variable.key,
 					target: [target],
-					type: value.variable.secret ? 'sensitive' : 'encrypted',
+					type:
+						target === 'development' || matches(value.variable.key, options.readable ?? []) ? 'encrypted' : 'sensitive',
 					value: value.value,
 				})),
 			);

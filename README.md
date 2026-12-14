@@ -83,18 +83,17 @@ The GitHub repository is read from the `origin` remote (or `GITHUB_REPOSITORY` i
 | `afterDeploy`     | Commands that check the live environment, such as read-only smoke tests. A failure can't undo the deploy.                                       | none                    |
 | `rollbackHint`    | The command shown (never run) when `afterDeploy` fails.                                                                                         | none                    |
 | `confirmByTyping` | Ask the person to type the environment's key instead of answering yes.                                                                          | `false`                 |
-| `envFrom`         | Where its variables are kept: a source plugin, such as `onePassword({ ... })` (see Environment variables).                                      | none                    |
-| `envTo`           | Where `env sync` copies them, which `deploy` does by itself before the `deploy` commands: a target plugin, such as `vercel({ ... })`.           | none                    |
+| `keys`            | Its keys: where they are kept and which ones, such as `onePasswordKeys({ ... }, { ... })` (see Keys).                                           | none                    |
+| `syncKeysTo`      | Where `env sync` copies them, which `deploy` does by itself before the `deploy` commands, such as `vercel({ ... })`.                            | none                    |
 | `notify`          | Post each deploy to the channels in `ship.notify`.                                                                                              | `false`                 |
 
-Each command is a string, or `{ run, env }` to give that command its own environment variables. An `env` value starting with `op://`, `env:` or `cmd:` is a secret, read before anything changes and never printed. In `deploy` and `afterDeploy`, `envFrom:KEY` takes `KEY` from the environment's `envFrom` source, which deploy has already read: `{ run: 'npx drizzle-kit migrate', env: { DATABASE_URL: 'envFrom:DATABASE_URL_UNPOOLED' } }`. No other command gets the source's values.
+Each command is a string, or `{ run, env }` to give that command its own environment variables. An `env` value starting with `op://`, `env:` or `cmd:` is a secret, read before anything changes and never printed. In `deploy` and `afterDeploy`, a value can also be one of the environment's keys, which deploy has already read: `{ run: 'npx drizzle-kit migrate', env: { DATABASE_URL: keys.DATABASE_URL_UNPOOLED } }`. No other command gets the keys' values.
 
 **Everything else:**
 
 | Option                                                           | What it does                                                                                                                                                                                                                               | Default                           |
 | ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------- |
 | `notify.slack.channel`, `notify.slack.token`                     | Where releases are posted, and the bot token (a secret reference).                                                                                                                                                                         | `#release`, `env:SLACK_BOT_TOKEN` |
-| `envVariables`                                                   | Variables that need more than a value (see Environment variables).                                                                                                                                                                         | none                              |
 | `warnWhenChanged`                                                | Paths (git pathspecs) that deserve a second look before a deploy, such as `['prisma/migrations/**', 'vercel.json']`. `pending` and `deploy` list the files under them that changed since the last deploy. A warning only; it never blocks. | none                              |
 | `screenshots.baseUrl`                                            | Where the app runs locally; page paths are opened from here.                                                                                                                                                                               | `http://localhost:3000`           |
 | `screenshots.waitUntilHidden`                                    | A CSS selector for loading placeholders to wait out.                                                                                                                                                                                       | none                              |
@@ -148,10 +147,10 @@ npx owvy-ship deploy <env> --skip-before-deploy   # an emergency fix: no beforeD
 
 `deploy` refuses unless the checkout is a clean default branch that matches origin, then shows what ships (with any `warnWhenChanged` files that changed) and:
 
-1. makes the automatic checks: when a command calls `vercel`, that `.vercelignore` keeps out every root entry of `.gitignore` (`vercel deploy` uploads the folder from disk) and that `vercel whoami` passes; when one calls `op`, that 1Password is unlocked; and for each environment with an `envFrom` source, that every required variable is there (`env check`) and, with `envTo`, what the sync will change. Then it reads every secret the commands need. A check of your own goes first in `beforeDeploy`. Any failure stops it in seconds, not after the tests;
+1. makes the automatic checks: when a command calls `vercel`, that `.vercelignore` keeps out every root entry of `.gitignore` (`vercel deploy` uploads the folder from disk) and that `vercel whoami` passes; when one calls `op`, that 1Password is unlocked; and for each environment with `keys`, that every required key has a value (`env check`) and, with `syncKeysTo`, what the sync will change. Then it reads every secret the commands need. A check of your own goes first in `beforeDeploy`. Any failure stops it in seconds, not after the tests;
 2. asks (`--yes` answers it; with `confirmByTyping` the key must be typed, or passed as `--confirm <env>`);
 3. runs `beforeDeploy` of the environment and of its `dependsOn`, and stops if one fails or the checkout changed while they ran;
-4. deploys each `dependsOn` environment, then this one: its variables to `envTo` (as read in step 1), each `deploy` command in order, then a `deploy/<env>/<time>` tag;
+4. deploys each `dependsOn` environment, then this one: its keys to `syncKeysTo` (as read in step 1), each `deploy` command in order, then a `deploy/<env>/<time>` tag;
 5. runs `afterDeploy`; a failure can't undo the deploy, so it says so loudly with `rollbackHint`;
 6. posts the release to Slack when `notify` is on, or one line saying what failed.
 
@@ -172,90 +171,105 @@ npx owvy-ship notify <env> --failed "Migrations failed" [--failed-at demo]
 
 `notify` reads the pictures and release notes from the current checkout, so run it from the commit you deployed. Without `--yes` it shows the post and asks first. Slack failures exit with 1; a deploy script that must not fail on them can ignore that.
 
-## Environment variables
+## Keys
 
-Each environment says where its variables come from (`envFrom`, like Kubernetes' `envFrom`) and, if it has a host, where `env sync` copies them (`envTo`):
+List the keys the app uses once, where they are kept, and give each environment those keys and, if it has a host, where `env sync` copies them (`syncKeysTo`):
 
 ```ts
 // owvy.config.ts
 import { defineConfig } from '@owvy/ship';
-import { envFiles, onePassword, vercel } from '@owvy/ship/plugins';
+import { onePasswordKeys, vercel } from '@owvy/ship/plugins';
+
+const keys = onePasswordKeys(
+  {
+    vault: 'Acme',
+    // The 1Password item of each environment, and `shared`, the item for shared keys.
+    items: { preview: 'Preview', production: 'Live', shared: 'Global' },
+  },
+  {
+    APP_SECRET_KEY: { note: 'Never change it: stored tokens are encrypted with it.' },
+    DATABASE_URL: { note: 'Neon, pooled' },
+    DATABASE_URL_UNPOOLED: { copy: false }, // only the migration command reads it
+    RESEND_API_KEY: { shared: true }, // one value for every environment, from Global
+    STRIPE_SECRET_KEY: { required: ['production'] }, // missing on preview is fine
+    NEXT_PUBLIC_POSTHOG_TOKEN: { required: false },
+  },
+);
 
 export default defineConfig({
   ship: {
     environments: {
-      local: {
-        envFrom: envFiles('.env.example', '.env.secrets'),
-      },
       preview: {
-        envFrom: onePassword({ vault: 'Acme', item: 'Preview', sharedItem: 'Global' }),
-        envTo: vercel({ environment: 'preview' }),
+        keys,
+        syncKeysTo: vercel({ environment: 'preview', readable: ['NEXT_PUBLIC_*'] }),
+        deploy: [
+          { run: 'npx drizzle-kit migrate', env: { DATABASE_URL: keys.DATABASE_URL_UNPOOLED } },
+          'vercel deploy',
+        ],
       },
       production: {
-        envFrom: onePassword({ vault: 'Acme', item: 'Live', sharedItem: 'Global' }),
-        envTo: vercel({ environment: 'production' }),
-        deploy: 'vercel deploy --prod',
+        keys,
+        syncKeysTo: vercel({ environment: 'production', readable: ['NEXT_PUBLIC_*'] }),
+        deploy: [
+          { run: 'npx drizzle-kit migrate', env: { DATABASE_URL: keys.DATABASE_URL_UNPOOLED } },
+          'vercel deploy --prod',
+        ],
       },
     },
   },
 });
 ```
 
-Every variable the source holds is synced, as a secret. Add `envVariables` only for the ones that need more than a value:
+Each environment reads its own item, so `DATABASE_URL` is the `DATABASE_URL` field of `Preview` for preview and of `Live` for production. Only the listed keys are read, checked and copied; anything else in the item is left alone. Every environment that uses `keys` needs a line in `items`, and a typo such as `keys.DATABASE_URL_UNPOOLD` is a type error in the editor.
 
-```ts
-envVariables: {
-  APP_SECRET_KEY: { required: true, note: 'Never change it: stored tokens are encrypted with it.' },
-  NEXT_PUBLIC_POSTHOG_TOKEN: { secret: false },
-  RESEND_API_KEY: { required: ['production'] }, // missing on preview is fine
-  DATABASE_URL_UNPOOLED: { sync: false }, // only the migration command reads it
-},
-```
-
-| Variable option | What it does                                                                                                                                                 | Default |
-| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------- |
-| `required`      | `true`: every environment needs it. A list, such as `['production']`: only those do; elsewhere it's optional. The list may only name keys of `environments`. | `false` |
-| `secret`        | `false` for values that may be shown, such as public keys.                                                                                                   | `true`  |
-| `note`          | Why it exists or how to handle it; Vercel keeps it as the variable's comment.                                                                                | none    |
-| `sync`          | `false` keeps it out of `envTo`, for a value only deploy commands read, such as a migration URL. `env check` and `env pull` still see it.                    | `true`  |
+| Key option | What it does                                                                                                                                 | Default |
+| ---------- | -------------------------------------------------------------------------------------------------------------------------------------------- | ------- |
+| `required` | `true`: every environment needs a value. `false`: none does. A list, such as `['production']`: only those do. It may only name environments. | `true`  |
+| `shared`   | One value for every environment, from the shared item (`items.shared`) instead of the environment's own.                                     | `false` |
+| `copy`     | `false` keeps it out of `syncKeysTo`, for a key only deploy commands read, such as a migration URL. `env check` and `env pull` still see it. | `true`  |
+| `note`     | Why it exists or how to handle it; Vercel keeps it as the variable's comment.                                                                | none    |
 
 ```sh
-npx owvy-ship env check production   # fails when a required value is missing (deploy runs it by itself)
+npx owvy-ship env check production   # fails when a required key has no value (deploy runs it by itself)
 npx owvy-ship env sync production    # shows what it would create or update, asks, writes (deploy does it by itself)
 npx owvy-ship env pull preview       # writes .env.local (it must be git-ignored); --file, --force
 ```
 
-The source is the truth: `sync` only creates and updates, never deletes. It lists what the host holds that the source doesn't, and leaves alone what it can't change safely (on Vercel: a variable shared by several environments, or tied to a Git branch). Values are never printed.
+The keys list is the truth: `sync` only creates and updates, never deletes. It lists what the host holds that isn't a key, and leaves alone what it can't change safely (on Vercel: a variable shared by several environments, or tied to a Git branch). Values are never printed.
 
 ### Built-in plugins
 
-| Plugin                                      | What it does                                                                                                                                                                      |
-| ------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `onePassword({ vault, item, sharedItem? })` | Reads `item` with the `op` CLI (signed in, or `OP_SERVICE_ACCOUNT_TOKEN`). Fields named like a variable (`API_KEY`) are the values; `sharedItem`'s fields come underneath.        |
-| `envFiles(...files)`                        | Reads `.env` files; a later file wins.                                                                                                                                            |
-| `vercel({ environment, ignore?, token? })`  | Writes to one Vercel environment of the project `vercel link` saved (or `VERCEL_PROJECT_ID`), as you are signed in with `vercel login` (or `VERCEL_TOKEN`, or `token: 'op://…'`). |
+| Plugin                                                | What it does                                                                                                                                                                                                                                                                                                                                                                        |
+| ----------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `onePasswordKeys({ vault, items }, keys)`             | Reads each environment's item with the `op` CLI (signed in, or `OP_SERVICE_ACCOUNT_TOKEN`): a key is the field with its name. Never writes to 1Password.                                                                                                                                                                                                                            |
+| `envFileKeys({ files }, keys)`                        | Reads `.env` files, such as `files: { local: ['.env', '.env.local'], shared: ['.env'] }`; a later file wins.                                                                                                                                                                                                                                                                        |
+| `vercel({ environment, readable?, ignore?, token? })` | Writes to one Vercel environment of the project `vercel link` saved (or `VERCEL_PROJECT_ID`), as you are signed in with `vercel login` (or `VERCEL_TOKEN`, or `token: 'op://…'`). Keys are stored as sensitive (nobody can read them back) except those `readable` names, such as `'NEXT_PUBLIC_*'`. In Vercel's development environment every key is readable, as Vercel requires. |
 
-Share settings with a constant: `const vault = { vault: 'Acme', sharedItem: 'Global' }`, then `onePassword({ ...vault, item: 'Live' })`.
-
-A plugin is a plain object, so another vault or host needs nothing from this package. The `EnvSource` and `EnvTarget` types describe them:
+Another vault or host needs nothing from this package: `makeKeys` turns a `KeySource` (a name, the keys, and how to read one environment's values) into the object apps use, and a host is a plain `EnvTarget` object:
 
 ```ts
-const doppler = (config: string): EnvSource => ({
-  name: 'Doppler',
-  describe: () => `Doppler config ${config}`,
-  read: async (context) => {
-    const json = await context.exec('doppler', [
-      'secrets',
-      'download',
-      '--no-file',
-      '--format',
-      'json',
-      '--config',
-      config,
-    ]);
-    return new Map(Object.entries(JSON.parse(json) as Record<string, string>));
-  },
-});
+import { type KeyOptions, makeKeys } from '@owvy/ship';
+
+const dopplerKeys = <Key extends string>(configs: Record<string, string>, keys: Record<Key, KeyOptions>) =>
+  makeKeys({
+    name: 'Doppler',
+    keys,
+    describe: (environment) => `Doppler config ${configs[environment] ?? '?'}`,
+    problem: (environment) => (configs[environment] === undefined ? 'has no Doppler config' : null),
+    read: async (context, environment) => {
+      const json = await context.exec('doppler', [
+        'secrets',
+        'download',
+        '--no-file',
+        '--format',
+        'json',
+        '--config',
+        configs[environment] ?? '',
+      ]);
+      const all = new Map(Object.entries(JSON.parse(json) as Record<string, string>));
+      return new Map([...all].filter(([key]) => key in keys));
+    },
+  });
 ```
 
 Everything is also exported for scripts: `releasePost`, `postRelease`, `readSinceLastDeploy`, `buildHistory` and the rest (see `dist/index.d.ts`).

@@ -139,13 +139,13 @@ function where(path: readonly PropertyKey[]): string {
 }
 
 /** One line per problem, naming where it is. */
-function problemLine(issue: z.core.$ZodIssue): string {
+function problemLine(issue: z.core.$ZodIssue, prefix: readonly PropertyKey[]): string {
 	if (issue.code === 'unrecognized_keys') {
-		return `${configFileName}: "${where([...issue.path, issue.keys[0] ?? ''])}" ${issue.message}.`;
+		return `${configFileName}: "${where([...prefix, ...issue.path, issue.keys[0] ?? ''])}" ${issue.message}.`;
 	}
 
 	const message = issue.code === 'invalid_key' ? (issue.issues[0]?.message ?? issue.message) : issue.message;
-	return `${configFileName}: "${where(issue.path)}" ${message}.`;
+	return `${configFileName}: "${where([...prefix, ...issue.path])}" ${message}.`;
 }
 
 /** The words for a problem no schema has its own words for. */
@@ -153,14 +153,21 @@ function fallbackMessage(issue: z.core.$ZodRawIssue): string {
 	return issue.code === 'invalid_type' ? `must be ${issue.expected}` : 'is not valid';
 }
 
-/** `value` checked by `schema`, or a ConfigError naming each problem and where it is. */
-export function parseWith<Output>(schema: z.ZodMiniType<Output>, value: unknown): Output {
+/**
+ * `value` checked by `schema`, or a ConfigError naming each problem and
+ * where it is; `prefix` is where `value` sits under `ship`.
+ */
+export function parseWith<Output>(
+	schema: z.ZodMiniType<Output>,
+	value: unknown,
+	prefix: readonly PropertyKey[] = [],
+): Output {
 	const result = schema.safeParse(value, { error: fallbackMessage });
 	if (result.success) {
 		return result.data;
 	}
 
-	throw new ConfigError(result.error.issues.map((issue) => problemLine(issue)).join('\n'));
+	throw new ConfigError(result.error.issues.map((issue) => problemLine(issue, prefix)).join('\n'));
 }
 
 /** An error saying what is wrong at `path`, in the same words as a schema's. */

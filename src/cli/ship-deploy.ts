@@ -1,6 +1,5 @@
 import { type Environment, errorText, findEnvironment, type ShipConfig } from '../config.js';
 import { formatPendingReport } from '../deploy-tags.js';
-import { envFromPrefix } from '../environments.js';
 import { readSecret, readSinceLastDeploy } from '../io.js';
 import { failureMessage } from '../release-post.js';
 import { signInChecks } from '../sign-ins.js';
@@ -9,7 +8,7 @@ import { parseArguments } from './arguments.js';
 import { CommandError, type Context, repositoryUrl } from './context.js';
 import { automaticChecks, chainCommands, checkoutProblems, envChecks, vercelIgnoreProblem } from './deploy-checks.js';
 import { formatDeployPlan } from './deploy-plan.js';
-import { howItEnded, type ReadyStep, readySteps, runSteps, uniqueSteps } from './deploy-steps.js';
+import { howItEnded, type ReadyStep, readySteps, runSteps, type StepReaders, uniqueSteps } from './deploy-steps.js';
 import { channelName, lastDeployPost, pickEnvironment, recordDeploy, slackClient } from './deploy.js';
 import { type DeploySync, type PreparedEnvironment, syncForDeploy } from './env.js';
 
@@ -72,20 +71,18 @@ function deployChain(config: ShipConfig, key: string, site: Environment): [strin
 	return chain;
 }
 
-/** Reads a step's `env` reference: `envFrom:KEY` from what the checks read from the environment's source, the rest as secrets. */
-function referenceReader(prepared: PreparedEnvironment | undefined): (reference: string) => Promise<string> {
-	return async (reference) => {
-		if (!reference.startsWith(envFromPrefix)) {
-			return readSecret(reference);
-		}
+/** Reads a step's values: keys from what the checks read from the environment's keys, the rest as secrets. */
+function stepReaders(prepared: PreparedEnvironment | undefined): StepReaders {
+	return {
+		key: ({ key }) => {
+			const value = prepared?.values.get(key);
+			if (value === undefined) {
+				throw new Error(`${key} is not in ${prepared?.source ?? 'its keys'}.`);
+			}
 
-		const key = reference.slice(envFromPrefix.length);
-		const value = prepared?.values.get(key);
-		if (value === undefined) {
-			throw new Error(`${key} is not in ${prepared?.source ?? 'its envFrom'}.`);
-		}
-
-		return value;
+			return value;
+		},
+		secret: readSecret,
 	};
 }
 
@@ -137,7 +134,7 @@ interface ReadyEnvironment {
 	readonly deploy: readonly ReadyStep[];
 	readonly name: string;
 	readonly site: Environment;
-	/** The variables written to its `envTo` before `deploy`, or null without one. */
+	/** The keys written to its `syncKeysTo` before `deploy`, or null without one. */
 	readonly sync: DeploySync | null;
 	readonly verify: readonly ReadyStep[];
 }
@@ -156,7 +153,7 @@ async function shipSites(
 			try {
 				await syncForDeploy(context, each.sync);
 			} catch (error) {
-				const reason = `writing its variables to ${each.sync.target.name} failed: ${errorText(error)}`;
+				const reason = `writing its keys to ${each.sync.target.name} failed: ${errorText(error)}`;
 				await failed(each.site, reason);
 				throw new CommandError(`${each.site.name} wasn't deployed: ${reason}${untouched}`, { cause: error });
 			}
@@ -251,7 +248,7 @@ export async function deploy(context: Context, commandArguments: readonly string
 	const checks = beforeDeploySkipped ? [] : await readySteps(before);
 	const ready: ReadyEnvironment[] = [];
 	for (const [name, each] of chain) {
-		const read = referenceReader(prepared.get(name));
+		const read = stepReaders(prepared.get(name));
 		ready.push({
 			deploy: await readySteps(each.deploy, read),
 			name,

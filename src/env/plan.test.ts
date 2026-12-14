@@ -4,7 +4,7 @@ import type { EnvVariable } from './plugin.js';
 
 import { dotenvText, parseDotenv, planSync } from './plan.js';
 
-const variable = (key: string, required = false): EnvVariable => ({ key, note: null, required, secret: true });
+const variable = (key: string, required = false): EnvVariable => ({ key, note: null, required });
 
 describe('planSync', () => {
 	it('creates, updates, leaves locked ones alone, and lists the rest without deleting', () => {

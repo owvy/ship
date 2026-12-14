@@ -5,15 +5,15 @@ import { describe, expect, it, vi } from 'vitest';
 
 import type { EnvVariable, PluginContext } from '../env/plugin.js';
 
-import { envFiles } from './env-files.js';
-import { onePassword } from './one-password.js';
+import { sourceOf } from '../env/keys.js';
+import { envFileKeys } from './env-files.js';
+import { onePasswordKeys } from './one-password.js';
 import { vercel } from './vercel.js';
 
 const variable = (key: string, options: Partial<EnvVariable> = {}): EnvVariable => ({
 	key,
 	note: null,
 	required: false,
-	secret: true,
 	...options,
 });
 
@@ -37,42 +37,75 @@ async function failureOf(promise: Promise<unknown>): Promise<unknown> {
 	}
 }
 
-describe('onePassword', () => {
-	it("reads the environment's item over the shared one, keeping only variable-like fields", async () => {
+describe('onePasswordKeys', () => {
+	const items = { preview: 'Preview', production: 'Live', shared: 'Global' };
+
+	it("reads only the listed keys: each from the environment's item, shared ones from the shared item", async () => {
 		const calls: string[][] = [];
-		const items: Record<string, unknown> = {
+		const fields: Record<string, unknown> = {
 			Global: {
 				fields: [
 					{ label: 'SHARED', value: 's' },
-					{ label: 'A', value: 'old' },
+					{ label: 'A', value: 'from-global' },
 				],
 			},
 			Live: {
 				fields: [
 					{ label: 'A', value: 'a' },
 					{ label: 'B', value: '' },
+					{ label: 'SHARED', value: 'not-this-one' },
+					{ label: 'UNLISTED', value: 'u' },
 					{ label: 'notesPlain', value: 'x' },
-					{ label: 'password', value: 'y' },
 				],
 			},
 		};
 		const context = pluginContext({
 			exec: async (_command, commandArguments) => {
 				calls.push([...commandArguments]);
-				return JSON.stringify(items[commandArguments[2] ?? '']);
+				return JSON.stringify(fields[commandArguments[2] ?? '']);
 			},
 		});
-		const source = onePassword({ item: 'Live', sharedItem: 'Global', vault: 'Acme' });
-		expect([...(await source.read(context))]).toStrictEqual([
-			['SHARED', 's'],
+		const keys = onePasswordKeys({ items, vault: 'Acme' }, { A: {}, B: {}, SHARED: { shared: true } });
+		const source = sourceOf(keys);
+		expect([...(await source.read(context, 'production'))]).toStrictEqual([
 			['A', 'a'],
+			['SHARED', 's'],
 		]);
 		expect(calls).toStrictEqual([
-			['item', 'get', 'Global', '--vault', 'Acme', '--format', 'json', '--reveal'],
 			['item', 'get', 'Live', '--vault', 'Acme', '--format', 'json', '--reveal'],
+			['item', 'get', 'Global', '--vault', 'Acme', '--format', 'json', '--reveal'],
 		]);
-		expect(source.describe()).toBe('op://Acme/Live or op://Acme/Global');
-		expect(onePassword({ item: 'Preview', vault: 'Acme' }).describe()).toBe('op://Acme/Preview');
+		expect(keys.A.key).toBe('A');
+		expect(source.describe('production')).toBe('op://Acme/Live (shared: op://Acme/Global)');
+		expect(sourceOf(onePasswordKeys({ items, vault: 'Acme' }, { A: {} })).describe('preview')).toBe(
+			'op://Acme/Preview',
+		);
+	});
+
+	it('reads no shared item when no key is shared', async () => {
+		const calls: string[] = [];
+		const context = pluginContext({
+			exec: async (_command, commandArguments) => {
+				calls.push(commandArguments[2] ?? '');
+				return JSON.stringify({ fields: [{ label: 'A', value: 'a' }] });
+			},
+		});
+		await sourceOf(onePasswordKeys({ items, vault: 'Acme' }, { A: {} })).read(context, 'preview');
+		expect(calls).toStrictEqual(['Preview']);
+	});
+
+	it('names an environment without an item, and shared keys without a shared item', () => {
+		const keys = onePasswordKeys({ items: { production: 'Live' }, vault: 'Acme' }, { A: { shared: true } });
+		expect(sourceOf(keys).problem('staging')).toBe(
+			"has no 1Password item. Add it to onePasswordKeys: items: { staging: 'Its item' }",
+		);
+		expect(sourceOf(keys).problem('shared')).toContain('has no 1Password item');
+		expect(sourceOf(keys).problem('production')).toBe(
+			"has shared keys (A) but no shared item. Add items: { shared: 'Global' } to onePasswordKeys",
+		);
+		expect(
+			sourceOf(onePasswordKeys({ items, vault: 'Acme' }, { A: { shared: true } })).problem('production'),
+		).toBeNull();
 	});
 
 	it('says how to sign in when op fails', async () => {
@@ -81,7 +114,9 @@ describe('onePassword', () => {
 				throw new Error('not signed in');
 			},
 		});
-		await expect(onePassword({ item: 'Live', vault: 'Acme' }).read(context)).rejects.toThrow('Sign in to the op CLI');
+		await expect(
+			sourceOf(onePasswordKeys({ items, vault: 'Acme' }, { A: {} })).read(context, 'production'),
+		).rejects.toThrow('Sign in to the op CLI');
 	});
 
 	it('says how to install op when it is missing', async () => {
@@ -90,14 +125,16 @@ describe('onePassword', () => {
 				throw Object.assign(new Error('spawn op ENOENT'), { code: 'ENOENT' });
 			},
 		});
-		await expect(onePassword({ item: 'Live', vault: 'Acme' }).read(context)).rejects.toThrow(
-			'The 1Password CLI (op) is not installed. Install it (brew install 1password-cli) and sign in.',
-		);
+		await expect(
+			sourceOf(onePasswordKeys({ items, vault: 'Acme' }, { A: {} })).read(context, 'production'),
+		).rejects.toThrow('The 1Password CLI (op) is not installed. Install it (brew install 1password-cli) and sign in.');
 	});
 
 	it('never puts what op printed in an error', async () => {
 		const context = pluginContext({ exec: async () => '{"fields":[{"label":"API_KEY","value":"s3cret"' });
-		const failure = await failureOf(onePassword({ item: 'Live', vault: 'Acme' }).read(context));
+		const failure = await failureOf(
+			sourceOf(onePasswordKeys({ items, vault: 'Acme' }, { API_KEY: {} })).read(context, 'production'),
+		);
 		expect(failure).toBeInstanceOf(Error);
 		expect(JSON.stringify([String(failure), failure instanceof Error ? String(failure.cause) : ''])).not.toContain(
 			's3cret',
@@ -105,18 +142,28 @@ describe('onePassword', () => {
 	});
 });
 
-describe('envFiles', () => {
-	it('reads the files in order, the later one winning', async () => {
+describe('envFileKeys', () => {
+	it("reads the environment's files in order, the later one winning, and shared keys from the shared files", async () => {
 		const root = mkdtempSync(path.join(tmpdir(), 'owvy-env-'));
-		writeFileSync(path.join(root, '.env'), 'A=1\nB=2\nEMPTY=\n');
-		writeFileSync(path.join(root, '.env.production'), 'B=3\n');
+		writeFileSync(path.join(root, '.env'), 'A=1\nB=2\nEMPTY=\nS=shared\n');
+		writeFileSync(path.join(root, '.env.production'), 'B=3\nS=own\nOTHER=x\n');
 		const context = pluginContext({ rootDirectory: root });
-		expect([...(await envFiles('.env', '.env.production').read(context))]).toStrictEqual([
+		const files = { demo: ['.env.demo'], production: ['.env', '.env.production'], shared: ['.env'] };
+		const source = sourceOf(envFileKeys({ files }, { A: {}, B: {}, EMPTY: {}, S: { shared: true } }));
+		expect([...(await source.read(context, 'production'))]).toStrictEqual([
 			['A', '1'],
 			['B', '3'],
+			['S', 'shared'],
 		]);
-		await expect(envFiles('.env.demo').read(context)).rejects.toThrow(".env.demo doesn't exist.");
-		expect(envFiles('.env', '.env.production').describe()).toBe('.env, .env.production');
+		await expect(source.read(context, 'demo')).rejects.toThrow(".env.demo doesn't exist.");
+		expect(source.describe('production')).toBe('.env, .env.production');
+		expect(source.problem('production')).toBeNull();
+		expect(source.problem('local')).toBe(
+			"has no .env files. Add them to envFileKeys: files: { local: ['.env.local'] }",
+		);
+		expect(sourceOf(envFileKeys({ files: { local: ['.env'] } }, { S: { shared: true } })).problem('local')).toBe(
+			"has shared keys (S) but no shared files. Add files: { shared: ['.env'] } to envFileKeys",
+		);
 	});
 });
 
@@ -150,7 +197,12 @@ describe('vercel', () => {
 			},
 			rootDirectory: root,
 		});
-		const target = vercel({ environment: 'production', ignore: ['BLOB_STORE_ID'], token: 'op://Acme/Vercel/token' });
+		const target = vercel({
+			environment: 'production',
+			ignore: ['BLOB_STORE_ID'],
+			readable: ['NEXT_PUBLIC_*', 'APP_ID'],
+			token: 'op://Acme/Vercel/token',
+		});
 		expect(target.ignore).toStrictEqual(['BLOB_STORE_ID']);
 		expect(await target.list(context)).toStrictEqual([
 			{ id: 'e1', key: 'A', lockedBecause: null },
@@ -159,7 +211,8 @@ describe('vercel', () => {
 		]);
 		await target.create(context, [
 			{ value: 'x', variable: variable('NEW', { note: 'Why.' }) },
-			{ value: 'pk', variable: variable('PUBLIC', { secret: false }) },
+			{ value: 'pk', variable: variable('NEXT_PUBLIC_KEY') },
+			{ value: 'id', variable: variable('APP_ID') },
 		]);
 		await target.update(context, [{ id: 'e1', value: 'y', variable: variable('A') }]);
 		expect(tokenReads).toBe(1);
@@ -167,7 +220,8 @@ describe('vercel', () => {
 			{
 				body: [
 					{ comment: 'Why.', key: 'NEW', target: ['production'], type: 'sensitive', value: 'x' },
-					{ key: 'PUBLIC', target: ['production'], type: 'encrypted', value: 'pk' },
+					{ key: 'NEXT_PUBLIC_KEY', target: ['production'], type: 'encrypted', value: 'pk' },
+					{ key: 'APP_ID', target: ['production'], type: 'encrypted', value: 'id' },
 				],
 				method: 'POST',
 				url: 'https://api.vercel.com/v10/projects/prj_1/env?teamId=team_1',
@@ -176,6 +230,13 @@ describe('vercel', () => {
 		]);
 		const preview = vercel({ environment: 'preview', token: 'env:SHIP_VERCEL_TOKEN' });
 		expect((await preview.list(context)).map(({ key }) => key)).toStrictEqual(['B', 'D']);
+		// Vercel's development environment can't hold sensitive values.
+		await vercel({ environment: 'development', token: 'env:SHIP_VERCEL_TOKEN' }).create(context, [
+			{ value: 'd', variable: variable('DEV') },
+		]);
+		expect(requests.at(-1)?.body).toStrictEqual([
+			{ key: 'DEV', target: ['development'], type: 'encrypted', value: 'd' },
+		]);
 	});
 
 	it('uses VERCEL_TOKEN, else the token of `vercel login` after `vercel whoami`', async () => {

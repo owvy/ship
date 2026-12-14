@@ -49,16 +49,16 @@ export async function vercelIgnoreProblem(context: Context, commands: readonly s
 		: `\`vercel deploy\` uploads the folder from disk and doesn't read .gitignore. Add these to .vercelignore: ${missing.join(', ')}`;
 }
 
-/** The variable checks a deploy of `chain` makes: one for each environment with an `envFrom` source. */
+/** The key checks a deploy of `chain` makes: one for each environment with keys. */
 export function envChecks(chain: readonly (readonly [string, Environment])[]): string[] {
 	const checks: string[] = [];
 	for (const [key, each] of chain) {
-		if (each.envFrom === null) {
+		if (each.keys === null) {
 			continue;
 		}
 
-		const sync = each.envTo === null ? '' : `, and list what changes in ${each.envTo.name}`;
-		checks.push(`check every required variable of ${key} in ${each.envFrom.describe()}${sync}`);
+		const sync = each.syncKeysTo === null ? '' : `, and list what changes in ${each.syncKeysTo.name}`;
+		checks.push(`check every required key of ${key} in ${each.keys.source.describe(key)}${sync}`);
 	}
 
 	return checks;
@@ -68,10 +68,10 @@ export function envChecks(chain: readonly (readonly [string, Environment])[]): s
  * The checks every deploy gets without asking, from the commands it will
  * run: `.vercelignore` keeps out what `.gitignore` does, each CLI the
  * commands call is signed in, so an expired sign-in fails now, not after
- * the long checks, and each `envFrom` source has every required value.
- * Returns, by environment, what was read from its `envFrom` source: what
- * to write to its `envTo` before its deploy commands, and the values its
- * steps take with `envFrom:`, read now so nothing needs you later.
+ * the long checks, and each environment's keys have every required value.
+ * Returns, by environment, what was read from its keys: what to write to
+ * its `syncKeysTo` before its deploy commands, and the values its steps
+ * read, read now so nothing needs you later.
  */
 export async function automaticChecks(
 	context: Context,
@@ -100,7 +100,7 @@ export async function automaticChecks(
 
 	const prepared = new Map<string, PreparedEnvironment>();
 	for (const [key, each] of chain) {
-		if (each.envFrom !== null) {
+		if (each.keys !== null) {
 			prepared.set(key, await prepareForDeploy(context, config, key));
 		}
 	}

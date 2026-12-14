@@ -13,11 +13,12 @@ import {
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
-import type { EnvSource, EnvTarget } from '../env/plugin.js';
+import type { EnvTarget, KeyOptions } from '../env/plugin.js';
 import type { Browser } from './browser.js';
 import type { Context } from './context.js';
 
 import { loadConfig, parseConfig, type ShipConfig } from '../config.js';
+import { type Keys, makeKeys } from '../env/keys.js';
 import { createGit } from '../io.js';
 import { buildChangelog } from './changelog.js';
 import { main } from './main.js';
@@ -121,6 +122,17 @@ afterEach(() => {
 	visited.length = 0;
 	rmSync(path.dirname(repo.root), { force: true, recursive: true });
 });
+
+/** Keys kept in a fake vault: `values` for every environment. */
+function vaultKeys<Key extends string>(keys: Record<Key, KeyOptions>, values: ReadonlyMap<string, string>): Keys<Key> {
+	return makeKeys({
+		describe: (environment) => `vault/${environment}`,
+		keys,
+		name: 'Vault',
+		problem: () => null,
+		read: async () => new Map([...values].filter(([key]) => Object.hasOwn(keys, key))),
+	});
+}
 
 describe('owvy-ship', () => {
 	it('prints help', async () => {
@@ -397,17 +409,13 @@ describe('owvy-ship', () => {
 		expect([...run.output, ...run.errors].join('\n')).not.toContain('s3cret');
 	});
 
-	it('checks, syncs and pulls environment variables through plugins', async () => {
+	it('checks, syncs and pulls keys through plugins', async () => {
 		const written: string[] = [];
-		const source: EnvSource = {
-			describe: () => 'vault/Live',
-			name: 'Vault',
-			read: async () =>
-				new Map([
-					['A', 'a'],
-					['B', 'b value'],
-				]),
-		};
+		const vault = new Map([
+			['A', 'a'],
+			['B', 'b value'],
+			['UNLISTED', 'never read'],
+		]);
 		const target: EnvTarget = {
 			create: async (_context, values) => {
 				written.push(...values.map(({ variable }) => `create ${variable.key}`));
@@ -421,26 +429,25 @@ describe('owvy-ship', () => {
 				written.push(...values.map(({ id, variable }) => `update ${variable.key} ${id ?? ''}`));
 			},
 		};
-		const config = (required: boolean): ShipConfig =>
-			parseConfig(
-				{
-					environments: { app: { deploy: 'echo ship', envFrom: source, envTo: target }, local: { envFrom: source } },
-					envVariables: { C: { required } },
-				},
+		const config = (required: boolean): ShipConfig => {
+			const keys = vaultKeys({ A: {}, B: {}, C: { required: required ? ['app'] : false } }, vault);
+			return parseConfig(
+				{ environments: { app: { deploy: 'echo ship', keys, syncKeysTo: target }, local: { keys } } },
 				'acme/app',
 			);
+		};
 		const run = { ...context(), loadConfig: async () => config(true) };
 		expect(await main(['env', 'check', 'app'], run)).toBe(1);
-		expect(run.output.join('\n')).toContain('Not in vault/Live:\n  C REQUIRED');
+		expect(run.output.join('\n')).toContain('Not in vault/app:\n  C REQUIRED');
+		expect(await main(['env', 'check', 'local'], run)).toBe(0);
+		expect(run.output.join('\n')).toContain('Not in vault/local:\n  C\n');
 		expect(await main(['deploy', 'app', '--yes'], run)).toBe(1);
-		expect(run.errors.at(-1)).toContain('Stopped before anything changed: app is missing required values in Vault');
+		expect(run.errors.at(-1)).toContain('Stopped before anything changed: app is missing required keys in vault/app');
 		expect(await main(['deploy', 'app', '--dry-run'], run)).toBe(0);
 		expect(run.output.at(-1)).toContain(
-			'  check every required variable of app in vault/Live, and list what changes in Host\n',
+			'  check every required key of app in vault/app, and list what changes in Host\n',
 		);
-		expect(run.output.at(-1)).toContain(
-			'Deploy app:\n  1. write its variables from vault/Live to Host\n  2. echo ship\n',
-		);
+		expect(run.output.at(-1)).toContain('Deploy app:\n  1. write its keys from vault/app to Host\n  2. echo ship\n');
 		expect(commands).toStrictEqual([]);
 		expect(written).toStrictEqual([]);
 
@@ -454,8 +461,9 @@ describe('owvy-ship', () => {
 		expect(written).toStrictEqual([]);
 		expect(await main(['env', 'sync', 'app', '--yes'], optional)).toBe(0);
 		expect(written).toStrictEqual(['create A', 'update B b1']);
-		expect(optional.output.join('\n')).toContain('In Host but not in Vault (never deleted):\n  OLD');
+		expect(optional.output.join('\n')).toContain('In Host but not among the keys (never deleted):\n  OLD');
 		expect(optional.output.join('\n')).not.toContain('b value');
+		expect(optional.output.join('\n')).not.toContain('UNLISTED');
 
 		expect(await main(['env', 'sync', 'local'], optional)).toBe(1);
 		expect(optional.errors.at(-1)).toContain('local has nowhere to sync to');
@@ -466,6 +474,7 @@ describe('owvy-ship', () => {
 		write('.gitignore', '.env.local\n');
 		expect(await main(['env', 'pull', 'local'], optional)).toBe(0);
 		expect(readFileSync(path.join(repo.root, '.env.local'), 'utf8')).toContain('B="b value"');
+		expect(readFileSync(path.join(repo.root, '.env.local'), 'utf8')).not.toContain('UNLISTED');
 		expect(await main(['env', 'pull', 'local'], optional)).toBe(1);
 		expect(optional.errors.at(-1)).toContain('already exists');
 		const elsewhere = path.join(path.dirname(repo.root), 'elsewhere');
@@ -495,17 +504,15 @@ describe('owvy-ship', () => {
 		expect(commands).toStrictEqual(['echo deploy', 'echo prod', 'fail verify']);
 	});
 
-	it('keeps sync: false variables out of envTo, gives steps envFrom: values, and stops when writing fails', async () => {
+	it('keeps copy: false keys out of syncKeysTo, gives steps their keys, and stops when writing fails', async () => {
 		const written: string[] = [];
-		const source: EnvSource = {
-			describe: () => 'vault/Live',
-			name: 'Vault',
-			read: async () =>
-				new Map([
-					['DATABASE_URL', 'pooled'],
-					['DATABASE_URL_UNPOOLED', 'direct'],
-				]),
-		};
+		const keys = vaultKeys(
+			{ DATABASE_URL: {}, DATABASE_URL_UNPOOLED: { copy: false }, SEED_URL: { required: false } },
+			new Map([
+				['DATABASE_URL', 'pooled'],
+				['DATABASE_URL_UNPOOLED', 'direct'],
+			]),
+		);
 		const target = (failing: boolean): EnvTarget => ({
 			create: async (_context, values) => {
 				if (failing) {
@@ -520,44 +527,43 @@ describe('owvy-ship', () => {
 				written.push(...values.map(({ variable }) => `update ${variable.key}`));
 			},
 		});
-		const config = (failing: boolean, from = 'DATABASE_URL_UNPOOLED'): ShipConfig =>
+		const config = (failing: boolean, from: keyof typeof keys = 'DATABASE_URL_UNPOOLED'): ShipConfig =>
 			parseConfig(
 				{
 					environments: {
 						app: {
-							deploy: [{ env: { DATABASE_URL: `envFrom:${from}` }, run: 'echo migrate' }, 'echo ship'],
-							envFrom: source,
-							envTo: target(failing),
+							deploy: [{ env: { DATABASE_URL: keys[from] }, run: 'echo migrate' }, 'echo ship'],
+							keys,
+							syncKeysTo: target(failing),
 						},
 					},
-					envVariables: { DATABASE_URL_UNPOOLED: { sync: false } },
 				},
 				'acme/app',
 			);
 		const run = { ...context(), loadConfig: async () => config(false) };
 		expect(await main(['env', 'sync', 'app', '--yes'], run)).toBe(0);
 		expect(written).toStrictEqual(['create DATABASE_URL']);
-		expect(run.output.join('\n')).not.toContain('not in Vault');
+		expect(run.output.join('\n')).not.toContain('not among the keys');
 
 		expect(await main(['deploy', 'app', '--dry-run'], run)).toBe(0);
-		expect(run.output.at(-1)).toContain('  read DATABASE_URL for `echo migrate` from envFrom:DATABASE_URL_UNPOOLED\n');
+		expect(run.output.at(-1)).toContain('  read DATABASE_URL for `echo migrate` from keys.DATABASE_URL_UNPOOLED\n');
 		expect(await main(['deploy', 'app', '--yes'], run)).toBe(0);
 		expect(commands).toStrictEqual(['echo migrate', 'echo ship']);
 		expect(environments[0]).toStrictEqual({ DATABASE_URL: 'direct' });
 		expect(run.output.join('\n')).not.toContain('direct');
 		commands.length = 0;
 
-		const typo = { ...context(), loadConfig: async () => config(false, 'DATABASE_URL_UNPOOLD') };
-		expect(await main(['deploy', 'app', '--yes'], typo)).toBe(1);
-		expect(typo.errors.at(-1)).toBe(
-			'Stopped before anything changed: DATABASE_URL for `echo migrate`: DATABASE_URL_UNPOOLD is not in vault/Live.',
+		const unset = { ...context(), loadConfig: async () => config(false, 'SEED_URL') };
+		expect(await main(['deploy', 'app', '--yes'], unset)).toBe(1);
+		expect(unset.errors.at(-1)).toBe(
+			'Stopped before anything changed: DATABASE_URL for `echo migrate`: SEED_URL is not in vault/app.',
 		);
 		expect(commands).toStrictEqual([]);
 
 		const failing = { ...context(), loadConfig: async () => config(true) };
 		expect(await main(['deploy', 'app', '--yes'], failing)).toBe(1);
 		expect(failing.errors.at(-1)).toBe(
-			"app wasn't deployed: writing its variables to Host failed: Vercel POST answered 403: forbidden",
+			"app wasn't deployed: writing its keys to Host failed: Vercel POST answered 403: forbidden",
 		);
 		expect(commands).toStrictEqual([]);
 		expect(sh('tag', '--list')).toBe('deploy/app/2026-12-13-102030');

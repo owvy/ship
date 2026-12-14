@@ -1,24 +1,45 @@
 import * as z from 'zod/mini';
 
-import type { EnvSource, EnvTarget } from './env/plugin.js';
+import type { EnvTarget, KeySource } from './env/plugin.js';
 
 import { configProblem, flag, namedRecord, optionalText, options, text, textList } from './config-values.js';
-import { isSource, isTarget } from './env/settings.js';
+import {
+	type CheckedKey,
+	checkKeys,
+	isKeyReference,
+	isKeys,
+	isTarget,
+	type KeyReference,
+	type Keys,
+	referenceSource,
+	sourceOf,
+} from './env/keys.js';
+
+/**
+ * A value of a step's `env`: text, a secret reference (`op://`, `env:`,
+ * `cmd:`), or one of the environment's keys, such as `keys.DATABASE_URL`.
+ */
+export type StepValue = KeyReference | string;
 
 /** One shell command of a deploy, with the environment variables it gets. */
 export interface Step {
 	/**
-	 * Extra environment variables for this command only. A value starting
-	 * with `op://`, `env:` or `cmd:` is a secret reference, read before
-	 * anything changes and never printed.
+	 * Extra environment variables for this command only. A secret reference
+	 * or a key is read before anything changes and never printed.
 	 */
-	readonly env: Readonly<Record<string, string>>;
+	readonly env: Readonly<Record<string, StepValue>>;
 	/** The shell command, run at the repository root. */
 	readonly run: string;
 }
 
 /** A step as written in `owvy.config.ts`: a command, or a command with its environment. */
-export type StepOption = string | { readonly env?: Readonly<Record<string, string>>; readonly run: string };
+export type StepOption = string | { readonly env?: Readonly<Record<string, StepValue>>; readonly run: string };
+
+/** An environment's keys: where they are kept and how each behaves. */
+export interface EnvironmentKeys {
+	readonly keys: readonly CheckedKey[];
+	readonly source: KeySource;
+}
 
 /** One place an app deploys to, such as `demo` or `production`, keyed by the name used on the command line. */
 export interface Environment {
@@ -37,16 +58,16 @@ export interface Environment {
 	 * it, and any environment that `dependsOn` it, and prints this reason.
 	 */
 	readonly disabled: string | null;
-	/** Where its environment variables are kept, such as `onePassword({ ... })`, or null. */
-	readonly envFrom: EnvSource | null;
-	/** Where `owvy-ship env sync` copies its variables, such as `vercel({ ... })`, or null. */
-	readonly envTo: EnvTarget | null;
+	/** Its keys, such as `onePasswordKeys({ ... }, { ... })`, or null. */
+	readonly keys: EnvironmentKeys | null;
 	/** How messages name it: the host of `url`, such as `karamelo.app`, else its key. */
 	readonly name: string;
 	/** Whether its deploys are posted to the channels in `ship.notify`. */
 	readonly notify: boolean;
 	/** How to undo a deploy, shown (never run) when `afterDeploy` fails, such as `vercel rollback`. */
 	readonly rollbackHint: string | null;
+	/** Where `deploy` and `env sync` copy its keys, such as `vercel({ ... })`, or null. */
+	readonly syncKeysTo: EnvTarget | null;
 	/** Where it runs, such as `https://karamelo.app`; linked in the Slack post. Null when not set. */
 	readonly url: string | null;
 }
@@ -60,48 +81,44 @@ export interface EnvironmentOptions {
 	readonly deploy?: StepOption | readonly StepOption[] | null;
 	/** `true`, or better the reason, to stop deploys for now: `disabled: 'Neon migration until Friday'`. */
 	readonly disabled?: boolean | string;
-	/** Where its environment variables are kept, such as `onePassword({ vault, item })`. */
-	readonly envFrom?: EnvSource;
-	/** Where `owvy-ship env sync` copies its variables, such as `vercel({ environment })`. */
-	readonly envTo?: EnvTarget;
+	/** Its keys, such as `onePasswordKeys({ vault, items }, { DATABASE_URL: {} })`. */
+	readonly keys?: Keys;
 	readonly notify?: boolean;
 	readonly rollbackHint?: string;
+	/** Where `deploy` and `env sync` copy its keys, such as `vercel({ environment })`. */
+	readonly syncKeysTo?: EnvTarget;
 	/** Where it runs, such as `https://karamelo.app`. Messages name it by its host. */
 	readonly url?: string;
 }
 
 const variableName = /^[a-z_]\w*$/i;
 
-/** A step's `env` value that takes a variable from the environment's `envFrom` source: `envFrom:DATABASE_URL_UNPOOLED`. */
-export const envFromPrefix = 'envFrom:';
-
-/** Why one step's `envFrom:` values can't be used, or null when they can. */
-function envFromProblem(each: Omit<Environment, 'name'>, step: Step): string | null {
+/** Why one step's keys can't be used, or null when they can. */
+function keyProblem(keys: Keys | null, step: { readonly env: Readonly<Record<string, StepValue>> }): string | null {
 	for (const value of Object.values(step.env)) {
-		if (!value.startsWith(envFromPrefix)) {
+		if (!isKeyReference(value)) {
 			continue;
 		}
 
-		const key = value.slice(envFromPrefix.length);
-		if (!variableName.test(key)) {
-			return `names "${key}", which is not a variable name`;
+		if (keys === null) {
+			return `reads keys.${value.key}, but this environment has no keys`;
 		}
 
-		if (each.envFrom === null) {
-			return 'reads from envFrom, which this environment does not set';
+		if (referenceSource(value) !== sourceOf(keys)) {
+			return `reads keys.${value.key} from other keys than this environment's`;
 		}
 	}
 
 	return null;
 }
 
-/** Checks every `envFrom:` value: only `deploy` and `afterDeploy` may use it, and only with an `envFrom` source. */
-function checkEnvFromValues(key: string, each: Omit<Environment, 'name'>): void {
+/** Checks every key a step reads: only `deploy` and `afterDeploy` may, and only this environment's keys. */
+function checkStepKeys(key: string, each: CheckedEnvironment): void {
 	for (const [index, step] of each.beforeDeploy.entries()) {
-		if (Object.values(step.env).some((value) => value.startsWith(envFromPrefix))) {
+		if (Object.values(step.env).some((value) => isKeyReference(value))) {
 			throw configProblem(
 				['environments', key, 'beforeDeploy', index, 'env'],
-				"can't use envFrom: beforeDeploy runs once for the whole deploy. Use op://, env: or cmd: there",
+				"can't use keys: beforeDeploy runs once for the whole deploy. Use op://, env: or cmd: there",
 			);
 		}
 	}
@@ -109,7 +126,7 @@ function checkEnvFromValues(key: string, each: Omit<Environment, 'name'>): void 
 	for (const field of ['deploy', 'afterDeploy'] as const) {
 		const fieldSteps = each[field];
 		for (const [index, step] of fieldSteps.entries()) {
-			const problem = envFromProblem(each, step);
+			const problem = keyProblem(each.keys, step);
 			if (problem !== null) {
 				throw configProblem(['environments', key, field, index, 'env'], problem);
 			}
@@ -117,7 +134,10 @@ function checkEnvFromValues(key: string, each: Omit<Environment, 'name'>): void 
 	}
 }
 
-const stepEnv = namedRecord(variableName, 'is not a valid variable name', text());
+const stepValue = z.union([text(), z.custom<KeyReference>(isKeyReference)], {
+	error: 'must be text, a secret reference or a key, such as keys.DATABASE_URL',
+});
+const stepEnv = namedRecord(variableName, 'is not a valid variable name', stepValue);
 const stepObject = options({ env: stepEnv, run: text() }, { notObject: 'must be a command or { run, env }' });
 const stringAsRun = z.transform((value: unknown) => (typeof value === 'string' ? { run: value } : value));
 
@@ -171,22 +191,27 @@ const environment = options(
 		dependsOn: textList('environment keys'),
 		deploy: steps,
 		disabled,
-		envFrom: plugin(isSource, 'onePassword({ ... })'),
-		envTo: plugin(isTarget, 'vercel({ ... })'),
+		keys: plugin(isKeys, 'onePasswordKeys({ ... }, { ... })'),
 		notify: flag(),
 		rollbackHint: optionalText(),
+		syncKeysTo: plugin(isTarget, 'vercel({ ... })'),
 		url: optionalUrl,
 	} satisfies Record<keyof EnvironmentOptions, z.core.SomeType>,
 	{
 		moved: {
-			env: 'Where its variables come from is envFrom, such as envFrom: onePassword({ ... }); variables for one command go on that step: { run, env }',
+			env: 'Use keys for its keys, such as keys: onePasswordKeys({ ... }, { ... }); variables for one command go on that step: { run, env }',
+			envFrom: 'Use keys instead, such as keys: onePasswordKeys({ vault, items }, { DATABASE_URL: {} })',
+			envTo: 'Use syncKeysTo instead, such as syncKeysTo: vercel({ environment })',
 		},
 		notObject: "must be an object, such as { deploy: 'npm run deploy' }",
 	},
 );
 
+/** An environment as the schema checked it, before its keys' options are. */
+type CheckedEnvironment = Omit<Environment, 'keys' | 'name'> & { readonly keys: Keys | null };
+
 /** The `environments` schema: keys are what the command line uses. */
-export const environmentsSchema: z.ZodMiniType<Record<string, Omit<Environment, 'name'>>> = namedRecord(
+export const environmentsSchema: z.ZodMiniType<Record<string, CheckedEnvironment>> = namedRecord(
 	/^[\w-]+$/,
 	'may only use letters, digits, "-" and "_"',
 	environment,
@@ -196,10 +221,9 @@ export const environmentsSchema: z.ZodMiniType<Record<string, Omit<Environment, 
  * Names each checked environment and checks that `dependsOn` names other
  * environments that depend on nothing themselves.
  */
-export function readEnvironments(
-	checked: Readonly<Record<string, Omit<Environment, 'name'>>>,
-): Record<string, Environment> {
+export function readEnvironments(checked: Readonly<Record<string, CheckedEnvironment>>): Record<string, Environment> {
 	const environments: Record<string, Environment> = {};
+	const checkedKeys = new Map<KeySource, readonly CheckedKey[]>();
 	for (const [key, each] of Object.entries(checked)) {
 		const wrong = each.dependsOn.find((other) => other === key || (checked[other]?.dependsOn.length ?? 1) > 0);
 		if (wrong !== undefined) {
@@ -209,16 +233,43 @@ export function readEnvironments(
 			);
 		}
 
-		checkEnvFromValues(key, each);
-		if (each.envTo !== null && each.envFrom === null) {
+		checkStepKeys(key, each);
+		if (each.syncKeysTo !== null && each.keys === null) {
 			throw configProblem(
-				['environments', key, 'envTo'],
-				'needs envFrom: the variables it gets come from there, such as envFrom: onePassword({ ... })',
+				['environments', key, 'syncKeysTo'],
+				'needs keys: what it copies comes from there, such as keys: onePasswordKeys({ ... }, { ... })',
 			);
 		}
 
-		environments[key] = { ...each, name: each.url === null ? key : new URL(each.url).host };
+		environments[key] = {
+			...each,
+			keys: each.keys === null ? null : environmentKeys(each.keys, key, { checked, checkedKeys }),
+			name: each.url === null ? key : new URL(each.url).host,
+		};
 	}
 
 	return environments;
+}
+
+/** `keys` of the environment `key`, checked once per source. */
+function environmentKeys(
+	keys: Keys,
+	key: string,
+	{
+		checked,
+		checkedKeys,
+	}: {
+		readonly checked: Readonly<Record<string, unknown>>;
+		readonly checkedKeys: Map<KeySource, readonly CheckedKey[]>;
+	},
+): EnvironmentKeys {
+	const source = sourceOf(keys);
+	const problem = source.problem(key);
+	if (problem !== null) {
+		throw configProblem(['environments', key, 'keys'], problem);
+	}
+
+	const known = checkedKeys.get(source) ?? checkKeys(source, ['environments', key, 'keys'], Object.keys(checked));
+	checkedKeys.set(source, known);
+	return { keys: known, source };
 }

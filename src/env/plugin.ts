@@ -8,15 +8,13 @@ export interface PluginContext {
 	readonly rootDirectory: string;
 }
 
-/** One variable as it applies to one environment. */
+/** One key as it applies to one environment. */
 export interface EnvVariable {
 	readonly key: string;
 	/** Why it exists or how to handle it, for targets that keep a comment. */
 	readonly note: string | null;
 	/** The app can't run in this environment without it. */
 	readonly required: boolean;
-	/** False for values that may be shown, such as public keys; targets hide secrets. */
-	readonly secret: boolean;
 }
 
 /** A variable with the value the source holds for it. */
@@ -25,13 +23,32 @@ export interface EnvValue {
 	readonly variable: EnvVariable;
 }
 
-/** Where one environment's values are kept, such as a 1Password item or `.env` files. */
-export interface EnvSource {
-	/** Where the values come from, for messages: `op://Acme/Live`. */
-	readonly describe: () => string;
+/** How one key behaves, as written in a keys plugin such as `onePasswordKeys`. */
+export interface KeyOptions {
+	/** `false` keeps it out of `syncKeysTo`, for a key only deploy commands read. Default `true`. */
+	readonly copy?: boolean;
+	/** Why it exists or how to handle it; Vercel keeps it as the variable's comment. */
+	readonly note?: string;
+	/** `true` (default): every environment needs it; `false`: none does; a list: only those. */
+	readonly required?: boolean | readonly string[];
+	/** One value for every environment, from the source's shared place (1Password: `items.shared`). */
+	readonly shared?: boolean;
+}
+
+/**
+ * Where an app's keys are kept, such as a 1Password vault: the list of
+ * keys and how to read their values for one environment. A plugin builds
+ * one and hands it to `makeKeys`, which gives the object apps use.
+ */
+export interface KeySource {
+	/** Where `environment`'s values come from, for messages: `op://Acme/Live`. */
+	readonly describe: (environment: string) => string;
+	readonly keys: Readonly<Record<string, KeyOptions>>;
 	readonly name: string;
-	/** Every value the source holds, by variable name; empty ones left out. */
-	readonly read: (context: PluginContext) => Promise<ReadonlyMap<string, string>>;
+	/** Why `environment` can't be read, such as no 1Password item for it; null when it can. */
+	readonly problem: (environment: string) => string | null;
+	/** The values of the listed keys for `environment`; keys without a value are left out. */
+	readonly read: (context: PluginContext, environment: string) => Promise<ReadonlyMap<string, string>>;
 }
 
 /** A variable as a target holds it. */

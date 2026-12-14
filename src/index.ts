@@ -17,6 +17,7 @@ export {
 	configFileName,
 	defineConfig,
 	type Environment,
+	type EnvironmentKeys,
 	type EnvironmentOptions,
 	findEnvironment,
 	loadConfig,
@@ -29,6 +30,7 @@ export {
 	type SlackSettings,
 	type Step,
 	type StepOption,
+	type StepValue,
 } from './config.js';
 export {
 	type Commit,
@@ -41,9 +43,26 @@ export {
 	type SinceLastDeploy,
 	sortCommitsSinceDeploy,
 } from './deploy-tags.js';
+export {
+	type CheckedKey,
+	isKeyReference,
+	isKeys,
+	isTarget,
+	type KeyReference,
+	type Keys,
+	makeKeys,
+	variablesFor,
+} from './env/keys.js';
 export { dotenvText, parseDotenv, planSync, type SyncPlan } from './env/plan.js';
-export type { EnvSource, EnvTarget, EnvValue, EnvVariable, PluginContext, RemoteVariable } from './env/plugin.js';
-export { type DeclaredVariable, type VariableOptions, variablesFor } from './env/settings.js';
+export type {
+	EnvTarget,
+	EnvValue,
+	EnvVariable,
+	KeyOptions,
+	KeySource,
+	PluginContext,
+	RemoteVariable,
+} from './env/plugin.js';
 export {
 	changedPendingFiles,
 	createGit,

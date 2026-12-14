@@ -1,13 +1,14 @@
 import { describe, expect, it } from 'vitest';
 
 import { findEnvironment, parseConfig, repositoryFromRemote } from './config.js';
+import { envFileKeys } from './plugins/env-files.js';
+import { onePasswordKeys } from './plugins/one-password.js';
 
 describe('parseConfig', () => {
 	it('fills in every default', () => {
 		expect(parseConfig({}, 'acme/app')).toStrictEqual({
 			changelog: { directory: 'changelog', maxBullets: 5 },
 			environments: {},
-			envVariables: [],
 			defaultBranch: 'main',
 			media: { maxClipBytes: 5_000_000, maxFiles: 3, maxImageBytes: 1_000_000 },
 			notify: { slack: null },
@@ -44,11 +45,11 @@ describe('parseConfig', () => {
 			dependsOn: [],
 			deploy: [{ env: {}, run: 'vercel deploy' }],
 			disabled: null,
-			envFrom: null,
+			keys: null,
 			name: 'demo',
 			notify: false,
 			rollbackHint: null,
-			envTo: null,
+			syncKeysTo: null,
 			url: null,
 		});
 		expect(environments['production']).toMatchObject({
@@ -131,26 +132,101 @@ describe('parseConfig', () => {
 		expect(() =>
 			parseConfig({ environments: { app: { deploy: [{ env: { 'A-B': 'x' }, run: 'x' }] } } }, 'a/b'),
 		).toThrow('"ship.environments.app.deploy[0].env.A-B" is not a valid variable name.');
+	});
+
+	it('reads keys, checks their options once, and checks every step that reads one', () => {
+		const items = { preview: 'Preview', production: 'Live', shared: 'Global' };
+		const keys = onePasswordKeys(
+			{ items, vault: 'Acme' },
+			{
+				ADMIN_IDS: { required: false },
+				DATABASE_URL: { note: 'Pooled' },
+				DATABASE_URL_UNPOOLED: { copy: false },
+				RESEND_API_KEY: { shared: true },
+				STRIPE_KEY: { required: ['production'] },
+			},
+		);
 		const target = { create: async () => {}, list: async () => [], name: 'Host', update: async () => {} };
-		expect(() => parseConfig({ environments: { app: { envTo: target } } }, 'a/b')).toThrow(
-			'"ship.environments.app.envTo" needs envFrom: the variables it gets come from there, such as envFrom: onePassword({ ... }).',
+		const migrate = { env: { DATABASE_URL: keys.DATABASE_URL_UNPOOLED }, run: 'npx drizzle-kit migrate' };
+		const { environments } = parseConfig(
+			{
+				environments: {
+					preview: { deploy: [migrate], keys, syncKeysTo: target },
+					production: { afterDeploy: [migrate], deploy: 'x', keys },
+				},
+			},
+			'a/b',
 		);
-		const source = { describe: () => 'vault/Live', name: 'Vault', read: async () => new Map() };
-		const migrate = { env: { DATABASE_URL: 'envFrom:DATABASE_URL_UNPOOLED' }, run: 'npx drizzle-kit migrate' };
-		expect(() => parseConfig({ environments: { app: { deploy: [migrate] } } }, 'a/b')).toThrow(
-			'"ship.environments.app.deploy[0].env" reads from envFrom, which this environment does not set.',
+		expect(environments['preview']?.keys?.keys).toStrictEqual([
+			{ copy: true, key: 'ADMIN_IDS', note: null, required: false, shared: false },
+			{ copy: true, key: 'DATABASE_URL', note: 'Pooled', required: true, shared: false },
+			{ copy: false, key: 'DATABASE_URL_UNPOOLED', note: null, required: true, shared: false },
+			{ copy: true, key: 'RESEND_API_KEY', note: null, required: true, shared: true },
+			{ copy: true, key: 'STRIPE_KEY', note: null, required: ['production'], shared: false },
+		]);
+		expect(environments['production']?.keys?.keys).toBe(environments['preview']?.keys?.keys);
+		expect(environments['preview']?.syncKeysTo).toBe(target);
+		expect(environments['preview']?.deploy[0]?.env['DATABASE_URL']).toBe(keys.DATABASE_URL_UNPOOLED);
+	});
+
+	it('names what is wrong with keys', () => {
+		const items = { app: 'Live' };
+		const keys = onePasswordKeys({ items, vault: 'Acme' }, { A: {} });
+		// Options a config written in plain JavaScript could have.
+		const typo: object = { requird: true };
+		const notAList: object = { required: 'yes' };
+		const target = { create: async () => {}, list: async () => [], name: 'Host', update: async () => {} };
+		const problem =
+			(environments: Record<string, unknown>): (() => unknown) =>
+			() =>
+				parseConfig({ environments }, 'a/b');
+		expect(problem({ app: { syncKeysTo: target } })).toThrow(
+			'"ship.environments.app.syncKeysTo" needs keys: what it copies comes from there, such as keys: onePasswordKeys({ ... }, { ... }).',
 		);
-		expect(() => parseConfig({ environments: { app: { beforeDeploy: [migrate], envFrom: source } } }, 'a/b')).toThrow(
-			'"ship.environments.app.beforeDeploy[0].env" can\'t use envFrom: beforeDeploy runs once for the whole deploy.',
+		expect(problem({ app: { keys: { A: 'x' } } })).toThrow(
+			'"ship.environments.app.keys" must be a plugin, such as onePasswordKeys({ ... }, { ... }).',
 		);
-		expect(() =>
-			parseConfig(
-				{ environments: { app: { afterDeploy: [{ env: { A: 'envFrom:A-B' }, run: 'x' }], envFrom: source } } },
-				'a/b',
-			),
-		).toThrow('"ship.environments.app.afterDeploy[0].env" names "A-B", which is not a variable name.');
-		expect(() => parseConfig({ envVariables: { A: { sync: 'no' } } }, 'a/b')).toThrow(
-			'"ship.envVariables.A.sync" must be true or false.',
+		expect(problem({ app: {}, staging: { keys } })).toThrow(
+			'"ship.environments.staging.keys" has no 1Password item. Add it to onePasswordKeys: items: { staging: \'Its item\' }.',
+		);
+		expect(problem({ app: { keys: onePasswordKeys({ items, vault: 'Acme' }, { A: { shared: true } }) } })).toThrow(
+			'"ship.environments.app.keys" has shared keys (A) but no shared item.',
+		);
+		expect(problem({ app: { keys: onePasswordKeys({ items, vault: 'Acme' }, { A: typo }) } })).toThrow(
+			'"ship.environments.app.keys.A.requird" is not an option. Did you mean "required"?',
+		);
+		expect(problem({ app: { keys: onePasswordKeys({ items, vault: 'Acme' }, { 'A-B': {} }) } })).toThrow(
+			'"ship.environments.app.keys.A-B" is not a valid variable name.',
+		);
+		expect(
+			problem({ app: { keys: onePasswordKeys({ items, vault: 'Acme' }, { A: { required: ['prod'] } }) } }),
+		).toThrow('"ship.environments.app.keys.A.required" names "prod", which is not an environment. Use app.');
+		expect(problem({ app: { keys: onePasswordKeys({ items, vault: 'Acme' }, { A: notAList }) } })).toThrow(
+			'"ship.environments.app.keys.A.required" must be true, false or a list of environments.',
+		);
+
+		const migrate = { env: { DATABASE_URL: keys.A }, run: 'npx drizzle-kit migrate' };
+		expect(problem({ app: { deploy: [migrate] } })).toThrow(
+			'"ship.environments.app.deploy[0].env" reads keys.A, but this environment has no keys.',
+		);
+		expect(problem({ app: { beforeDeploy: [migrate], keys } })).toThrow(
+			'"ship.environments.app.beforeDeploy[0].env" can\'t use keys: beforeDeploy runs once for the whole deploy.',
+		);
+		const fileKeys = envFileKeys({ files: { app: ['.env'] } }, { A: {} });
+		expect(problem({ app: { afterDeploy: [migrate], keys: fileKeys } })).toThrow(
+			'"ship.environments.app.afterDeploy[0].env" reads keys.A from other keys than this environment\'s.',
+		);
+		expect(problem({ app: { deploy: [{ env: { A: 3 }, run: 'x' }] } })).toThrow(
+			'"ship.environments.app.deploy[0].env.A" must be text, a secret reference or a key, such as keys.DATABASE_URL.',
+		);
+		expect(problem({ app: { envFrom: keys } })).toThrow(
+			'"ship.environments.app.envFrom" is not an option. Use keys instead',
+		);
+		expect(problem({ app: { envTo: target } })).toThrow(
+			'"ship.environments.app.envTo" is not an option. Use syncKeysTo instead',
+		);
+		expect(() => parseConfig({ envVariables: {} }, 'a/b')).toThrow(
+			'"ship.envVariables" is not an option. Keys are listed where they are kept',
 		);
 	});
 
