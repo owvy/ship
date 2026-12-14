@@ -23,7 +23,7 @@
     "node": ">=22.18"
   },
   "bin": {
-    "owvy-ship": "./dist/bin.js"
+    "owvy-ship": "dist/bin.js"
   },
   "exports": {
     ".": {

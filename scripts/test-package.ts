@@ -12,8 +12,19 @@ const packageRoot = path.resolve(import.meta.dirname, '..');
 const work = mkdtempSync(path.join(tmpdir(), 'owvy-ship-package-'));
 const app = path.join(work, 'app');
 
+// Under `npm publish` this runs as a lifecycle script, and npm passes its own
+// settings down as npm_* variables (npm_config_dry_run, npm_config_json, ...).
+// The npm commands here must not inherit them, or `npm pack` acts like the
+// publish around it: a dry run writes no tarball.
+const environment = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^npm_/iu.test(name)));
+
 function run(command: string, commandArguments: readonly string[], cwd = app): string {
-	return execFileSync(command, commandArguments, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+	return execFileSync(command, commandArguments, {
+		cwd,
+		encoding: 'utf8',
+		env: environment,
+		stdio: ['ignore', 'pipe', 'pipe'],
+	});
 }
 
 function check(condition: boolean, what: string): void {
@@ -27,7 +38,12 @@ function check(condition: boolean, what: string): void {
 try {
 	// `prepare` may print a build log before the JSON.
 	const packOutput = run('npm', ['pack', '--json', '--pack-destination', work], packageRoot);
-	const packed: unknown = JSON.parse(packOutput.slice(packOutput.search(/^\[/m)));
+	const jsonStart = packOutput.search(/^\[/mu);
+	if (jsonStart === -1) {
+		throw new Error(`Package test failed: npm pack printed no JSON. It printed:\n${packOutput}`);
+	}
+
+	const packed: unknown = JSON.parse(packOutput.slice(jsonStart));
 	const first: unknown = Array.isArray(packed) ? packed[0] : undefined;
 	const tarball = typeof first === 'object' && first !== null && 'filename' in first ? first.filename : undefined;
 	check(typeof tarball === 'string', 'npm pack made a tarball');
@@ -74,7 +90,7 @@ try {
 	run('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '--quiet', '-m', 'Start']);
 	run('git', ['push', '--quiet', 'origin', 'main']);
 	// Like most apps, this one has no "type": "module", which makes Node warn about ship.config.ts.
-	const pending = spawnSync(bin, ['pending', 'production'], { cwd: app, encoding: 'utf8' });
+	const pending = spawnSync(bin, ['pending', 'production'], { cwd: app, encoding: 'utf8', env: environment });
 	check(
 		pending.stdout.includes('No deploy of example.com is recorded yet'),
 		"pending loads the app's ship.config.ts with the installed package",
