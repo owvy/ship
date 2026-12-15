@@ -111,10 +111,41 @@ describe('parseConfig', () => {
 		});
 	});
 
+	it('takes a shared key as the Slack token, from any vault', () => {
+		const slack = onePasswordKeys({
+			vault: 'Other',
+			items: [],
+			keys: {},
+			shared: { item: 'Slack release bot', keys: { SLACK_BOT_TOKEN: { copy: false } } },
+		});
+		const config = parseConfig({ notify: { slack: { token: slack.SLACK_BOT_TOKEN } } }, 'a/b');
+		expect(config.notify.slack?.token).toBe(slack.SLACK_BOT_TOKEN);
+	});
+
+	it('refuses a Slack token key that is not shared, or whose keys are wrong', () => {
+		const keys = onePasswordKeys({ vault: 'Acme', items: ['Live'], keys: { TOKEN: {} } });
+		expect(() => parseConfig({ notify: { slack: { token: keys.TOKEN } } }, 'a/b')).toThrow(
+			'"notify.slack.token" reads keys.TOKEN, which is not a shared key. One token posts for every environment: list it in shared.keys.',
+		);
+
+		const twice = onePasswordKeys({
+			vault: 'Acme',
+			items: [],
+			keys: { TOKEN: {} },
+			shared: { item: 'Slack', keys: { TOKEN: {} } },
+		});
+		expect(() => parseConfig({ notify: { slack: { token: twice.TOKEN } } }, 'a/b')).toThrow(
+			'"notify.slack.token" 1Password lists TOKEN both in keys and in shared.keys. Keep each key in one of them.',
+		);
+	});
+
 	it('refuses what it cannot use', () => {
 		expect(() => parseConfig([])).toThrow('ship.config.ts: the config must be an object.');
 		expect(() => parseConfig({ notify: { slack: { token: 'xoxb-secret' } } }, 'a/b')).toThrow(
 			'"notify.slack.token" must start with op://, env:, cmd:.',
+		);
+		expect(() => parseConfig({ notify: { slack: { token: { key: 'SLACK_BOT_TOKEN' } } } }, 'a/b')).toThrow(
+			'"notify.slack.token" must start with op://, env:, cmd:, or be a shared key, such as slack.SLACK_BOT_TOKEN.',
 		);
 		expect(() => parseConfig({ environments: { app: { notify: true } } }, 'a/b')).toThrow(
 			'"environments.app.notify" needs "notify.slack".',

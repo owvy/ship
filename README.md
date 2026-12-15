@@ -244,6 +244,24 @@ To set it up once:
 
 The token can also come from an environment variable (`env:SLACK_BOT_TOKEN`, the default) or a command (`cmd:pass show slack/release`).
 
+Or name it as a shared key, so it is typed like your other keys and can sit in another vault, such as a bot that several apps share:
+
+```ts
+const slack = onePasswordKeys({
+  vault: 'Acme',
+  items: [],
+  keys: {},
+  shared: { item: 'Slack release bot', keys: { SLACK_BOT_TOKEN: { copy: false } } },
+});
+
+export default defineConfig({
+  notify: { slack: { channel: '#release', token: slack.SLACK_BOT_TOKEN } },
+  // ...
+});
+```
+
+It must be a `shared` key: one token posts for every environment.
+
 ## Agent skills
 
 The package includes [Agent Skills](https://agentskills.io) that teach coding agents (Claude Code, Cursor and others) this process:
@@ -300,7 +318,7 @@ In GitHub Actions, every secret and key ship reads is masked, so a command that 
 
 | Option                                       | What it does                                                                                                                                   | Default                           |
 | -------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------- |
-| `notify.slack.channel`, `notify.slack.token` | Where releases are posted, and the bot token as a secret reference.                                                                            | `#release`, `env:SLACK_BOT_TOKEN` |
+| `notify.slack.channel`, `notify.slack.token` | Where releases are posted, and the bot token: a secret reference or a shared key (`slack.SLACK_BOT_TOKEN`).                                    | `#release`, `env:SLACK_BOT_TOKEN` |
 | `warnWhenChanged`                            | Paths (git pathspecs) worth a second look before a deploy, such as `['prisma/migrations/**', 'vercel.json']`. A warning only; it never blocks. | none                              |
 | `defaultBranch`                              | The branch deploys come from.                                                                                                                  | `main`                            |
 | `changelog.directory`                        | The changelog folder.                                                                                                                          | `changelog`                       |
