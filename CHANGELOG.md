@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.1](https://github.com/owvy/ship/compare/ship-v0.4.0...ship-v0.4.1) (2026-12-15)
+
+
+### Bug Fixes
+
+* the changelog check lets the setup pull request add pending/.gitkeep ([#20](https://github.com/owvy/ship/issues/20)) ([6e9db26](https://github.com/owvy/ship/commit/6e9db26d61f080aa7bdc5668dff3bc22f6aea233))
+
 ## [0.4.0](https://github.com/owvy/ship/compare/ship-v0.3.0...ship-v0.4.0) (2026-12-15)
 
 
