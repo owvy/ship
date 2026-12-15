@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.3.0](https://github.com/owvy/ship/compare/ship-v0.2.0...ship-v0.3.0) (2026-12-15)
+
+
+### ⚠ BREAKING CHANGES
+
+* leaner ship: feature folders, a functional core, a smaller package ([#14](https://github.com/owvy/ship/issues/14))
+* a smaller package, a friendlier README, and secrets masked in Actions ([#11](https://github.com/owvy/ship/issues/11))
+
+### Features
+
+* a smaller package, a friendlier README, and secrets masked in Actions ([#11](https://github.com/owvy/ship/issues/11)) ([4ff09ac](https://github.com/owvy/ship/commit/4ff09ac46b04e1505a872d628e88c06b1691a741))
+* leaner ship: feature folders, a functional core, a smaller package ([#14](https://github.com/owvy/ship/issues/14)) ([5dc5b55](https://github.com/owvy/ship/commit/5dc5b554b50ddcd7a977bbb4a59789ab9746c81f))
+* onePasswordKeys account option, and op's own reason in its errors ([#9](https://github.com/owvy/ship/issues/9)) ([6e93e2f](https://github.com/owvy/ship/commit/6e93e2fab4b2ef4634eb52803b15a6b1e362a97f))
+
 ## [0.2.0](https://github.com/owvy/ship/compare/ship-v0.1.0...ship-v0.2.0) (2026-12-14)
 
 
