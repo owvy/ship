@@ -6,7 +6,7 @@ import type { PluginContext } from '../keys/plugin.js';
 import { loadConfig, type ShipConfig } from '../config/config.js';
 import { createGit, type Git } from '../lib/git.js';
 import { type Env, maskCommands, readSecret } from '../lib/secrets.js';
-import { askInTerminal, chooseInTerminal, confirmInTerminal, runInTerminal } from './terminal.js';
+import { askInTerminal, chooseInTerminal, confirmInTerminal, runInTerminal, waitInTerminal } from './terminal.js';
 
 /** One answer to pick in `Context.choose`: what it shows, and what it gives back. */
 export interface Choice<Value extends string> {
@@ -44,6 +44,8 @@ export interface Context {
 	 * to its environment; resolves to its exit code.
 	 */
 	readonly runCommand: (command: string, env?: Readonly<Record<string, string>>) => Promise<number>;
+	/** Runs `work` while a spinner shows `label` in a terminal; elsewhere (CI) it only runs it. */
+	readonly waitFor: <Result>(label: string, work: () => Promise<Result>) => Promise<Result>;
 }
 
 const run = promisify(execFile);
@@ -85,5 +87,6 @@ export function processContext(rootDirectory: string, packageRoot: string, env: 
 		rootDirectory,
 		runCommand: async (command, extra = {}) =>
 			runInTerminal(command, { cwd: rootDirectory, env: { ...env, ...extra } }),
+		waitFor: waitInTerminal,
 	};
 }

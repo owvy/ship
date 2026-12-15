@@ -1,26 +1,31 @@
 // The terminal ship runs in: questions, and shell commands that share it.
 
-import { isCancel, select } from '@clack/prompts';
+import { confirm, isCancel, select, spinner, text } from '@clack/prompts';
 import { spawn } from 'node:child_process';
 import { constants } from 'node:os';
-import { createInterface } from 'node:readline/promises';
 
 import type { Choice } from './context.js';
 
 import { CommandError } from '../lib/errors.js';
 
-/** Asks for a typed answer; null when there is no terminal to ask in (CI, test workers). */
+/** A question as clack shows it: without the blank line ship puts before it, or the colon after a typed one. */
+const clackMessage = (question: string): string => question.trim().replace(/:$/u, '');
+
+/** Asks for a typed answer (clack's text); null when there is no terminal to ask in (CI, test workers). */
 export async function askInTerminal(question: string): Promise<string | null> {
 	if (!process.stdin.isTTY) {
 		return null;
 	}
 
-	const readline = createInterface({ input: process.stdin, output: process.stdout });
-	try {
-		return (await readline.question(question)).trim();
-	} finally {
-		readline.close();
-	}
+	const answer = await text({ message: clackMessage(question) });
+	// Ctrl-C or Esc answers nothing, which matches no confirmation.
+	return isCancel(answer) ? '' : answer.trim();
+}
+
+/** Asks a yes/no question (clack's confirm), no unless answered yes; no when there is no terminal to ask in. */
+export async function confirmInTerminal(question: string): Promise<boolean> {
+	const answer = process.stdin.isTTY ? await confirm({ initialValue: false, message: clackMessage(question) }) : false;
+	return answer === true;
 }
 
 /**
@@ -46,12 +51,35 @@ export async function chooseInTerminal<Value extends string>(
 	return choices.find(({ value }) => value === picked)?.value ?? null;
 }
 
-/** Asks a yes/no question; no when there is no terminal to ask in. */
-export const confirmInTerminal = async (question: string): Promise<boolean> =>
-	(await askInTerminal(`${question} [y/N] `))?.toLowerCase() === 'y';
-
 /** The exit code a shell gives a command stopped by `signal`: 128 plus its number. */
 export const signalExitCode = (signal: NodeJS.Signals): number => 128 + constants.signals[signal];
+
+/** Ctrl-C while a spinner turns: ship stops at once, as it would without one. */
+const stopNow = (): void => {
+	// eslint-disable-next-line unicorn/no-process-exit -- clack's spinner takes over SIGINT, which would otherwise keep ship running
+	process.exit(signalExitCode('SIGINT'));
+};
+
+/**
+ * Runs `work` while clack's spinner shows `label`, in a terminal; elsewhere
+ * (CI, test workers) it only runs it, so logs stay plain.
+ */
+export async function waitInTerminal<Result>(label: string, work: () => Promise<Result>): Promise<Result> {
+	if (!process.stdout.isTTY) {
+		return work();
+	}
+
+	const spin = spinner({ onCancel: stopNow });
+	spin.start(label);
+	try {
+		const result = await work();
+		spin.stop(label);
+		return result;
+	} catch (error) {
+		spin.error(label);
+		throw error;
+	}
+}
 
 /** While a command runs, Ctrl-C reaches it too; its exit ends the wait. */
 const waitForCommand = (): void => {

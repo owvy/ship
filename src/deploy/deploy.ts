@@ -338,7 +338,8 @@ export async function deploy(context: Context, commandArguments: readonly string
 	await verifySites(context, ready, failed);
 	if (slack !== null) {
 		try {
-			await postRelease(slack, await lastDeployPost(context, config, key, site));
+			const post = await lastDeployPost(context, config, key, site);
+			await context.waitFor(`Posting to ${channelName(config)}`, async () => postRelease(slack, post));
 			context.print(`Posted the release to ${channelName(config)}.`);
 		} catch (error) {
 			context.error(`!! ${site.name} is live, but the ${channelName(config)} post failed: ${errorText(error)}`);

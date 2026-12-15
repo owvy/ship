@@ -51,6 +51,7 @@ describe('notify', () => {
 
 		expect(await main(['notify', 'app', '--yes'], run)).toBe(0);
 		expect(run.output.at(-1)).toBe('Posted to #release.');
+		expect(run.waits).toStrictEqual(['Posting to #release']);
 		expect(posts).toHaveLength(1);
 		expect(posts[0]?.token).toBe('Bearer xoxb-test');
 		expect(posts[0]?.text).toContain(`/compare/${first}...`);

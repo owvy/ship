@@ -45,7 +45,9 @@ async function readValues(
 	context: Context,
 	env: EnvContext,
 ): Promise<{ readonly missingRequired: boolean; readonly values: EnvValue[]; readonly variables: EnvVariable[] }> {
-	const found = await env.keys.source.read(context.plugins, env.keys.place);
+	const found = await context.waitFor(`Reading ${describe(env)}`, async () =>
+		env.keys.source.read(context.plugins, env.keys.place),
+	);
 	const variables = variablesFor(env.keys.keys, env.keys.place);
 	const missing = variables.filter(({ key }) => (found.get(key) ?? '') === '');
 	printList(
@@ -117,7 +119,7 @@ async function planWrites(
 	const keptOut = new Set(env.keys.keys.filter(({ copy }) => !copy).map(({ key }) => key));
 	const plan = planSync({
 		ignore: [...(target.ignore ?? []), ...keptOut],
-		remote: await target.list(context.plugins),
+		remote: await context.waitFor(`Reading what ${target.name} holds`, async () => target.list(context.plugins)),
 		values: new Map(read.values.map(({ value, variable }) => [variable.key, value])),
 		variables: read.variables.filter(({ key }) => !keptOut.has(key)),
 	});
@@ -140,7 +142,9 @@ async function planWrites(
 /** Writes `plan` to `target`. */
 async function writePlan(context: Context, target: EnvTarget, plan: SyncPlan): Promise<void> {
 	if (plan.create.length > 0) {
-		await target.create(context.plugins, plan.create);
+		await context.waitFor(`Creating ${plan.create.length} in ${target.name}`, async () =>
+			target.create(context.plugins, plan.create),
+		);
 		context.print(`Created ${plan.create.length}.`);
 	}
 
@@ -148,7 +152,9 @@ async function writePlan(context: Context, target: EnvTarget, plan: SyncPlan): P
 		return;
 	}
 
-	await target.update(context.plugins, plan.update);
+	await context.waitFor(`Writing ${plan.update.length} to ${target.name}`, async () =>
+		target.update(context.plugins, plan.update),
+	);
 	context.print(`Wrote ${plan.update.length} again.`);
 }
 

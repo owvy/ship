@@ -92,6 +92,7 @@ export async function notify(context: Context, commandArguments: readonly string
 		return;
 	}
 
-	await postRelease(await slackClient(context, config), post);
+	const slack = await slackClient(context, config);
+	await context.waitFor(`Posting to ${channel}`, async () => postRelease(slack, post));
 	context.print(`Posted to ${channel}.`);
 }
