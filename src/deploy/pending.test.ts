@@ -30,6 +30,17 @@ describe('pending and record', () => {
 			'!! 1 file from warnWhenChanged changed since the last deploy:\n  db/migrations/0002_add.sql\n',
 		);
 
+		// The post links what changed since the recorded deploy.
+		expect(printed).toContain('also 1 smaller fix or update (see all on GitHub)');
+		expect(run.errors).toStrictEqual([]);
+
+		repo.write('local.txt', 'not pushed');
+		repo.commit('Local only');
+		expect(await main(['pending', 'app', '--preview'], run)).toBe(0);
+		expect(run.errors).toStrictEqual([
+			"!! This checkout isn't at origin/main, so pictures and release notes are read from a different commit than the one deployed.",
+		]);
+
 		expect(await main(['pending', 'app', '--json'], run)).toBe(1);
 		expect(run.errors.at(-1)).toContain('Unknown flag --json.');
 	});
@@ -37,9 +48,43 @@ describe('pending and record', () => {
 
 describe('formatPendingReport', () => {
 	it('says when no deploy is recorded', () => {
+		const none = 'No deploy of acme.app is recorded yet. `owvy-ship record` records one as a git tag.';
 		expect(
 			formatPendingReport({ commits: [], deployed: null, onMain: true, tag: null, watchedChanges: [] }, 'acme.app'),
-		).toMatch(/No deploy of acme\.app is recorded yet/);
+		).toBe(none);
+		expect(
+			formatPendingReport(
+				{ commits: [], deployed: null, onMain: true, tag: 'deploy/app/2026-11-15-083012', watchedChanges: [] },
+				'acme.app',
+			),
+		).toBe(none);
+	});
+
+	it('lists only the sections that have something in them', () => {
+		expect(
+			formatPendingReport(
+				{
+					commits: [
+						{ date: '2026-11-17', sha: 'ccc3333', subject: 'Add a page (#12)' },
+						{ date: '2026-11-16', sha: 'bbb2222', subject: 'Fix a link (#11)' },
+					],
+					deployed,
+					onMain: true,
+					tag: 'deploy/app/2026-11-15-083012',
+					watchedChanges: [],
+				},
+				'acme.app',
+			),
+		).toBe(
+			[
+				'Last deploy of acme.app: 2026-11-15 08:30 UTC (tag deploy/app/2026-11-15-083012)',
+				'It shipped aaa1111 Ship it (#10)',
+				'',
+				'2 pull requests merged since:',
+				'  #12  2026-11-17  Add a page',
+				'  #11  2026-11-16  Fix a link',
+			].join('\n'),
+		);
 	});
 
 	it('lists pull requests, other commits and watched files that changed', () => {
@@ -83,6 +128,13 @@ describe('formatPendingReport', () => {
 				{ commits: [], deployed, onMain: true, tag: 'deploy/app/2026-11-15-083012', watchedChanges: [] },
 				'acme.app',
 			),
-		).toMatch(/Nothing has merged since\. acme\.app runs the default branch\.$/);
+		).toBe(
+			[
+				'Last deploy of acme.app: 2026-11-15 08:30 UTC (tag deploy/app/2026-11-15-083012)',
+				'It shipped aaa1111 Ship it (#10)',
+				'',
+				'Nothing has merged since. acme.app runs the default branch.',
+			].join('\n'),
+		);
 	});
 });

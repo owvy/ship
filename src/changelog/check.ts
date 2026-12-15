@@ -145,7 +145,7 @@ export async function checkChangelog(context: Context, commandArguments: readonl
 	const foreign = foreignFragmentChanges(directory, pullNumber, changed);
 	if (foreign.length > 0) {
 		const title = `Only ${fragment} may change under ${directory}/pending/. Undo the change to:`;
-		throw new CommandError(`${problemList(title, foreign)}\n${hint.trim()}`);
+		throw new CommandError([problemList(title, foreign), hint.trim()].filter((part) => part !== '').join('\n'));
 	}
 
 	const problems = await mediaFolderProblems(context, config, pullNumber);

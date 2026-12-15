@@ -177,7 +177,7 @@ describe('deploy', () => {
 		expect(repo.commands).toStrictEqual([]);
 	});
 
-	it('checks .vercelignore and the sign-in of the CLIs the repo.commands use before anything else', async () => {
+	it('checks .vercelignore and the sign-in of the CLIs the commands use before anything else', async () => {
 		const run = repo.context();
 		repo.write('.gitignore', '/.next-e2e/\n');
 		repo.commit('Ignore e2e builds');
@@ -207,5 +207,112 @@ describe('deploy', () => {
 		repo.commands.length = 0;
 		expect(await main(['deploy', 'hosted', '--yes'], run)).toBe(0);
 		expect(repo.commands).toStrictEqual(['vercel whoami', 'echo long', 'vercel deploy --prod']);
+	});
+});
+
+/** Replaces ship.config.ts with these environments (JavaScript source), committed and pushed. */
+function useEnvironments(environments: string): void {
+	repo.write('ship.config.ts', `export default { notify: { slack: {} }, environments: ${environments} };\n`);
+	repo.commit('Change the environments');
+	repo.sh('push', '--quiet', 'origin', 'main');
+}
+
+describe('where a deploy stops', () => {
+	it('asks once with what ships, and says where it went', async () => {
+		const questions: string[] = [];
+		const run = {
+			...repo.context(),
+			confirm: async (question: string) => {
+				questions.push(question);
+				return true;
+			},
+		};
+		const commit = repo.sh('log', '-1', '--format=%h %s');
+		expect(await main(['deploy', 'preview', '--skip-before-deploy'], run)).toBe(0);
+		expect(questions).toStrictEqual([`\nDeploy ${commit} to preview?`]);
+		expect(run.output.at(-1)).toBe(`\nDone: ${commit} is on preview.`);
+		expect(run.output[0]).toBe('No deploy of preview is recorded yet. `owvy-ship record` records one as a git tag.');
+		expect(run.errors).toStrictEqual([]);
+
+		const later = {
+			...repo.context({ now: new Date('2026-12-13T11:00:00Z') }),
+			confirm: run.confirm,
+		};
+		expect([await main(['deploy', 'late'], later), later.errors]).toStrictEqual([0, []]);
+		expect(questions.at(-1)).toBe(`\nDeploy ${commit} to preview, then late?`);
+		expect(later.output[0]).toBe('No deploy of late is recorded yet. `owvy-ship record` records one as a git tag.');
+		expect(later.output.at(-1)).toBe(`\nDone: ${commit} is on preview, then late.`);
+
+		const again = repo.context({ now: new Date('2026-12-13T12:00:00Z') });
+		expect(await main(['deploy', 'preview', '--yes'], again)).toBe(0);
+		expect(again.output[0]).toMatch(/^Last deploy of preview: .+ \(tag deploy\/preview\/2026-12-13-110000\)\n/u);
+	});
+
+	it('runs beforeDeploy first and stops there when it fails', async () => {
+		useEnvironments("{ app: { beforeDeploy: ['echo lint', 'fail tests'], deploy: 'echo deploy' }, empty: {} }");
+		const run = repo.context();
+		expect(await main(['deploy', 'app', '--yes'], run)).toBe(1);
+		expect(run.output).toContain('\n==> Before deploy 2/2: fail tests');
+		expect(run.errors.at(-1)).toBe('Stopped before anything changed: `fail tests` exited with 3 (above).');
+		expect(repo.commands).toStrictEqual(['echo lint', 'fail tests']);
+		expect(repo.sh('tag', '--list')).toBe('');
+
+		expect(await main(['deploy', 'empty', '--yes'], run)).toBe(1);
+		expect(run.errors.at(-1)).toBe('empty has no deploy commands. Set environments.empty.deploy in ship.config.ts.');
+	});
+
+	it('ships only the commit that was checked', async () => {
+		useEnvironments("{ app: { beforeDeploy: 'echo check', deploy: 'echo deploy' } }");
+		const dirtying = {
+			...repo.context(),
+			runCommand: async (command: string) => {
+				repo.commands.push(command);
+				repo.write('during-checks.txt', 'x');
+				return 0;
+			},
+		};
+		const moved =
+			'Stopped before anything changed: the checkout changed while the checks ran. Only the commit that was checked may ship; go back to it and deploy again.';
+		expect(await main(['deploy', 'app', '--yes'], dirtying)).toBe(1);
+		expect(dirtying.errors.at(-1)).toBe(moved);
+		expect(repo.commands).toStrictEqual(['echo check']);
+		rmSync(path.join(repo.root(), 'during-checks.txt'));
+
+		const committing = {
+			...repo.context(),
+			runCommand: async (command: string) => {
+				repo.commands.push(command);
+				repo.write('during-checks.txt', 'x');
+				repo.commit('Sneak in a change');
+				return 0;
+			},
+		};
+		expect(await main(['deploy', 'app', '--yes'], committing)).toBe(1);
+		expect(committing.errors.at(-1)).toBe(moved);
+		expect(repo.sh('tag', '--list')).toBe('');
+	});
+
+	it('names what is half deployed and what was not changed', async () => {
+		useEnvironments(
+			"{ first: { deploy: 'fail first' }, second: { dependsOn: ['first'], deploy: 'echo second' }, live: { deploy: 'echo live', afterDeploy: 'fail smoke' } }",
+		);
+		const posted: string[] = [];
+		const slack: typeof fetch = async () => {
+			posted.push('post');
+			return Response.json({ channel: 'C1', ok: true, ts: '1.2' });
+		};
+		const run = repo.context({ env: { SLACK_BOT_TOKEN: 'xoxb-test' }, fetch: slack });
+		expect(await main(['deploy', 'second', '--yes'], run)).toBe(1);
+		expect(run.errors.at(-1)).toBe(
+			"`fail first` exited with 3. first may be half deployed; check it. second wasn't changed.",
+		);
+		expect(await main(['deploy', 'first', '--yes'], run)).toBe(1);
+		expect(run.errors.at(-1)).toBe('`fail first` exited with 3. first may be half deployed; check it.');
+
+		expect(await main(['deploy', 'live', '--yes'], run)).toBe(1);
+		expect(run.errors.at(-1)).toBe('!! live is LIVE, but `fail smoke` exited with 3.');
+		expect(repo.sh('tag', '--list', 'deploy/live/*')).toBe('deploy/live/2026-12-13-102030');
+		// None of them posts to Slack, so nothing is posted and nothing warns.
+		expect([posted, run.errors.filter((line) => line.includes('#release'))]).toStrictEqual([[], []]);
 	});
 });

@@ -24,7 +24,29 @@ describe('release notes', () => {
 	});
 
 	it('accepts a headline and bullets exactly at their limits', () => {
-		expect(releaseNoteProblems(`# ${'h'.repeat(60)}\n- ${'x'.repeat(100)}\n`)).toStrictEqual([]);
+		expect(releaseNoteProblems(`# ${'h'.repeat(60)}\n- ${'x'.repeat(100)}\n- b\n- c\n`)).toStrictEqual([]);
+	});
+
+	it('takes a headline alone or bullets alone, without the spaces around them', () => {
+		expect(releaseNoteProblems('# Only a headline')).toStrictEqual([]);
+		expect(releaseNoteProblems('- Only a bullet')).toStrictEqual([]);
+		expect(readReleaseNote('  #   Spaced headline  \r\n-    spaced bullet  ')).toStrictEqual({
+			bullets: ['spaced bullet'],
+			headline: 'Spaced headline',
+		});
+	});
+
+	it('wants the headline first and nothing but bullets after it', () => {
+		expect(releaseNoteProblems('- a\n# Late headline')).toStrictEqual([
+			'Use an optional "# Headline" first, then "- " bullets; found: # Late headline',
+		]);
+		expect(releaseNoteProblems('Hello\n- a')).toStrictEqual([
+			'Use an optional "# Headline" first, then "- " bullets; found: Hello',
+		]);
+		expect(releaseNoteProblems('- An <img src=x> here')).toStrictEqual([
+			'Keep it plain text (no links or HTML): - An <img src=x> here',
+		]);
+		expect(releaseNoteProblems('- Loads in under 2 < 3 seconds')).toStrictEqual([]);
 	});
 });
 
@@ -33,6 +55,18 @@ describe('media', () => {
 		expect(mediaKind('Booking.PNG')).toBe('image');
 		expect(mediaKind('flow.mp4')).toBe('clip');
 		expect(mediaKind('notes.txt')).toBeNull();
+		expect([mediaKind('shot.png.txt'), mediaKind('README'), mediaKind('a.mp4.png')]).toStrictEqual([
+			null,
+			null,
+			'image',
+		]);
+		expect(
+			mediaProblems([
+				{ name: 'a.png', size: 1_000_000 },
+				{ name: 'b.mov', size: 5_000_000 },
+				{ name: 'c.webp', size: 0 },
+			]),
+		).toStrictEqual([]);
 		expect(
 			mediaProblems([
 				{ name: 'a.png', size: 400_000 },

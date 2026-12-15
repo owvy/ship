@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { request } from './http.js';
 
@@ -73,5 +73,66 @@ describe('request', () => {
 		await expect(request(hanging, 'https://files.slack.com/upload/v1/SECRET', {}, { timeout: 20 })).rejects.toThrow(
 			/^files\.slack\.com did not answer within 0\.02 seconds\.$/,
 		);
+	});
+
+	it('tries exactly a 500 again on a read, and drops the body of an answer with none', async () => {
+		const wait = async (): Promise<void> => {};
+		const { calls, send } = sequence([new Response(null, { status: 500 }), answer(200)]);
+		const response = await request(send, 'https://api.github.com/x', {}, { idempotent: true, wait });
+		expect([response.status, calls()]).toStrictEqual([200, 2]);
+
+		const client = sequence([answer(404), answer(200)]);
+		const missing = await request(client.send, 'https://api.github.com/x', {}, { idempotent: true, wait });
+		expect([missing.status, client.calls()]).toStrictEqual([404, 1]);
+	});
+
+	it('waits 1 second by default when the server asks for no wait', async () => {
+		vi.useFakeTimers({ toFake: ['setTimeout'] });
+		try {
+			const { calls, send } = sequence([answer(429, { 'retry-after': 'soon' }), answer(200)]);
+			const pending = request(send, 'https://slack.com/api/x', { method: 'POST' });
+			await vi.advanceTimersByTimeAsync(999);
+			expect(calls()).toBe(1);
+			await vi.advanceTimersByTimeAsync(1);
+			expect((await pending).status).toBe(200);
+			expect(calls()).toBe(2);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it('waits a minute at most, whatever the server asks for', async () => {
+		const waits: number[] = [];
+		const { send } = sequence([
+			answer(429, { 'retry-after': '3600' }),
+			answer(429, { 'retry-after': '0' }),
+			answer(200),
+		]);
+		await request(
+			send,
+			'https://slack.com/api/x',
+			{},
+			{
+				wait: async (milliseconds) => {
+					waits.push(milliseconds);
+				},
+			},
+		);
+		expect(waits).toStrictEqual([60_000, 2000]);
+	});
+
+	it('keeps the timeout as the cause and passes other failures on as they are', async () => {
+		const timedOut = new DOMException('The operation timed out.', 'TimeoutError');
+		const failure = request(async () => Promise.reject(timedOut), 'https://api.vercel.com/v10/x?token=t', {});
+		await expect(failure).rejects.toThrow(/^api\.vercel\.com did not answer within 30 seconds\.$/);
+		await expect(failure).rejects.toHaveProperty('cause', timedOut);
+
+		const aborted = new DOMException('Stopped.', 'AbortError');
+		await expect(request(async () => Promise.reject(aborted), 'https://a.test/', {})).rejects.toBe(aborted);
+		class TimeoutError extends Error {
+			override readonly name = 'TimeoutError';
+		}
+		const named = new TimeoutError('Not a DOMException.');
+		await expect(request(async () => Promise.reject(named), 'https://a.test/', {})).rejects.toBe(named);
 	});
 });

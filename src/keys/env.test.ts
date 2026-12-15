@@ -171,4 +171,190 @@ describe('env check, sync and pull', () => {
 		expect(repo.commands).toStrictEqual([]);
 		expect(repo.sh('tag', '--list')).toBe('deploy/app/2026-12-13-102030');
 	});
+
+	it('masks what it reads, shows one short line per note, and says how to call it', async () => {
+		const masked: string[] = [];
+		const questions: string[] = [];
+		const calls: string[] = [];
+		const long = 'x'.repeat(120);
+		const keys = vaultKeys(
+			{
+				A: {},
+				B: { note: 'Use v1.2 or later. Not 1.1.' },
+				C: { note: 'First line\r\nsecond line.' },
+				D: { note: long, required: false },
+				E: { note: 'y'.repeat(100), required: false },
+				F: { note: 'Turns on F' },
+			},
+			new Map([
+				['A', 'a'],
+				['B', ''],
+				['F', 'f'],
+			]),
+		);
+		const target = (locked: boolean): EnvTarget => ({
+			create: async (_context, values) => {
+				calls.push(`create ${values.map(({ variable }) => variable.key).join(' ')}`);
+			},
+			list: async () => [{ id: 'f1', key: 'F', lockedBecause: locked ? 'shared' : null }],
+			name: 'Host',
+			update: async (_context, values) => {
+				calls.push(`update ${values.map(({ variable }) => variable.key).join(' ')}`);
+			},
+		});
+		const config = (locked: boolean): ShipConfig =>
+			parseConfig(
+				{ environments: { app: { deploy: 'echo ship', keys: keys.app, syncKeysTo: target(locked) }, bare: {} } },
+				'acme/app',
+			);
+		const run = {
+			...repo.context(),
+			confirm: async (question: string) => {
+				questions.push(question);
+				return true;
+			},
+			loadConfig: async () => config(false),
+			mask: (value: string) => {
+				masked.push(value);
+			},
+		};
+
+		expect(await main(['env', 'check', 'app'], run)).toBe(1);
+		expect(masked).toStrictEqual(['a', 'f']);
+		expect(run.output.join('\n')).toContain(
+			'Missing in vault/app, required (add them before deploying):\n  B: Use v1.2 or later.\n  C: First line',
+		);
+		expect(run.output.join('\n')).toContain(
+			`Not set in vault/app, optional (fine to leave out):\n  D: ${'x'.repeat(99)}…\n  E: ${'y'.repeat(100)}`,
+		);
+
+		expect(await main(['env', 'sync', 'app'], run)).toBe(0);
+		expect(questions).toStrictEqual(['\nWrite 2 keys to Host (app)?']);
+		// Only what there is to write: no empty create or update.
+		expect(calls).toStrictEqual(['create A', 'update F']);
+
+		calls.length = 0;
+		const locked = { ...run, loadConfig: async () => config(true) };
+		const onlyA = vaultKeys({ A: {} }, new Map());
+		const empty = {
+			...run,
+			loadConfig: async () =>
+				parseConfig({ environments: { app: { keys: onlyA.app, syncKeysTo: target(true) } } }, 'acme/app'),
+		};
+		expect(await main(['env', 'sync', 'app'], empty)).toBe(0);
+		expect(empty.output.at(-1)).toBe('\nNothing to change.');
+		expect(await main(['env', 'sync', 'app', '--yes'], locked)).toBe(0);
+		expect(calls).toStrictEqual(['create A']);
+		expect(questions).toHaveLength(1);
+
+		expect(await main(['env'], run)).toBe(1);
+		expect(run.errors.at(-1)).toBe('Usage: owvy-ship env check|sync|pull <env>');
+		expect(await main(['env', 'check'], run)).toBe(1);
+		expect(run.errors.at(-1)).toBe('Usage: owvy-ship env check <env>');
+		expect(await main(['env', 'check', 'bare'], run)).toBe(1);
+		expect(run.errors.at(-1)).toBe(
+			'bare has no keys. Set environments.bare.keys in ship.config.ts, such as keys.Live from onePasswordKeys({ ... }).',
+		);
+	});
+
+	it('pulls to the file it is given', async () => {
+		const keys = vaultKeys({ A: {} }, new Map([['A', 'a']]));
+		const run = {
+			...repo.context(),
+			loadConfig: async () => parseConfig({ environments: { local: { keys: keys.local } } }, 'acme/app'),
+		};
+		repo.write('.gitignore', '.env.dev\n');
+		expect(await main(['env', 'pull', 'local', '--file', '.env.dev'], run)).toBe(0);
+		expect(run.output.at(-1)).toBe('\nWrote 1 keys to .env.dev.');
+		expect(readFileSync(path.join(repo.root(), '.env.dev'), 'utf8')).toContain('A=a');
+	});
+
+	it('writes nothing when a deploy finds nothing to change', async () => {
+		const keys = vaultKeys({ A: {} }, new Map([['A', 'a']]));
+		const calls: string[] = [];
+		const target: EnvTarget = {
+			create: async () => {
+				calls.push('create');
+			},
+			list: async () => [{ id: 'a1', key: 'A', lockedBecause: 'shared' }],
+			name: 'Host',
+			update: async () => {
+				calls.push('update');
+			},
+		};
+		const run = {
+			...repo.context(),
+			loadConfig: async () =>
+				parseConfig({ environments: { app: { deploy: 'echo ship', keys: keys.app, syncKeysTo: target } } }, 'acme/app'),
+		};
+		expect(await main(['deploy', 'app', '--yes'], run)).toBe(0);
+		expect(run.output).toContain('Nothing to change.');
+		expect(calls).toStrictEqual([]);
+	});
+
+	it('says in words what it checks, plans and writes', async () => {
+		const keys = vaultKeys(
+			{ A: {}, B: {}, C: {} },
+			new Map([
+				['A', 'a'],
+				['B', 'b'],
+				['C', 'c'],
+			]),
+		);
+		const calls: string[] = [];
+		const target = (down: boolean): EnvTarget => ({
+			create: async (_context, values) => {
+				calls.push(`create ${values.map(({ variable }) => variable.key).join(' ')}`);
+			},
+			list: async () => {
+				if (down) {
+					throw new Error('Host is down.');
+				}
+
+				return [
+					{ id: 'a1', key: 'A', lockedBecause: null },
+					{ id: 'b1', key: 'B', lockedBecause: 'it is shared with other projects' },
+				];
+			},
+			name: 'Host',
+			update: async (_context, values) => {
+				calls.push(`update ${values.map(({ variable }) => variable.key).join(' ')}`);
+			},
+		});
+		const config = (down: boolean): ShipConfig =>
+			parseConfig(
+				{
+					environments: {
+						app: { deploy: 'echo app', keys: keys.app, syncKeysTo: target(down) },
+						plain: { deploy: 'echo plain', keys: keys.app },
+					},
+				},
+				'acme/app',
+			);
+		const run = { ...repo.context(), loadConfig: async () => config(false) };
+		expect(await main(['env', 'check', 'app'], run)).toBe(0);
+		expect(run.output.at(-1)).toBe('\napp: every required key is in vault/app (3 found).');
+
+		run.output.length = 0;
+		expect(await main(['env', 'sync', 'app', '--yes'], run)).toBe(0);
+		expect(run.output.slice(-6)).toStrictEqual([
+			'\nLeft alone (fix them in Host, then run again):\n  B: it is shared with other projects',
+			'\nCreate in Host:\n  C',
+			'\nUpdate in Host:\n  A',
+			'Created 1.',
+			'Updated 1.',
+			'Redeploy for the new values to take effect.',
+		]);
+		expect(calls).toStrictEqual(['create C', 'update A']);
+
+		run.output.length = 0;
+		expect(await main(['deploy', 'plain', '--yes'], run)).toBe(0);
+		expect(run.output).toContain('\n==> Every required key of plain in vault/app?');
+		expect(run.output).toContain('plain: every required key is in vault/app.');
+
+		const down = { ...repo.context(), loadConfig: async () => config(true) };
+		expect(await main(['deploy', 'app', '--yes'], down)).toBe(1);
+		expect(down.errors.at(-1)).toBe('Stopped before anything changed: Host is down.');
+		expect(repo.commands).toStrictEqual(['echo plain']);
+	});
 });

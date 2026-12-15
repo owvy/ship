@@ -3,6 +3,8 @@
 // release post shows them as that pull request's reply in its Slack thread.
 // The limits keep the post quick to skim and the repository small.
 
+import path from 'node:path';
+
 /** The release note's file name inside a media folder. */
 export const releaseNoteName = 'release.md';
 
@@ -42,10 +44,8 @@ export const mediaDirectory = (directory: string, pullNumber: number | string): 
 	`${directory}/media/${String(pullNumber)}`;
 
 /** "image", "clip", or null for a file Slack wouldn't show inline. */
-export function mediaKind(name: string): keyof typeof maxBytes | null {
-	const extension = /\.[^.]+$/.exec(name.toLowerCase())?.[0];
-	return extension === undefined ? null : (mediaKinds[extension] ?? null);
-}
+export const mediaKind = (name: string): keyof typeof maxBytes | null =>
+	mediaKinds[path.extname(name).toLowerCase()] ?? null;
 
 const megabytes = (size: number): string => `${(size / 1_000_000).toFixed(1)} MB`;
 

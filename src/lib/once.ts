@@ -7,12 +7,14 @@ export function once<Arguments extends readonly unknown[], Result>(
 ): (...given: Arguments) => Result {
 	const made: { readonly result: Result }[] = [];
 	return (...given) => {
-		const [first = { result: make(...given) }] = made;
-		if (made.length === 0) {
-			// eslint-disable-next-line functional/immutable-data -- the memo: the first result is kept for later calls
-			made.push(first);
+		const [first] = made;
+		if (first !== undefined) {
+			return first.result;
 		}
 
-		return first.result;
+		const result = make(...given);
+		// eslint-disable-next-line functional/immutable-data -- the memo: the first result is kept for later calls
+		made.push({ result });
+		return result;
 	};
 }

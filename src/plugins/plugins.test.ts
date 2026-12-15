@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import os, { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { EnvVariable, PluginContext } from '../keys/plugin.js';
 
 import { sourceOf } from '../keys/keys.js';
+import { requestUrl } from '../test/repo.js';
 import { onePasswordKeys } from './one-password.js';
 import { vercel } from './vercel.js';
 
@@ -114,20 +115,68 @@ describe('onePasswordKeys', () => {
 		expect(sourceOf(clash).problem()).toBe('has a place and a key both named A. Rename one of them');
 	});
 
-	it('says how to sign in when op fails', async () => {
-		const context = pluginContext({
-			exec: async () => {
-				throw new Error('not signed in');
-			},
+	it("says how to sign in when op fails, with op's last line without its timestamp", async () => {
+		const failing = (stderr?: string): PluginContext =>
+			pluginContext({
+				exec: async () => {
+					throw Object.assign(new Error('Command failed'), stderr === undefined ? {} : { stderr });
+				},
+			});
+		await expect(sourceOf(oneKey()).read(failing(), 'Live')).rejects.toThrow(
+			'Could not read "Live" from the 1Password vault "Acme". Sign in to the op CLI (or set OP_SERVICE_ACCOUNT_TOKEN; with several accounts, set account or OP_ACCOUNT) and check `op item list --vault "Acme"`.',
+		);
+		await expect(
+			sourceOf(oneKey()).read(
+				failing('a warning\n[ERROR]  2026/12/14  20:10:23  account is not signed in  \n'),
+				'Live',
+			),
+		).rejects.toThrow('"Acme" (op: account is not signed in). Sign in');
+		await expect(sourceOf(oneKey()).read(failing('  \n'), 'Live')).rejects.toThrow('"Acme". Sign in');
+		const long = 'x'.repeat(250);
+		await expect(
+			sourceOf(oneKey()).read(failing(`first\n   [ERROR] 2026/12/14 20:10:23 ${long}`), 'Live'),
+		).rejects.toThrow(`"Acme" (op: ${'x'.repeat(200)}). Sign in`);
+		await expect(sourceOf(oneKey()).read(failing('see [ERROR] 2026/12/14 20:10:23 inside'), 'Live')).rejects.toThrow(
+			'(op: see [ERROR] 2026/12/14 20:10:23 inside)',
+		);
+		await expect(sourceOf(oneKey()).read(failing(), 'Live')).rejects.toHaveProperty('cause.message', 'Command failed');
+	});
+
+	it('reads only non-empty fields named like variables', async () => {
+		const item = {
+			fields: [
+				null,
+				'text',
+				{ label: 'API_KEY', value: 'k' },
+				{ label: 'EMPTY', value: '' },
+				{ label: 'COUNT', value: 3 },
+				{ label: 4, value: 'four' },
+				{ label: 'password', value: 'p' },
+				{ label: 'WITH-DASH', value: 'd' },
+				{ label: '_PRIVATE', value: 'u' },
+			],
+		};
+		const keys = onePasswordKeys({
+			items,
+			keys: { _PRIVATE: {}, API_KEY: {}, COUNT: {}, EMPTY: {}, password: {}, 'WITH-DASH': {} },
+			vault: 'Acme',
 		});
-		await expect(sourceOf(oneKey()).read(context, 'Live')).rejects.toThrow('Sign in to the op CLI');
+		const read = async (printed: unknown) => [
+			...(await sourceOf(keys).read(pluginContext({ exec: async () => JSON.stringify(printed) }), 'Live')),
+		];
+		expect(await read(item)).toStrictEqual([
+			['_PRIVATE', 'u'],
+			['API_KEY', 'k'],
+		]);
+		expect(await read({})).toStrictEqual([]);
+		expect(await read([{ label: 'API_KEY', value: 'k' }])).toStrictEqual([]);
 	});
 
 	it("reads from the account it names and gives op's own reason when it fails", async () => {
 		const calls: string[][] = [];
 		const context = pluginContext({
-			exec: async (_command, commandArguments) => {
-				calls.push([...commandArguments]);
+			exec: async (command, commandArguments) => {
+				calls.push([command, ...commandArguments]);
 				throw Object.assign(new Error('Command failed'), {
 					stderr: '[ERROR] 2026/12/14 20:10:23 multiple accounts found, use --account\n',
 				});
@@ -138,6 +187,7 @@ describe('onePasswordKeys', () => {
 			'Could not read "Live" from the 1Password vault "Acme" (op: multiple accounts found, use --account). Sign in to the op CLI (or set OP_SERVICE_ACCOUNT_TOKEN; with several accounts, set account or OP_ACCOUNT) and check `op item list --vault "Acme" --account my`.',
 		);
 		expect(calls[0]).toStrictEqual([
+			'op',
 			'item',
 			'get',
 			'Live',
@@ -157,9 +207,11 @@ describe('onePasswordKeys', () => {
 				throw Object.assign(new Error('spawn op ENOENT'), { code: 'ENOENT' });
 			},
 		});
-		await expect(sourceOf(oneKey()).read(context, 'Live')).rejects.toThrow(
+		const missing = sourceOf(oneKey()).read(context, 'Live');
+		await expect(missing).rejects.toThrow(
 			'The 1Password CLI (op) is not installed. Install it (brew install 1password-cli) and sign in.',
 		);
+		await expect(missing).rejects.toHaveProperty('cause.code', 'ENOENT');
 	});
 
 	it('never puts what op printed in an error', async () => {
@@ -167,7 +219,7 @@ describe('onePasswordKeys', () => {
 		const failure = await failureOf(
 			sourceOf(onePasswordKeys({ items, keys: { API_KEY: {} }, vault: 'Acme' })).read(context, 'Live'),
 		);
-		expect(failure).toBeInstanceOf(Error);
+		expect(failure).toStrictEqual(new Error('op printed something that is not JSON; update the 1Password CLI.'));
 		expect(JSON.stringify([String(failure), failure instanceof Error ? String(failure.cause) : ''])).not.toContain(
 			's3cret',
 		);
@@ -220,6 +272,7 @@ describe('vercel', () => {
 			{ value: 'x', variable: variable('NEW', { note: 'Why.' }) },
 			{ value: 'pk', variable: variable('NEXT_PUBLIC_KEY') },
 			{ value: 'id', variable: variable('APP_ID') },
+			{ value: 'l', variable: variable('APP_IDS', { note: 'n'.repeat(501) }) },
 		]);
 		await target.update(context, [{ id: 'e1', value: 'y', variable: variable('A') }]);
 		expect(tokenReads).toBe(1);
@@ -229,6 +282,8 @@ describe('vercel', () => {
 					{ comment: 'Why.', key: 'NEW', target: ['production'], type: 'sensitive', value: 'x' },
 					{ key: 'NEXT_PUBLIC_KEY', target: ['production'], type: 'encrypted', value: 'pk' },
 					{ key: 'APP_ID', target: ['production'], type: 'encrypted', value: 'id' },
+					// Only a pattern ending in * matches a prefix; a note is cut to Vercel's 500 characters.
+					{ comment: 'n'.repeat(500), key: 'APP_IDS', target: ['production'], type: 'sensitive', value: 'l' },
 				],
 				method: 'POST',
 				url: 'https://api.vercel.com/v10/projects/prj_1/env?teamId=team_1',
@@ -334,6 +389,8 @@ describe('vercel', () => {
 		const answers = [
 			Response.json({ error: { code: 'forbidden', message: 'Not authorized' }, echoed: 's3cret' }, { status: 403 }),
 			new Response('s3cret', { status: 500 }),
+			Response.json({ error: { message: 'Busy' } }, { status: 409 }),
+			Response.json({ error: 'plain' }, { status: 409 }),
 		];
 		const context = pluginContext({
 			fetch: async () => answers.shift() ?? new Response(null, { status: 500 }),
@@ -347,5 +404,129 @@ describe('vercel', () => {
 		await expect(target.create(context, [value])).rejects.toThrow(
 			/^Vercel POST \/v10\/projects\/prj_1\/env answered 500: no error details$/,
 		);
+		await expect(target.create(context, [value])).rejects.toThrow(
+			/^Vercel POST \/v10\/projects\/prj_1\/env answered 409: Busy$/,
+		);
+		await expect(target.create(context, [value])).rejects.toThrow(
+			/^Vercel POST \/v10\/projects\/prj_1\/env answered 409: no error details$/,
+		);
+	});
+
+	it('finds a project linked with `vercel link --repo`, and sends no teamId for a personal account', async () => {
+		const root = mkdtempSync(path.join(tmpdir(), 'owvy-vercel-'));
+		mkdirSync(path.join(root, '.vercel'));
+		const sent: { readonly headers: Headers; readonly url: string }[] = [];
+		const context = pluginContext({
+			fetch: async (input, init) => {
+				sent.push({ headers: new Headers(init?.headers), url: requestUrl(input) });
+				return Response.json({ envs: [] });
+			},
+			rootDirectory: root,
+		});
+		const target = vercel({ environment: 'production', token: 'env:SHIP_VERCEL_TOKEN' });
+		writeFileSync(
+			path.join(root, '.vercel', 'repo.json'),
+			JSON.stringify({
+				projects: [
+					'odd',
+					{ directory: 'apps/web', id: 'prj_web' },
+					{ directory: '.', id: 'prj_root', orgId: 'team_r' },
+				],
+			}),
+		);
+		await target.list(context);
+		expect(sent.at(-1)?.url).toBe('https://api.vercel.com/v10/projects/prj_root/env?teamId=team_r');
+		expect(sent.at(-1)?.headers.get('content-type')).toBe('application/json');
+		expect(target.name).toBe('Vercel');
+		expect(target.ignore).toStrictEqual([]);
+
+		writeFileSync(path.join(root, '.vercel', 'project.json'), JSON.stringify({ orgId: 'user_1', projectId: 'prj_1' }));
+		await target.list(context);
+		expect(sent.at(-1)?.url).toBe('https://api.vercel.com/v10/projects/prj_1/env');
+	});
+
+	it('reads only usable variables from what Vercel lists', async () => {
+		const listing = (envs: unknown): PluginContext => pluginContext({ fetch: async () => Response.json({ envs }) });
+		const target = vercel({ environment: 'production', projectId: 'prj_1', token: 'env:T' });
+		expect(
+			await target.list(
+				listing([
+					'odd',
+					{ id: 'no-key', target: ['production'] },
+					{ id: 'e1', key: 'ONE', target: 'production' },
+					{ id: 'e2', key: 'MIXED', target: ['production', 7, 'preview'] },
+					{ key: 'NO_ID', target: ['production'] },
+				]),
+			),
+		).toStrictEqual([
+			{ id: 'e1', key: 'ONE', lockedBecause: null },
+			{ id: 'e2', key: 'MIXED', lockedBecause: 'shared by production, preview' },
+			{ id: null, key: 'NO_ID', lockedBecause: null },
+		]);
+		expect(await target.list(listing('none'))).toStrictEqual([]);
+		await expect(target.update(listing([]), [{ id: null, value: 'v', variable: variable('NO_ID') }])).rejects.toThrow(
+			'Vercel gave no id for NO_ID.',
+		);
+	});
+
+	it('tries a list or an update again after a server error, but never a create', async () => {
+		vi.useFakeTimers({ toFake: ['setTimeout'] });
+		const answers: Response[] = [];
+		const methods: string[] = [];
+		const context = pluginContext({
+			fetch: async (_input, init) => {
+				methods.push(init?.method ?? '');
+				return answers.shift() ?? Response.json({ envs: [] });
+			},
+		});
+		const target = vercel({ environment: 'production', projectId: 'prj_1', token: 'env:T' });
+		answers.push(new Response('down', { status: 502 }));
+		const listing = target.list(context);
+		await vi.advanceTimersByTimeAsync(1000);
+		await expect(listing).resolves.toStrictEqual([]);
+		expect(methods).toStrictEqual(['GET', 'GET']);
+
+		answers.push(Response.json({ error: { message: 'Busy' } }, { status: 500 }));
+		await expect(
+			target.create(context, [{ value: 'v', variable: variable('A', { note: 'n'.repeat(600) }) }]),
+		).rejects.toThrow('Vercel POST /v10/projects/prj_1/env answered 500: Busy');
+		expect(methods).toStrictEqual(['GET', 'GET', 'POST']);
+		vi.useRealTimers();
+	});
+
+	it("finds the CLI's sign-in where each system keeps it, skipping a broken one", async () => {
+		const home = mkdtempSync(path.join(tmpdir(), 'owvy-vercel-home-'));
+		const homedir = vi.spyOn(os, 'homedir').mockReturnValue(home);
+		const bearers: string[] = [];
+		const context = (env: PluginContext['env']): PluginContext =>
+			pluginContext({
+				env,
+				exec: async () => 'gabriel',
+				fetch: async (_input, init) => {
+					bearers.push(new Headers(init?.headers).get('authorization') ?? '');
+					return Response.json({ envs: [] });
+				},
+			});
+		const save = (folder: string, content: string): void => {
+			mkdirSync(folder, { recursive: true });
+			writeFileSync(path.join(folder, 'auth.json'), content);
+		};
+		const list = async (env: PluginContext['env'] = {}) =>
+			vercel({ environment: 'production', projectId: 'prj_1' }).list(context(env));
+
+		save(path.join(home, '.vercel'), '{ not json');
+		save(path.join(home, '.local', 'share', 'com.vercel.cli'), JSON.stringify({ token: 'linux' }));
+		await list();
+		expect(bearers.at(-1)).toBe('Bearer linux');
+		save(path.join(home, 'Library', 'Application Support', 'com.vercel.cli'), JSON.stringify({ token: 'mac' }));
+		await list();
+		expect(bearers.at(-1)).toBe('Bearer mac');
+		const appData = mkdtempSync(path.join(tmpdir(), 'owvy-vercel-appdata-'));
+		save(path.join(appData, 'com.vercel.cli'), JSON.stringify({ token: 'windows' }));
+		rmSync(path.join(home, 'Library'), { recursive: true });
+		rmSync(path.join(home, '.local'), { recursive: true });
+		await list({ APPDATA: appData });
+		expect(bearers.at(-1)).toBe('Bearer windows');
+		homedir.mockRestore();
 	});
 });

@@ -102,7 +102,11 @@ const keyOptionsSchema: z.ZodMiniType<Omit<CheckedKey, 'key'>> = options(
 	{ notObject: "must be an object, such as { note: 'Why it exists' } or {}" },
 );
 
-const keyListSchema = namedRecord(/^[a-z_]\w*$/i, 'is not a valid variable name', keyOptionsSchema);
+const keyListSchema = namedRecord(
+	/^[a-z_]\w*$/i,
+	{ example: "{ DATABASE_URL: { note: 'Pooled' } }", keyRule: 'is not a valid variable name' },
+	keyOptionsSchema,
+);
 
 /**
  * The keys of `source` with their defaults, checked; `path` is where they

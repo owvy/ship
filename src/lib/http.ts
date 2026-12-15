@@ -22,7 +22,7 @@ const sleep = async (milliseconds: number): Promise<void> =>
 
 /** The wait before the next try: what the server asks for in Retry-After, else 1 s, 2 s, 4 s…; a minute at most. */
 function delayAfter(attempt: number, response: Response | null): number {
-	const asked = Number(response?.headers.get('retry-after') ?? '');
+	const asked = Number(response?.headers.get('retry-after'));
 	const seconds = Number.isFinite(asked) && asked > 0 ? asked : 2 ** (attempt - 1);
 	return Math.min(seconds, 60) * 1000;
 }

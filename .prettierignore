@@ -4,3 +4,5 @@ coverage
 package-lock.json
 **/CHANGELOG.md
 .release-please-manifest.json
+reports
+.stryker-tmp

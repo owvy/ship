@@ -3,6 +3,7 @@ import {
 	emptyHistory,
 	foreignFragmentChanges,
 	historyEntriesMarker,
+	isPullNumber,
 	pendingPullNumbers,
 	updateHistory,
 	validateChangelogFragment,
@@ -26,6 +27,8 @@ const history = [
 describe('validateChangelogFragment', () => {
 	it('accepts one to five bullets', () => {
 		expect(validateChangelogFragment(fragment, 5)).toStrictEqual([]);
+		expect(validateChangelogFragment('- a\n- b', 2)).toStrictEqual([]);
+		expect(validateChangelogFragment('- Prices under 10 < 20 now.', 5)).toStrictEqual([]);
 	});
 
 	it('wants bullets only, in plain text, and not too many', () => {
@@ -40,6 +43,9 @@ describe('validateChangelogFragment', () => {
 			'Keep the summary concise: at most 2 bullets (found 3).',
 		]);
 		expect(validateChangelogFragment('- a\n- b\n- c', null)).toStrictEqual([]);
+		expect(validateChangelogFragment('- An <img src=x> here', 5)).toStrictEqual([
+			'Keep bullets plain text (no links, images, or HTML); found: - An <img src=x> here',
+		]);
 	});
 });
 
@@ -64,9 +70,20 @@ describe('updateHistory', () => {
 			pullUrl: pullUrl(8),
 			title: 'Same day',
 		});
+		expect(result.changed).toBe(true);
 		expect(result.history).toContain(
 			`## 2026-01-01\n\n### [Same day](${pullUrl(8)})\n\n- First summary.\n- Second summary.\n### [Older PR]`,
 		);
+	});
+
+	it('trims the title and the bullets, and escapes backslashes in the title', () => {
+		const result = updateHistory(history, {
+			fragment: '- Spaces after.   \r\n\r\n- Next.',
+			mergedAt: '2026-02-03T10:00:00Z',
+			pullUrl: pullUrl(9),
+			title: '  Path a\\b  ',
+		});
+		expect(result.history).toContain(`### [Path a\\\\b](${pullUrl(9)})\n\n- Spaces after.\n- Next.\n`);
 	});
 
 	it('leaves the history alone when the pull request is already in it', () => {
@@ -109,11 +126,51 @@ describe('buildHistory', () => {
 		]);
 		expect(result.history.indexOf('[Three]')).toBeLessThan(result.history.indexOf('[Two]'));
 	});
+
+	it('orders merges at the same time by number, and reports what it cannot add', () => {
+		const sameTime = '2026-03-01T09:00:00Z';
+		const result = buildHistory(emptyHistory(), {
+			fragments: new Map([
+				[12, '- Twelve.'],
+				[11, '- Eleven.'],
+				[13, '- Thirteen.'],
+				[14, 'Not a bullet.\n- See [docs](https://x.y)'],
+				[15, '- Fifteen.'],
+				[16, '- Sixteen.'],
+			]),
+			pullUrl,
+			pulls: new Map([
+				[11, { merged: true, mergedAt: sameTime, title: 'Eleven' }],
+				[12, { merged: true, mergedAt: sameTime, title: 'Twelve' }],
+				[13, { merged: true, mergedAt: 'yesterday', title: 'Thirteen' }],
+				[14, { merged: true, mergedAt: sameTime, title: 'Fourteen' }],
+				[15, { merged: true, mergedAt: null, title: 'Fifteen' }],
+			]),
+		});
+		expect(result.added.map(({ number }) => number)).toStrictEqual([11, 12]);
+		expect(result.history.indexOf('[Twelve]')).toBeLessThan(result.history.indexOf('[Eleven]'));
+		expect(result.failed).toStrictEqual([
+			{ message: 'Invalid merge time: yesterday', number: 13 },
+			{
+				message: [
+					'Only "- " summary bullets are allowed; found: Not a bullet.',
+					'Keep bullets plain text (no links, images, or HTML); found: - See [docs](https://x.y)',
+				].join('\n'),
+				number: 14,
+			},
+		]);
+		expect(result.skipped).toStrictEqual([
+			{ number: 15, reason: 'not merged' },
+			{ number: 16, reason: 'not merged' },
+		]);
+	});
 });
 
 describe('fragment files', () => {
 	it('lists pending pull request numbers in order', () => {
-		expect(pendingPullNumbers(['12.md', '3.md', '.gitkeep', 'notes.md'])).toStrictEqual([3, 12]);
+		expect(pendingPullNumbers(['12.md', '3.md', '.gitkeep', 'notes.md', 'x4.md', '5.md.orig'])).toStrictEqual([3, 12]);
+		expect(['42', '007'].map(isPullNumber)).toStrictEqual([true, true]);
+		expect(['', '4a', 'a4', '-1', undefined].map(isPullNumber)).toStrictEqual([false, false, false, false, false]);
 	});
 
 	it("finds changes to other pull requests' fragments", () => {

@@ -8,9 +8,11 @@ const repo = useTestRepo();
 
 describe('the owvy-ship command', () => {
 	it('prints help', async () => {
-		const run = repo.context();
-		expect(await main(['--help'], run)).toBe(0);
-		expect(run.output.join('')).toContain('owvy-ship changelog check');
+		for (const argv of [[], ['--help'], ['-h'], ['help']]) {
+			const run = repo.context();
+			expect(await main(argv, run)).toBe(0);
+			expect(run.output.join('')).toContain('owvy-ship changelog check');
+		}
 	});
 
 	it('refuses an unknown command', async () => {
@@ -27,9 +29,34 @@ describe('the owvy-ship command', () => {
 		expect(readFileSync(path.join(repo.root(), 'changelog/HISTORY.md'), 'utf8')).toContain(
 			'<!-- changelog:entries -->',
 		);
-		expect(run.output.join('\n')).toContain('"prepare": "skills sync -y"');
+		expect(readFileSync(path.join(repo.root(), 'changelog/pending/.gitkeep'), 'utf8')).toBe('');
+		expect(readFileSync(path.join(repo.root(), 'changelog/README.md'), 'utf8')).toBe(
+			readFileSync(path.join(import.meta.dirname, '../../templates/README.md'), 'utf8'),
+		);
+		const next = [
+			'',
+			'Next:',
+			'  1. Name your environments and their deploy commands in ship.config.ts.',
+			'  2. Add the changelog workflow to CI (see the @owvy/ship README).',
+			'  3. Install the agent skills: `npm install -D skills`, then add',
+			'     "prepare": "skills sync -y" to the scripts in package.json.',
+		].join('\n');
+		expect(run.output).toStrictEqual([
+			'Setting up @owvy/ship:',
+			'  created  ship.config.ts',
+			'  created  changelog/HISTORY.md',
+			'  created  changelog/pending/.gitkeep',
+			'  created  changelog/README.md',
+			next,
+		]);
+		run.output.length = 0;
 		expect(await main(['init'], run)).toBe(0);
-		expect(run.output.filter((line) => line.startsWith('  kept'))).toHaveLength(4);
+		expect(run.output.slice(1, 5)).toStrictEqual([
+			'  kept     ship.config.ts',
+			'  kept     changelog/HISTORY.md',
+			'  kept     changelog/pending/.gitkeep',
+			'  kept     changelog/README.md',
+		]);
 	});
 
 	it('refuses file names and git revisions that could reach outside what they name', async () => {
