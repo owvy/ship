@@ -144,7 +144,7 @@ describe('deploy', () => {
 		chmodSync(hook, 0o755);
 		const run = repo.context();
 		const head = repo.sh('rev-parse', 'HEAD');
-		const commit = repo.sh('log', '-1', '--format=%h %s');
+		const hash = repo.sh('log', '-1', '--format=%h');
 		expect(await main(['deploy', 'late', '--yes'], run)).toBe(0);
 		expect(repo.commands).toStrictEqual(['echo preview', 'echo late']);
 		expect(run.errors).toHaveLength(2);
@@ -163,7 +163,7 @@ describe('deploy', () => {
 				'su',
 			),
 		);
-		expect(run.output.at(-1)).toBe(`\nDone: ${commit} is on preview, then late.`);
+		expect(run.output.at(-1)).toBe(`\nDone: ${hash} is on preview, then late.`);
 	});
 
 	it('refuses a disabled environment, and one that depends on it, with the reason', async () => {
