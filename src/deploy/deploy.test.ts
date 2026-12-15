@@ -1,0 +1,211 @@
+import { rmSync } from 'node:fs';
+import path from 'node:path';
+
+import { main } from '../cli/main.js';
+import { useTestRepo } from '../test/repo.js';
+
+const repo = useTestRepo();
+
+describe('deploy', () => {
+	it('posts the release once live, and one line when a deploy fails', async () => {
+		const texts: string[] = [];
+		const env = { SLACK_BOT_TOKEN: 'xoxb-test' };
+		const slack: typeof fetch = async (_url, init) => {
+			texts.push(init?.body instanceof URLSearchParams ? (init.body.get('text') ?? '') : '');
+			return Response.json({ channel: 'C1', ok: true, ts: '1.2' });
+		};
+		const run = repo.context({ env, fetch: slack });
+		expect(await main(['deploy', 'app', '--yes'], run)).toBe(0);
+		expect(run.output).toContain('Posted the release to #release.');
+		expect(texts).toHaveLength(1);
+
+		expect(await main(['deploy', 'loud', '--yes'], run)).toBe(1);
+		expect(texts.at(-1)).toContain('fail loudly');
+
+		const refused: typeof fetch = async () => new Response('{"ok":false,"error":"channel_not_found"}');
+		const failing = repo.context({ env, fetch: refused });
+		expect(await main(['deploy', 'loud', '--yes'], failing)).toBe(1);
+		expect(failing.errors.join('\n')).toContain('!! Could not tell #release the deploy failed: ');
+		const later = repo.context({ env, fetch: refused, now: new Date('2026-12-13T11:00:00Z') });
+		expect(await main(['deploy', 'app', '--yes'], later)).toBe(0);
+		expect(later.errors.at(-1)).toContain('!! acme.app is live, but the #release post failed: ');
+	});
+
+	it('deploys a clean main, records it, and stops on a failed command', async () => {
+		const run = repo.context();
+		repo.write('dirty.txt', 'x');
+		expect(await main(['deploy', 'app', '--yes'], run)).toBe(1);
+		expect(run.errors.at(-1)).toBe('Commit or stash your changes first.');
+		rmSync(path.join(repo.root(), 'dirty.txt'));
+
+		expect(await main(['deploy', 'app'], run)).toBe(1);
+		expect(run.errors.at(-1)).toBe('Stopped. Nothing was changed.');
+		expect(repo.commands).toStrictEqual([]);
+
+		expect(await main(['deploy', 'app', '--yes'], run)).toBe(0);
+		expect(repo.commands).toStrictEqual(['echo deploy']);
+		expect(repo.sh('tag', '--list', 'deploy/app/*')).toBe('deploy/app/2026-12-13-102030');
+		expect(run.errors.join('\n')).toContain('No #release post this time: SLACK_BOT_TOKEN is not set.');
+
+		expect(await main(['deploy', 'bad', '--yes'], run)).toBe(1);
+		expect(run.errors.at(-1)).toContain('`fail` exited with 3.');
+		expect(repo.sh('tag', '--list', 'deploy/bad/*')).toBe('');
+	});
+
+	it('deploys an anyBranch environment from another branch, and nothing that depends on main', async () => {
+		const run = repo.context();
+		repo.sh('switch', '--quiet', '-c', 'try-it');
+		repo.write('page.txt', 'new');
+		repo.commit('Try a page');
+
+		expect(await main(['deploy', 'app', '--yes'], run)).toBe(1);
+		expect(run.errors.at(-1)).toBe("Switch to main first.\nmain doesn't match origin/main: pull or push first.");
+		expect(await main(['deploy', 'late', '--yes'], run)).toBe(1);
+		expect(run.errors.at(-1)).toContain('Switch to main first.');
+
+		repo.write('dirty.txt', 'x');
+		expect(await main(['deploy', 'preview', '--yes'], run)).toBe(1);
+		expect(run.errors.at(-1)).toBe('Commit or stash your changes first.');
+		rmSync(path.join(repo.root(), 'dirty.txt'));
+
+		expect(await main(['deploy', 'preview', '--dry-run'], run)).toBe(0);
+		expect(run.output.at(-1)).not.toContain('It would stop at once');
+		expect(await main(['deploy', 'preview', '--yes'], run)).toBe(0);
+		expect(repo.commands).toStrictEqual(['echo preview']);
+		expect(repo.sh('tag', '--list', 'deploy/preview/*')).toBe('deploy/preview/2026-12-13-102030');
+	});
+
+	it('reads secrets and asks before the long checks, then deploys dependsOn and verifies', async () => {
+		const unset = repo.context();
+		expect(await main(['deploy', 'prod', '--confirm', 'prod'], unset)).toBe(1);
+		expect(unset.errors.at(-1)).toContain('Stopped before anything changed: TOKEN');
+		expect(repo.commands).toStrictEqual([]);
+
+		const run = repo.context({ env: { SHIP_TEST_TOKEN: 's3cret' } });
+		expect(await main(['deploy', 'prod', '--yes'], run)).toBe(1);
+		expect(run.errors.at(-1)).toContain('pass --confirm prod');
+		expect(repo.commands).toStrictEqual([]);
+		expect(repo.sh('tag', '--list')).toBe('');
+
+		repo.commands.length = 0;
+		expect(await main(['deploy', 'prod', '--confirm', 'prod'], run)).toBe(1);
+		expect(repo.commands).toStrictEqual(['echo check', 'echo deploy', 'echo prod', 'fail verify']);
+		expect(repo.environments.at(-2)).toStrictEqual({ TOKEN: 's3cret' });
+		expect(repo.sh('tag', '--list').split('\n')).toStrictEqual([
+			'deploy/app/2026-12-13-102030',
+			'deploy/prod/2026-12-13-102030',
+		]);
+		expect(run.errors.at(-1)).toBe('!! prod is LIVE, but `fail verify` exited with 3. To undo it: vercel rollback');
+		expect([...run.output, ...run.errors].join('\n')).not.toContain('s3cret');
+	});
+
+	it('skips beforeDeploy for an emergency fix, and says so in the question', async () => {
+		const questions: string[] = [];
+		const run = {
+			...repo.context({ env: { SHIP_TEST_TOKEN: 's3cret' } }),
+			ask: async (question: string) => {
+				questions.push(question);
+				return 'prod';
+			},
+		};
+		expect(await main(['deploy', 'prod', '--skip-before-deploy', '--dry-run'], run)).toBe(0);
+		expect(run.output.at(-1)).toContain('Before deploy: skipped (--skip-before-deploy):\n  1. echo check\n');
+		expect(await main(['deploy', 'prod', '--skip-before-deploy'], run)).toBe(1);
+		expect(questions.at(-1)).toContain('to acme.app, then prod WITHOUT beforeDeploy (echo check)?');
+		expect(repo.commands).toStrictEqual(['echo deploy', 'echo prod', 'fail verify']);
+	});
+
+	it('refuses a disabled environment, and one that depends on it, with the reason', async () => {
+		const run = repo.context();
+		expect(await main(['deploy', 'paused', '--yes'], run)).toBe(1);
+		expect(run.errors.at(-1)).toBe(
+			'paused is disabled (Neon migration until Friday). Remove environments.paused.disabled in ship.config.ts to deploy it again.',
+		);
+		expect(await main(['deploy', 'after', '--yes'], run)).toBe(1);
+		expect(run.errors.at(-1)).toContain('paused is disabled');
+		expect(repo.commands).toStrictEqual([]);
+	});
+
+	it('prints the plan of a deploy with --dry-run, and runs, reads and records nothing', async () => {
+		const run = repo.context();
+		expect(await main(['deploy', 'prod', '--dry-run'], run)).toBe(0);
+		expect(repo.commands).toStrictEqual([]);
+		expect(repo.sh('tag', '--list')).toBe('');
+		expect(run.output.at(-1)).toBe(
+			[
+				'',
+				'Dry run: what `deploy` would do. No command ran, no secret was read and nothing was deployed.',
+				'',
+				'Before anything changes:',
+				'  read TOKEN for `echo prod` from env:SHIP_TEST_TOKEN',
+				'  ask you to type prod (or pass --confirm prod)',
+				'',
+				'Before deploy:',
+				'  1. echo check',
+				'',
+				'Deploy acme.app:',
+				'  1. echo deploy',
+				'  then tag the commit deploy/app/<time>',
+				'',
+				'Deploy prod:',
+				'  1. echo prod',
+				'  then tag the commit deploy/prod/<time>',
+				'',
+				'After deploy of prod (if one fails: vercel rollback):',
+				'  1. fail verify',
+				'',
+				'No release post.',
+			].join('\n'),
+		);
+
+		repo.write('.gitignore', '/.next-e2e/\n');
+		expect(await main(['deploy', 'hosted', '--dry-run'], run)).toBe(0);
+		expect(run.output.at(-1)).toContain(
+			[
+				'It would stop at once:',
+				'  !! Commit or stash your changes first.',
+				"  !! `vercel deploy` uploads the folder from disk and doesn't read .gitignore. Add these to .vercelignore: /.next-e2e",
+				'',
+				'Before anything changes:',
+				'  check the Vercel CLI sign-in: vercel whoami',
+				'  ask you to confirm (or pass --yes)',
+			].join('\n'),
+		);
+		expect(await main(['deploy', 'app', '--dry-run'], run)).toBe(0);
+		expect(run.output.at(-1)).toContain('  read the Slack token from env:SLACK_BOT_TOKEN\n');
+		expect(run.output.at(-1)).toMatch(/Then post the release to #release\.$/u);
+		expect(repo.commands).toStrictEqual([]);
+	});
+
+	it('checks .vercelignore and the sign-in of the CLIs the repo.commands use before anything else', async () => {
+		const run = repo.context();
+		repo.write('.gitignore', '/.next-e2e/\n');
+		repo.commit('Ignore e2e builds');
+		repo.sh('push', '--quiet', 'origin', 'main');
+		expect(await main(['deploy', 'hosted', '--yes'], run)).toBe(1);
+		expect(run.errors.at(-1)).toContain('Add these to .vercelignore: /.next-e2e');
+		expect(repo.commands).toStrictEqual([]);
+
+		repo.write('.vercelignore', '/.next-e2e\n');
+		repo.commit('Keep e2e builds out of deploys');
+		repo.sh('push', '--quiet', 'origin', 'main');
+		repo.signedOut.add('vercel whoami');
+		expect(await main(['deploy', 'hosted', '--yes'], run)).toBe(1);
+		expect(run.errors.at(-1)).toBe(
+			"Stopped before anything changed: the Vercel CLI isn't signed in. Run `vercel login`, then deploy again.",
+		);
+		expect(repo.commands).toStrictEqual(['vercel whoami']);
+
+		repo.signedOut.clear();
+		repo.notInstalled.add('vercel whoami');
+		expect(await main(['deploy', 'hosted', '--yes'], run)).toBe(1);
+		expect(run.errors.at(-1)).toBe(
+			"Stopped before anything changed: the Vercel CLI isn't installed. Install it (npm install -g vercel), then deploy again.",
+		);
+
+		repo.notInstalled.clear();
+		repo.commands.length = 0;
+		expect(await main(['deploy', 'hosted', '--yes'], run)).toBe(0);
+		expect(repo.commands).toStrictEqual(['vercel whoami', 'echo long', 'vercel deploy --prod']);
+	});
+});

@@ -1,7 +1,7 @@
 import { parseArgs } from 'node:util';
 
-import { closest } from '../config-values.js';
-import { CommandError } from './context.js';
+import { CommandError } from '../lib/errors.js';
+import { closest } from '../lib/text.js';
 
 /** Flags and the arguments left once they are taken out. */
 interface Parsed {
@@ -16,7 +16,7 @@ interface Flags {
 	readonly values?: readonly string[];
 }
 
-type Options = Record<string, { type: 'boolean' | 'string' }>;
+type Options = Readonly<Record<string, { readonly type: 'boolean' | 'string' }>>;
 
 /** `parseArgs` in strict mode, or null when it refuses the arguments. */
 function split(
@@ -44,31 +44,21 @@ function split(
 export function parseArguments(commandArguments: readonly string[], accepted: Flags = {}): Parsed {
 	const switches = accepted.switches ?? [];
 	const valued = accepted.values ?? [];
-	const options: Options = {};
-	for (const flag of switches) {
-		options[flag.slice(2)] = { type: 'boolean' };
-	}
-
-	for (const flag of valued) {
-		options[flag.slice(2)] = { type: 'string' };
-	}
-
+	const options = Object.fromEntries<{ readonly type: 'boolean' | 'string' }>([
+		...switches.map((flag) => [flag.slice(2), { type: 'boolean' }] as const),
+		...valued.map((flag) => [flag.slice(2), { type: 'string' }] as const),
+	]);
 	const parsed = split(commandArguments, options);
 	if (parsed === null) {
 		throw new CommandError(flagProblem(commandArguments, switches, valued));
 	}
 
-	const flags = new Set<string>();
-	const values = new Map<string, string>();
-	for (const [name, value] of Object.entries(parsed.values)) {
-		if (typeof value === 'string') {
-			values.set(`--${name}`, value);
-		} else if (value === true) {
-			flags.add(`--${name}`);
-		}
-	}
-
-	return { flags, positional: parsed.positionals, values };
+	const given = Object.entries(parsed.values);
+	return {
+		flags: new Set(given.filter(([, value]) => value === true).map(([name]) => `--${name}`)),
+		positional: parsed.positionals,
+		values: new Map(given.flatMap(([name, value]) => (typeof value === 'string' ? [[`--${name}`, value]] : []))),
+	};
 }
 
 /** What is wrong with one argument, given the one after it, or null. */
@@ -107,14 +97,10 @@ function flagProblem(
 ): string {
 	const end = commandArguments.indexOf('--');
 	const flagged = end === -1 ? commandArguments : commandArguments.slice(0, end);
-	for (const [index, argument] of flagged.entries()) {
-		const problem = argumentProblem(argument, commandArguments[index + 1], switches, valued);
-		if (problem !== null) {
-			return problem;
-		}
-	}
-
-	return `Could not read the arguments: ${commandArguments.join(' ')}`;
+	const problem = flagged
+		.map((argument, index) => argumentProblem(argument, commandArguments[index + 1], switches, valued))
+		.find((each) => each !== null);
+	return problem ?? `Could not read the arguments: ${commandArguments.join(' ')}`;
 }
 
 /**

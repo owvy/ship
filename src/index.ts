@@ -5,12 +5,11 @@
 export {
 	defineConfig,
 	type EnvironmentOptions,
-	type ScreenshotSettings,
 	type ShipOptions,
 	type SlackSettings,
 	type StepOption,
 	type StepValue,
-} from './config.js';
+} from './config/config.js';
 export {
 	type CheckedKey,
 	groupedKeys,
@@ -19,7 +18,7 @@ export {
 	type KeyReference,
 	type Keys,
 	makeKeys,
-} from './env/keys.js';
+} from './keys/keys.js';
 export type {
 	EnvTarget,
 	EnvValue,
@@ -28,4 +27,4 @@ export type {
 	KeySource,
 	PluginContext,
 	RemoteVariable,
-} from './env/plugin.js';
+} from './keys/plugin.js';

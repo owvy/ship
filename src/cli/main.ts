@@ -1,21 +1,23 @@
-import { errorText } from '../config.js';
-import { buildChangelog, checkChangelog } from './changelog.js';
-import { CommandError, type Context } from './context.js';
-import { notify, pending, record } from './deploy.js';
-import { envCommand } from './env.js';
+import type { Context } from './context.js';
+
+import { buildChangelog } from '../changelog/build.js';
+import { checkChangelog } from '../changelog/check.js';
+import { deploy } from '../deploy/deploy.js';
+import { pending } from '../deploy/pending.js';
+import { record } from '../deploy/record.js';
+import { envCommand } from '../keys/env.js';
+import { CommandError } from '../lib/errors.js';
+import { errorText } from '../lib/text.js';
+import { notify } from '../release/notify.js';
 import { init } from './init.js';
-import { screenshot } from './screenshot.js';
-import { deploy } from './ship-deploy.js';
 
 /** The CLI's help text. */
-const usage = `owvy-ship: changelog fragments, release media, deploy tags and Slack release posts
+const usage = `owvy-ship: release notes, deploys, keys and Slack release posts
 
 Usage:
   owvy-ship init                                   add ship.config.ts and changelog/
   owvy-ship changelog check <pr> [base] [head]     check a pull request's fragment and media
   owvy-ship changelog build [--dry-run] [<pr>...]  write merged fragments into changelog/HISTORY.md
-  owvy-ship screenshot <pr> <path-or-url> [--size desktop|tablet|phone] [--name <file.png>]
-                                                   save a release screenshot of the local app
   owvy-ship pending [env] [--preview]              what merged since the environment's last deploy
   owvy-ship deploy <env> [--yes | --confirm <env>] check, deploy, record, verify and post an environment
   owvy-ship deploy <env> --dry-run                 print what deploy would do, and do none of it
@@ -37,7 +39,6 @@ const commands: Readonly<Record<string, Command>> = {
 	notify,
 	pending,
 	record,
-	screenshot,
 };
 
 /** Runs the CLI with `argv` (without `node` and the script) and resolves to its exit code. */

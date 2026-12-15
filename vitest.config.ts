@@ -4,10 +4,11 @@ export default defineConfig({
 	test: {
 		coverage: {
 			// The entry points only re-export or start the CLI; `npm run test:dist` runs the built one.
-			exclude: ['src/**/*.test.ts', 'src/bin.ts', 'src/index.ts', 'src/plugins.ts'],
+			// src/test/ holds what the tests share.
+			exclude: ['src/**/*.test.ts', 'src/test/**', 'src/bin.ts', 'src/index.ts', 'src/plugins.ts'],
 			include: ['src/**/*.ts'],
 			// Raise these as tests are added; never lower them to get a change through.
-			thresholds: { branches: 84, functions: 92, lines: 93, statements: 93 },
+			thresholds: { branches: 88, functions: 94, lines: 94, statements: 94 },
 		},
 		environment: 'node',
 		globals: true,

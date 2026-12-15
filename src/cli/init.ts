@@ -4,8 +4,8 @@ import path from 'node:path';
 
 import type { Context } from './context.js';
 
-import { emptyHistory, historyPath } from '../changelog.js';
-import { configFileName } from '../config.js';
+import { emptyHistory, historyPath } from '../changelog/fragments.js';
+import { configFileName } from '../config/config.js';
 
 async function writeNew(context: Context, relative: string, content: Buffer | string): Promise<void> {
 	const target = path.join(context.rootDirectory, relative);
@@ -35,7 +35,6 @@ export default defineConfig({
 	notify: {
 		slack: { channel: '#release', token: 'env:SLACK_BOT_TOKEN' },
 	},
-	screenshots: { baseUrl: 'http://localhost:3000' },
 });
 `;
 

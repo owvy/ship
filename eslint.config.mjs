@@ -1,3 +1,22 @@
 import { owvy } from '@owvy/config/eslint';
+import functional from 'eslint-plugin-functional';
 
-export default owvy({ tsconfigRootDir: import.meta.dirname, publicApi: ['src/index.ts', 'src/plugins.ts'] });
+const tests = ['src/**/*.test.ts', 'src/test/**'];
+
+export default [
+	...owvy({ tsconfigRootDir: import.meta.dirname, publicApi: ['src/index.ts', 'src/plugins.ts'] }),
+	// The package's code builds new values instead of changing old ones. Tests
+	// may record calls in arrays; the rest of src may not.
+	{
+		files: ['src/**/*.ts'],
+		ignores: tests,
+		plugins: { functional },
+		rules: {
+			'functional/immutable-data': ['error', { ignoreClasses: true, ignoreImmediateMutation: true }],
+			'functional/no-let': 'error',
+			'functional/no-this-expressions': 'error',
+			// tsup bundles zod into dist (noExternal), so it is a devDependency; nothing else may be.
+			'import-x/no-extraneous-dependencies': ['error', { devDependencies: false, whitelist: ['zod'] }],
+		},
+	},
+];

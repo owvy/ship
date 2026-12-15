@@ -50,6 +50,13 @@ try {
 	writeFileSync(path.join(app, 'package.json'), JSON.stringify({ name: 'app', private: true }));
 	writeFileSync(path.join(app, '.gitignore'), 'node_modules\n');
 	run('npm', ['install', '--no-audit', '--no-fund', '--ignore-scripts', path.join(work, String(tarball))]);
+	const installed = readdirSync(path.join(app, 'node_modules')).filter((name) => !name.startsWith('.'));
+	check(installed.join(' ') === '@owvy', 'installing ship adds no other packages (zod is bundled)');
+	const shipped = readdirSync(path.join(app, 'node_modules/@owvy/ship/dist'));
+	check(
+		shipped.every((name) => !name.endsWith('.map')),
+		'dist has no source maps',
+	);
 
 	const bin = path.join(app, 'node_modules/.bin/owvy-ship');
 	check(run(bin, ['--help']).includes('Usage:'), 'the owvy-ship bin starts');
@@ -74,12 +81,9 @@ try {
 	const plugins = run('node', [
 		'--input-type=module',
 		'-e',
-		"import('@owvy/ship/plugins').then((m) => console.log([m.onePasswordKeys, m.vercel, m.envFileKeys].map((each) => typeof each).join(' ')))",
+		"import('@owvy/ship/plugins').then((m) => console.log([m.onePasswordKeys, m.vercel].map((each) => typeof each).join(' ')))",
 	]);
-	check(
-		plugins.trim() === 'function function function',
-		'import @owvy/ship/plugins gives onePasswordKeys, vercel and envFileKeys',
-	);
+	check(plugins.trim() === 'function function', 'import @owvy/ship/plugins gives onePasswordKeys and vercel');
 
 	run('git', ['add', '-A']);
 	run('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '--quiet', '-m', 'Start']);

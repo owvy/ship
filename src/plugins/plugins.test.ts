@@ -3,10 +3,9 @@ import os, { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 
-import type { EnvVariable, PluginContext } from '../env/plugin.js';
+import type { EnvVariable, PluginContext } from '../keys/plugin.js';
 
-import { sourceOf } from '../env/keys.js';
-import { envFileKeys } from './env-files.js';
+import { sourceOf } from '../keys/keys.js';
 import { onePasswordKeys } from './one-password.js';
 import { vercel } from './vercel.js';
 
@@ -19,6 +18,7 @@ const variable = (key: string, options: Partial<EnvVariable> = {}): EnvVariable 
 
 function pluginContext(overrides: Partial<PluginContext> = {}): PluginContext {
 	return {
+		env: {},
 		exec: async () => '',
 		fetch: async () => Response.json({}),
 		readSecret: async () => 'vercel-token',
@@ -174,33 +174,6 @@ describe('onePasswordKeys', () => {
 	});
 });
 
-describe('envFileKeys', () => {
-	it('reads the files of the set the environment picks, the later one winning, and shared keys from the shared files', async () => {
-		const root = mkdtempSync(path.join(tmpdir(), 'owvy-env-'));
-		writeFileSync(path.join(root, '.env'), 'A=1\nB=2\nEMPTY=\nS=shared\n');
-		writeFileSync(path.join(root, '.env.production'), 'B=3\nS=own\nOTHER=x\n');
-		const context = pluginContext({ rootDirectory: root });
-		const keys = envFileKeys({
-			files: { demo: ['.env.demo'], production: ['.env', '.env.production'] },
-			keys: { A: {}, B: {}, EMPTY: {} },
-			shared: { files: ['.env'], keys: { S: {} } },
-		});
-		const source = sourceOf(keys);
-		expect(keys.production.place).toBe('production');
-		expect([...(await source.read(context, 'production'))]).toStrictEqual([
-			['A', '1'],
-			['B', '3'],
-			['S', 'shared'],
-		]);
-		await expect(source.read(context, 'demo')).rejects.toThrow(".env.demo doesn't exist.");
-		expect(source.describe('production')).toBe('.env, .env.production (shared: .env)');
-		expect(source.describe('nowhere')).toBe('? (shared: .env)');
-		expect([...(await source.read(pluginContext({ rootDirectory: root }), 'nowhere'))]).toStrictEqual([
-			['S', 'shared'],
-		]);
-	});
-});
-
 describe('vercel', () => {
 	it('lists, creates and updates through the API of the linked project', async () => {
 		const root = mkdtempSync(path.join(tmpdir(), 'owvy-vercel-'));
@@ -286,13 +259,12 @@ describe('vercel', () => {
 		const dataHome = mkdtempSync(path.join(tmpdir(), 'owvy-vercel-cli-'));
 		// A real `vercel login` on this machine must not count.
 		const home = vi.spyOn(os, 'homedir').mockReturnValue(path.join(dataHome, 'home'));
-		vi.stubEnv('XDG_DATA_HOME', dataHome);
-		vi.stubEnv('APPDATA', '');
-		vi.stubEnv('VERCEL_TOKEN', '');
 		const ran: string[] = [];
 		const bearers: string[] = [];
-		const context = (whoami: () => Promise<string>): PluginContext =>
+		const cliEnv = { XDG_DATA_HOME: dataHome };
+		const context = (whoami: () => Promise<string>, env: PluginContext['env'] = cliEnv): PluginContext =>
 			pluginContext({
+				env,
 				exec: async (command, commandArguments) => {
 					ran.push([command, ...commandArguments].join(' '));
 					return whoami();
@@ -327,13 +299,34 @@ describe('vercel', () => {
 		});
 		await expect(target().list(missing)).rejects.toThrow('The Vercel CLI is not installed.');
 
-		vi.stubEnv('VERCEL_TOKEN', 'env-token');
 		ran.length = 0;
-		await target().list(signedOut);
+		const withToken = context(
+			async () => {
+				throw new Error('exit 1');
+			},
+			{ VERCEL_TOKEN: 'env-token' },
+		);
+		await target().list(withToken);
 		expect(ran).toStrictEqual([]);
 		expect(bearers.at(-1)).toBe('Bearer env-token');
-		vi.unstubAllEnvs();
 		home.mockRestore();
+	});
+
+	it('finds the project in VERCEL_PROJECT_ID and VERCEL_ORG_ID, and asks for `vercel link` without them', async () => {
+		const urls: string[] = [];
+		const context = (env: PluginContext['env']): PluginContext =>
+			pluginContext({
+				env,
+				fetch: async (input) => {
+					urls.push(input instanceof Request ? input.url : input.toString());
+					return Response.json({ envs: [] });
+				},
+				rootDirectory: mkdtempSync(path.join(tmpdir(), 'owvy-vercel-')),
+			});
+		const target = vercel({ environment: 'production', token: 'env:SHIP_VERCEL_TOKEN' });
+		await target.list(context({ VERCEL_ORG_ID: 'team_2', VERCEL_PROJECT_ID: 'prj_2' }));
+		expect(urls).toStrictEqual(['https://api.vercel.com/v10/projects/prj_2/env?teamId=team_2']);
+		await expect(target.list(context({}))).rejects.toThrow(/vercel link/);
 	});
 
 	it("names Vercel's error without the body it answered with", async () => {

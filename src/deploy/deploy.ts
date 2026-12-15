@@ -1,0 +1,322 @@
+import type { Context } from '../cli/context.js';
+
+import { parseArguments } from '../cli/arguments.js';
+import {
+	type Environment,
+	findEnvironment,
+	pickEnvironment,
+	repositoryUrl,
+	type ShipConfig,
+} from '../config/config.js';
+import { type DeploySync, type PreparedEnvironment, syncForDeploy } from '../keys/env.js';
+import { CommandError } from '../lib/errors.js';
+import { inOrder } from '../lib/in-order.js';
+import { errorText } from '../lib/text.js';
+import { channelName, lastDeployPost, slackClient } from '../release/notify.js';
+import { failureMessage } from '../release/post.js';
+import { postLine, postRelease, type SlackClient } from '../release/slack.js';
+import { automaticChecks, type Chain, chainCommands, checkoutProblems, envChecks } from './checks.js';
+import { formatPendingReport } from './pending.js';
+import { formatDeployPlan } from './plan.js';
+import { recordDeploy } from './record.js';
+import { signInChecks } from './sign-ins.js';
+import { readSinceLastDeploy } from './since.js';
+import { howItEnded, type ReadyStep, readySteps, runSteps, type StepReaders, uniqueSteps } from './steps.js';
+import { vercelIgnoreProblem } from './vercel-ignore.js';
+
+/** The Slack client, or null (after a warning) when the environment doesn't post or the token can't be read. */
+async function readySlack(context: Context, config: ShipConfig, site: Environment): Promise<SlackClient | null> {
+	if (!site.notify) {
+		return null;
+	}
+
+	try {
+		return await slackClient(context, config);
+	} catch (error) {
+		context.error(`!! No ${channelName(config)} post this time: ${errorText(error)}`);
+		return null;
+	}
+}
+
+/** Posts one line saying the deploy failed; a Slack error only warns. */
+async function postFailure(
+	context: Context,
+	slack: SlackClient | null,
+	options: {
+		readonly config: ShipConfig;
+		readonly failedAt: string;
+		readonly reason: string;
+		readonly site: Environment;
+	},
+): Promise<void> {
+	if (slack === null) {
+		return;
+	}
+
+	const text = failureMessage({
+		commit: await context.git('rev-parse', '--short', 'HEAD'),
+		failedAt: options.failedAt,
+		reason: options.reason,
+		repositoryUrl: repositoryUrl(options.config),
+		siteName: options.site.name,
+	});
+	try {
+		await postLine(slack, text);
+	} catch (error) {
+		context.error(`!! Could not tell ${channelName(options.config)} the deploy failed: ${errorText(error)}`);
+	}
+}
+
+/** The environments a deploy of `key` ships, in order: its `dependsOn`, then itself. */
+function deployChain(config: ShipConfig, key: string, site: Environment): Chain {
+	const chain: Chain = [
+		...site.dependsOn.map((other) => [other, findEnvironment(config, other)] as const),
+		[key, site],
+	];
+	for (const [name, each] of chain) {
+		if (each.disabled !== null) {
+			throw new CommandError(
+				`${each.name} is disabled (${each.disabled}). Remove environments.${name}.disabled in ship.config.ts to deploy it again.`,
+			);
+		}
+
+		if (each.deploy.length === 0) {
+			throw new CommandError(`${each.name} has no deploy commands. Set environments.${name}.deploy in ship.config.ts.`);
+		}
+	}
+
+	return chain;
+}
+
+/** Reads a step's values: keys from what the checks read from the environment's keys, the rest as secrets. */
+function stepReaders(context: Context, prepared: PreparedEnvironment | undefined): StepReaders {
+	return {
+		key: ({ key }) => {
+			const value = prepared?.values.get(key);
+			if (value === undefined) {
+				throw new Error(`${key} is not in ${prepared?.source ?? 'its keys'}.`);
+			}
+
+			return value;
+		},
+		secret: context.plugins.readSecret,
+	};
+}
+
+/** Runs `steps`; a failure stops the run before anything changed. */
+async function runBefore(context: Context, label: string, steps: readonly ReadyStep[]): Promise<void> {
+	const failed = await runSteps(context, label, steps);
+	if (failed !== null) {
+		throw new CommandError(`Stopped before anything changed: ${howItEnded(failed)} (above).`);
+	}
+}
+
+/** Stops the run when the checkout moved while the checks ran. */
+async function requireSameCheckout(context: Context, head: string): Promise<void> {
+	const clean = (await context.git('status', '--porcelain')) === '';
+	if (!clean || (await context.git('rev-parse', 'HEAD')) !== head) {
+		throw new CommandError(
+			'Stopped before anything changed: the checkout changed while the checks ran. Only the commit that was checked may ship; go back to it and deploy again.',
+		);
+	}
+}
+
+/** Asks to go on: a yes, or the environment's key typed out when one says `confirmByTyping`. */
+async function confirmDeploy(
+	context: Context,
+	options: {
+		readonly chain: Chain;
+		readonly flags: ReadonlySet<string>;
+		readonly key: string;
+		readonly summary: string;
+		readonly typed: string | undefined;
+	},
+): Promise<void> {
+	const { chain, flags, key, summary, typed } = options;
+	if (chain.some(([, site]) => site.confirmByTyping)) {
+		const answer = typed ?? (await context.ask(`\n${summary}\nType ${key} to go on: `));
+		if (answer !== key) {
+			throw new CommandError(`Stopped. Nothing was changed. (Without a terminal, pass --confirm ${key}.)`);
+		}
+
+		return;
+	}
+
+	if (!flags.has('--yes') && !(await context.confirm(`\n${summary}`))) {
+		throw new CommandError('Stopped. Nothing was changed.');
+	}
+}
+
+interface ReadyEnvironment {
+	readonly deploy: readonly ReadyStep[];
+	readonly name: string;
+	readonly site: Environment;
+	/** The keys written to its `syncKeysTo` before `deploy`, or null without one. */
+	readonly sync: DeploySync | null;
+	readonly verify: readonly ReadyStep[];
+}
+
+type ReportFailure = (failedAt: Environment, reason: string) => Promise<void>;
+
+/** Deploys each environment in order and records it; a failed command reports and stops. */
+async function shipSites(
+	context: Context,
+	options: {
+		readonly failed: ReportFailure;
+		readonly head: string;
+		readonly ready: readonly ReadyEnvironment[];
+		readonly site: Environment;
+	},
+): Promise<void> {
+	const { failed, head, ready, site } = options;
+	for (const each of ready) {
+		const untouched = each.site === site ? '' : ` ${site.name} wasn't changed.`;
+		if (each.sync !== null) {
+			try {
+				await syncForDeploy(context, each.sync);
+			} catch (error) {
+				const reason = `writing its keys to ${each.sync.target.name} failed: ${errorText(error)}`;
+				await failed(each.site, reason);
+				throw new CommandError(`${each.site.name} wasn't deployed: ${reason}${untouched}`, { cause: error });
+			}
+		}
+
+		const step = await runSteps(context, each.name, each.deploy);
+		if (step !== null) {
+			await failed(each.site, `${howItEnded(step)}.`);
+			throw new CommandError(`${howItEnded(step)}. ${each.site.name} may be half deployed; check it.${untouched}`);
+		}
+
+		await recordDeploy(context, each.name, each.site, head);
+	}
+}
+
+/** Runs each environment's `afterDeploy`; a failure can't undo the deploy, so it says so loudly with `rollbackHint`. */
+async function verifySites(context: Context, ready: readonly ReadyEnvironment[], failed: ReportFailure): Promise<void> {
+	for (const each of ready) {
+		const step = await runSteps(context, `${each.name} after deploy`, each.verify);
+		if (step !== null) {
+			await failed(each.site, `it is live, but \`${step.run}\` failed.`);
+			const undo = each.site.rollbackHint === null ? '' : ` To undo it: ${each.site.rollbackHint}`;
+			throw new CommandError(`!! ${each.site.name} is LIVE, but ${howItEnded(step)}.${undo}`);
+		}
+	}
+}
+
+/** `deploy --dry-run`: prints the plan. It fetches origin to check the checkout, but runs no command, reads no secret and deploys nothing. */
+async function dryRun(
+	context: Context,
+	config: ShipConfig,
+	options: {
+		readonly beforeDeploySkipped: boolean;
+		readonly chain: Chain;
+		readonly key: string;
+		readonly site: Environment;
+	},
+): Promise<void> {
+	const { beforeDeploySkipped, chain, key, site } = options;
+	const commands = chainCommands(chain);
+	const vercelIgnore = await vercelIgnoreProblem(context.rootDirectory, commands);
+	const problems = [
+		...(await checkoutProblems(context, config, chain)),
+		...(vercelIgnore === null ? [] : [vercelIgnore]),
+	];
+	const slack = site.notify ? config.notify.slack : null;
+	context.print(
+		formatPendingReport(await readSinceLastDeploy(context.git, config, { head: 'HEAD', site: key }), site.name),
+	);
+	const beforeDeploy = uniqueSteps(chain.flatMap(([, each]) => each.beforeDeploy));
+	context.print(
+		`\n${formatDeployPlan({
+			beforeDeploy,
+			beforeDeploySkipped,
+			chain,
+			checks: envChecks(chain),
+			key,
+			postsTo: slack === null ? null : channelName(config),
+			problems,
+			signIns: signInChecks(commands),
+			slackToken: slack?.token ?? null,
+		})}`,
+	);
+}
+
+/**
+ * `deploy <env> [--yes | --confirm <env>] [--dry-run] [--skip-before-deploy]`: on a clean, pushed default
+ * branch, makes the automatic checks and reads every secret, asks, runs `beforeDeploy`, then
+ * deploys the environment's `dependsOn` and the environment itself (each
+ * recorded as a deploy tag), runs `afterDeploy` and posts what shipped.
+ * Everything that needs a person (sign-ins, secrets, the question) comes
+ * before the long checks, and nothing changes before they pass. A failure
+ * posts one line saying so. Slack never fails a deploy: its errors only warn.
+ */
+export async function deploy(context: Context, commandArguments: readonly string[]): Promise<void> {
+	const { flags, positional, values } = parseArguments(commandArguments, {
+		switches: ['--yes', '--dry-run', '--skip-before-deploy'],
+		values: ['--confirm'],
+	});
+	const config = await context.loadConfig();
+	const { key, site } = pickEnvironment(config, positional);
+	const chain = deployChain(config, key, site);
+	const beforeDeploySkipped = flags.has('--skip-before-deploy');
+	if (flags.has('--dry-run')) {
+		await dryRun(context, config, { beforeDeploySkipped, chain, key, site });
+		return;
+	}
+
+	const problems = await checkoutProblems(context, config, chain);
+	if (problems.length > 0) {
+		throw new CommandError(problems.join('\n'));
+	}
+
+	context.print(
+		formatPendingReport(await readSinceLastDeploy(context.git, config, { head: 'HEAD', site: key }), site.name),
+	);
+	const head = await context.git('rev-parse', 'HEAD');
+	const prepared = await automaticChecks(context, config, chain);
+	const before = uniqueSteps(chain.flatMap(([, each]) => each.beforeDeploy));
+	const checks = beforeDeploySkipped ? [] : await readySteps(before, stepReaders(context, undefined));
+	const ready = await inOrder(chain, async ([name, each]): Promise<ReadyEnvironment> => {
+		const read = stepReaders(context, prepared.get(name));
+		return {
+			deploy: await readySteps(each.deploy, read),
+			name,
+			site: each,
+			sync: prepared.get(name)?.sync ?? null,
+			verify: await readySteps(each.afterDeploy, read),
+		};
+	});
+
+	const slack = await readySlack(context, config, site);
+	const commit = await context.git('log', '-1', '--format=%h %s');
+	const names = chain.map(([, each]) => each.name).join(', then ');
+	const skipped = beforeDeploySkipped ? before.map(({ run }) => run) : [];
+	const skippedList = skipped.join(', ');
+	const without = skipped.length > 0 ? ` WITHOUT beforeDeploy (${skippedList})` : '';
+	await confirmDeploy(context, {
+		chain,
+		flags,
+		key,
+		summary: `Deploy ${commit} to ${names}${without}?`,
+		typed: values.get('--confirm'),
+	});
+	if (checks.length > 0) {
+		await runBefore(context, 'Before deploy', checks);
+		await requireSameCheckout(context, head);
+	}
+
+	const failed = async (failedAt: Environment, reason: string): Promise<void> =>
+		postFailure(context, slack, { config, failedAt: failedAt.name, reason, site });
+	await shipSites(context, { failed, head, ready, site });
+	await verifySites(context, ready, failed);
+	if (slack !== null) {
+		try {
+			await postRelease(slack, await lastDeployPost(context, config, key, site));
+			context.print(`Posted the release to ${channelName(config)}.`);
+		} catch (error) {
+			context.error(`!! ${site.name} is live, but the ${channelName(config)} post failed: ${errorText(error)}`);
+		}
+	}
+
+	context.print(`\nDone: ${commit} is on ${names}.`);
+}

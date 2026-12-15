@@ -22,12 +22,12 @@ Show the person that list (and the post) before deploying, and point out anythin
 npx owvy-ship deploy <env>
 ```
 
-It refuses unless the checkout is a clean default branch that matches origin. Then, from the environment's config:
+It refuses unless the checkout is clean and on the default branch, matching origin; an environment with `anyBranch: true` (such as a preview) deploys from any branch, still clean. Then, from the environment's config:
 
 1. checks `.vercelignore` and the Vercel and 1Password sign-ins when its commands use `vercel` or `op`, checks that its `keys` have every required value, and reads every secret its commands need, and stops if one fails;
 2. asks;
 3. runs its `beforeDeploy` (and that of its `dependsOn`), and stops if one fails or the checkout changed meanwhile;
-4. deploys each `dependsOn` environment, then this one: runs each `deploy` command in order and tags the commit `deploy/<env>/<UTC time>`;
+4. deploys each `dependsOn` environment, then this one: copies its keys to `syncKeysTo` when it has one, runs each `deploy` command in order and tags the commit `deploy/<env>/<UTC time>`;
 5. runs `afterDeploy` against the live environment;
 6. posts the release to Slack when `notify: true`.
 

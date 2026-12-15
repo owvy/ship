@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 
 import { processContext } from './cli/context.js';
 import { main } from './cli/main.js';
-import { configFileName } from './config-values.js';
+import { configFileName } from './config/schema.js';
 
 // An app without "type": "module" in package.json makes Node warn on every
 // run that ship.config.ts was parsed twice. The file is ours to load, so
@@ -25,4 +25,5 @@ process.on('warning', (warning) => {
 // Built to dist/bin.js, so the package root is one folder up.
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
+// eslint-disable-next-line functional/immutable-data -- how a Node program sets its exit code
 process.exitCode = await main(process.argv.slice(2), processContext(process.cwd(), packageRoot));
