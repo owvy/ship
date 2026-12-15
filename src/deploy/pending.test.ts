@@ -1,0 +1,88 @@
+import { main } from '../cli/main.js';
+import { useTestRepo } from '../test/repo.js';
+import { formatPendingReport } from './pending.js';
+
+const deployed = { date: '2026-11-15', sha: 'aaa1111', subject: 'Ship it (#10)' };
+
+const repo = useTestRepo();
+
+describe('pending and record', () => {
+	it('records deploys and reports what merged since', async () => {
+		const run = repo.context();
+		expect(await main(['pending', 'app'], run)).toBe(0);
+		expect(run.output.at(-1)).toContain('No deploy of acme.app is recorded yet.');
+
+		expect(await main(['record', 'app'], run)).toBe(0);
+		expect(repo.sh('ls-remote', '--tags', 'origin')).toContain('refs/tags/deploy/app/2026-12-13-102030');
+
+		repo.write('page.txt', 'new');
+		repo.write('db/migrations/0002_add.sql', 'ALTER TABLE pets ADD notes text;');
+		repo.commit('Add a page (#12)');
+		repo.write('changelog/media/12/release.md', '# A new page\n- Open it from the menu\n');
+		repo.commit('Add release note (#13)');
+		repo.sh('push', '--quiet', 'origin', 'main');
+		expect(await main(['pending', 'app', '--preview'], run)).toBe(0);
+		const printed = run.output.join('\n');
+		expect(printed).toContain('2 pull requests merged since:');
+		expect(printed).toContain('*A new page* #12');
+		expect(printed).toContain('Add a page');
+		expect(printed).toContain(
+			'!! 1 file from warnWhenChanged changed since the last deploy:\n  db/migrations/0002_add.sql\n',
+		);
+
+		expect(await main(['pending', 'app', '--json'], run)).toBe(1);
+		expect(run.errors.at(-1)).toContain('Unknown flag --json.');
+	});
+});
+
+describe('formatPendingReport', () => {
+	it('says when no deploy is recorded', () => {
+		expect(
+			formatPendingReport({ commits: [], deployed: null, onMain: true, tag: null, watchedChanges: [] }, 'acme.app'),
+		).toMatch(/No deploy of acme\.app is recorded yet/);
+	});
+
+	it('lists pull requests, other commits and watched files that changed', () => {
+		expect(
+			formatPendingReport(
+				{
+					commits: [
+						{ date: '2026-11-17', sha: 'ccc3333', subject: 'Add a page (#12)' },
+						{ date: '2026-11-16', sha: 'bbb2222', subject: 'Hotfix' },
+					],
+					deployed,
+					onMain: false,
+					tag: 'deploy/app/2026-11-15-083012',
+					watchedChanges: ['db/migrations/0002_add.sql', 'vercel.json'],
+				},
+				'acme.app',
+			),
+		).toBe(
+			[
+				'Last deploy of acme.app: 2026-11-15 08:30 UTC (tag deploy/app/2026-11-15-083012)',
+				'It shipped aaa1111 Ship it (#10)',
+				'',
+				'!! That commit is no longer on the default branch (its history was rewritten), so the list below counts from where the two split.',
+				'',
+				'1 pull request merged since:',
+				'  #12  2026-11-17  Add a page',
+				'',
+				'1 commit without a pull request:',
+				'  bbb2222  2026-11-16  Hotfix',
+				'',
+				'!! 2 files from warnWhenChanged changed since the last deploy:',
+				'  db/migrations/0002_add.sql',
+				'  vercel.json',
+			].join('\n'),
+		);
+	});
+
+	it('says when nothing merged since', () => {
+		expect(
+			formatPendingReport(
+				{ commits: [], deployed, onMain: true, tag: 'deploy/app/2026-11-15-083012', watchedChanges: [] },
+				'acme.app',
+			),
+		).toMatch(/Nothing has merged since\. acme\.app runs the default branch\.$/);
+	});
+});

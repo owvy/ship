@@ -24,7 +24,7 @@ Never edit `changelog/HISTORY.md` or another pull request's fragment. The change
 
 Save, in `changelog/media/<number>/`:
 
-- At least one screenshot, or a short clip for a flow, at most three files. Images are `.png`, `.jpg`, `.webp` or `.gif` under 1 MB; clips are `.mp4`, `.mov` or `.gif` under 5 MB.
+- At least one screenshot, or a short clip for a flow, at most three files. Images are `.png`, `.jpg`, `.jpeg` or `.webp` under 1 MB; clips are `.mp4`, `.mov` or `.gif` under 5 MB.
 - Optionally a `release.md` for people skimming Slack: a `# Headline` of at most 60 characters (else the PR title is used), then at most three plain `- ` bullets of at most 100 characters.
 
 ```md
@@ -34,7 +34,7 @@ Save, in `changelog/media/<number>/`:
 - See today's appointments
 ```
 
-Take them with `npx owvy-ship screenshot <number> <path>` on the app running locally with demo or seeded data, never on production or with a real customer's data (the `release-screenshots` skill has the steps). Look at each one before committing it. Keep them few and small: they are committed with the pull request.
+Take them with the app's own tools (its verify skill or its Playwright) on the app running locally with demo or seeded data, never on production or with a real customer's data (the `release-screenshots` skill has the steps). Look at each one before committing it. Keep them few and small: they are committed with the pull request.
 
 A pull request that changes nothing on screen saves no media.
 

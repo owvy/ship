@@ -168,13 +168,9 @@ When people can see the change, it also adds up to three screenshots or short cl
 - Drag a booking to move it
 ```
 
-Take screenshots of your app running locally, on demo data:
+Take the screenshots with what your app already uses to drive itself, such as its Playwright or an agent's verify skill, on demo data running locally. The `release-screenshots` skill walks an agent through it.
 
-```sh
-npx owvy-ship screenshot <number> /bookings --size desktop   # or tablet, phone
-```
-
-It waits for the page to load and keeps the file under the size limit. It needs Playwright, which your app probably has already.
+The limits are fixed, so every release post stays quick to skim: a note has one to five bullets; media is at most three files, images (`.png`, `.jpg`, `.webp`) under 1 MB and clips (`.mp4`, `.mov`, `.gif`) under 5 MB; `release.md` has a headline of at most 60 characters and at most three bullets of 100.
 
 In CI, the shared workflow in [owvy/.github](https://github.com/owvy/.github) checks the note on each pull request and, after a merge, moves it into `changelog/HISTORY.md`:
 
@@ -254,7 +250,7 @@ The package includes [Agent Skills](https://agentskills.io) that teach coding ag
 | Skill                 | What it does                                                                        |
 | --------------------- | ----------------------------------------------------------------------------------- |
 | `release-notes`       | Adds the changelog note to every pull request, and screenshots for visible changes. |
-| `release-screenshots` | Runs the app on demo data, takes the screenshots, looks at them, keeps them small.  |
+| `release-screenshots` | Takes the screenshots with the app's own tools on demo data, and checks them.       |
 | `ship-deploy`         | Shows what will ship, deploys with `owvy-ship deploy`, and fixes or redoes a post.  |
 
 Link them into your repository with the [skills CLI](https://github.com/vercel-labs/skills), so they update with the package:
@@ -301,19 +297,14 @@ In GitHub Actions, every secret and key ship reads is masked, so a command that 
 
 ### Other options
 
-| Option                                                           | What it does                                                                                                                                   | Default                           |
-| ---------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------- |
-| `notify.slack.channel`, `notify.slack.token`                     | Where releases are posted, and the bot token as a secret reference.                                                                            | `#release`, `env:SLACK_BOT_TOKEN` |
-| `warnWhenChanged`                                                | Paths (git pathspecs) worth a second look before a deploy, such as `['prisma/migrations/**', 'vercel.json']`. A warning only; it never blocks. | none                              |
-| `defaultBranch`                                                  | The branch deploys come from.                                                                                                                  | `main`                            |
-| `screenshots.baseUrl`                                            | Where the app runs locally; page paths are opened from here. A full URL works too, for apps with several hosts.                                | `http://localhost:3000`           |
-| `screenshots.waitUntilHidden`                                    | A CSS selector for loading placeholders to wait out.                                                                                           | none                              |
-| `screenshots.browserPath`                                        | A Chromium to use instead of Playwright's own.                                                                                                 | none                              |
-| `changelog.directory`, `changelog.maxBullets`                    | The changelog folder, and bullets per note.                                                                                                    | `changelog`, `5`                  |
-| `media.maxFiles`, `media.maxImageBytes`, `media.maxClipBytes`    | Release media limits per pull request.                                                                                                         | `3`, 1 MB, 5 MB                   |
-| `releaseNote.maxBullets`, `maxBulletLength`, `maxHeadlineLength` | Limits for `release.md`.                                                                                                                       | `3`, `100`, `60`                  |
+| Option                                       | What it does                                                                                                                                   | Default                           |
+| -------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------- |
+| `notify.slack.channel`, `notify.slack.token` | Where releases are posted, and the bot token as a secret reference.                                                                            | `#release`, `env:SLACK_BOT_TOKEN` |
+| `warnWhenChanged`                            | Paths (git pathspecs) worth a second look before a deploy, such as `['prisma/migrations/**', 'vercel.json']`. A warning only; it never blocks. | none                              |
+| `defaultBranch`                              | The branch deploys come from.                                                                                                                  | `main`                            |
+| `changelog.directory`                        | The changelog folder.                                                                                                                          | `changelog`                       |
 
-The GitHub repository is read from the `origin` remote, or `GITHUB_REPOSITORY` in Actions. Screenshot sizes: `desktop` 1440×900, `tablet` 1180×1024, `phone` 390×844. A pull request is found from its squash-merge subject, `Title (#123)`.
+The GitHub repository is read from the `origin` remote, or `GITHUB_REPOSITORY` in Actions. A pull request is found from its squash-merge subject, `Title (#123)`.
 
 ### Key options
 
@@ -328,7 +319,6 @@ The GitHub repository is read from the `origin` remote, or `GITHUB_REPOSITORY` i
 | Plugin                                                       | What it does                                                                                                                                                                                                                             |
 | ------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `onePasswordKeys({ vault, items, keys, shared?, account? })` | Reads the item an environment picks with the `op` CLI. A key is the field with its name. Never writes to 1Password.                                                                                                                      |
-| `envFileKeys({ files, keys, shared? })`                      | Reads named sets of `.env` files, such as `files: { local: ['.env', '.env.local'] }`. A later file wins.                                                                                                                                 |
 | `vercel({ environment, readable?, ignore?, token? })`        | Writes to one environment of the Vercel project `vercel link` saved (or `VERCEL_PROJECT_ID`), signed in with `vercel login`, `VERCEL_TOKEN` or `token: 'op://…'`. `readable` changes which keys stay readable (default `NEXT_PUBLIC_*`). |
 
 ### Your own vault or host
@@ -345,7 +335,7 @@ const dopplerKeys = <const Config extends string, Key extends string>(options: {
   groupedKeys({
     name: 'Doppler',
     keys: options.keys,
-    places: Object.fromEntries(options.configs.map((config) => [config, config])),
+    places: options.configs,
     describe: (config: string) => `Doppler config ${config}`,
     read: async (context, config: string) => {
       const json = await context.exec('doppler', [
@@ -363,7 +353,7 @@ const dopplerKeys = <const Config extends string, Key extends string>(options: {
   });
 ```
 
-`makeKeys` takes a bare `KeySource` for anything that doesn't fit that shape.
+`makeKeys` takes a bare `KeySource` for anything that doesn't fit that shape. A plugin reads environment variables from `context.env`, not `process.env`, and runs programs with `context.exec`, so its tests can pass their own.
 
 ### All commands
 
@@ -376,7 +366,6 @@ owvy-ship pending [env] [--preview]               what merged since the last dep
 owvy-ship record <env> [commit]                   tag a deploy made some other way
 owvy-ship notify <env> [--yes]                    post what the last deploy shipped to Slack
 owvy-ship env check|sync|pull <env>               check keys, copy them to the host, or write .env.local
-owvy-ship screenshot <pr> <path-or-url>           save a release screenshot of the local app
 owvy-ship changelog check <pr>                    check a pull request's note and media (CI)
 owvy-ship changelog build                         move merged notes into HISTORY.md (CI)
 ```

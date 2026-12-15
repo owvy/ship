@@ -1,6 +1,6 @@
 {
   "extends": "@owvy/config/tsconfig/lib.json",
-  "compilerOptions": { "lib": ["ES2023"], "types": ["node"] },
+  "compilerOptions": { "lib": ["ES2023", "ESNext.Iterator"], "types": ["node"] },
   "include": ["src"],
-  "exclude": ["src/**/*.test.ts"]
+  "exclude": ["src/**/*.test.ts", "src/test"]
 }

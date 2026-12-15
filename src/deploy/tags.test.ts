@@ -1,0 +1,24 @@
+import { deployTagName, deployTagTime, latestDeployTag } from './tags.js';
+
+describe('deploy tags', () => {
+	it('names and reads a tag in UTC', () => {
+		const tag = deployTagName('app', new Date('2026-11-15T08:30:12.345Z'));
+		expect(tag).toBe('deploy/app/2026-11-15-083012');
+		expect(deployTagTime(tag)).toBe('2026-11-15 08:30 UTC');
+	});
+
+	it("picks the newest of a site's tags and ignores others", () => {
+		expect(
+			latestDeployTag(
+				[
+					'deploy/app/2026-11-15-083012',
+					'deploy/app/2026-11-16-000000',
+					'deploy/demo/2026-12-01-000000',
+					'deploy/app/later',
+				],
+				'app',
+			),
+		).toBe('deploy/app/2026-11-16-000000');
+		expect(latestDeployTag([], 'app')).toBeNull();
+	});
+});

@@ -47,4 +47,29 @@ describe('processContext', () => {
 		await expect(context.ask('Key? ')).resolves.toBeNull();
 		await expect(context.confirm('Go on?')).resolves.toBe(false);
 	});
+
+	it('masks each secret it reads in GitHub Actions, and gives commands and config the environment it was given', async () => {
+		const written: string[] = [];
+		vi.spyOn(process.stdout, 'write').mockImplementation((text) => {
+			written.push(String(text));
+			return true;
+		});
+		const env = {
+			GITHUB_ACTIONS: 'true',
+			GITHUB_REPOSITORY: 'acme/ci',
+			PATH: process.env['PATH'],
+			TOKEN: 'one\n\ntwo',
+		};
+		const context = processContext(root.path, root.path, env);
+		await expect(context.plugins.readSecret('env:TOKEN')).resolves.toBe('one\n\ntwo');
+		context.print('done');
+		expect(written).toStrictEqual(['::add-mask::one\n::add-mask::two\n', 'done\n']);
+		await expect(context.plugins.exec('printenv', ['GITHUB_REPOSITORY'])).resolves.toBe('acme/ci\n');
+		// No git repository here, so no origin: the repository comes from GITHUB_REPOSITORY.
+		await expect(context.loadConfig()).resolves.toMatchObject({ repository: 'acme/ci' });
+
+		written.length = 0;
+		processContext(root.path, root.path, { TOKEN: 'quiet' }).mask('quiet');
+		expect(written).toStrictEqual([]);
+	});
 });

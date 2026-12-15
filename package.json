@@ -1,6 +1,6 @@
 {
   "name": "@owvy/ship",
-  "description": "Release kit for apps: changelog fragments, release media, deploy tags and Slack release posts",
+  "description": "Ship apps from a checkout: changelog fragments, release notes and media, deploys with tags, 1Password keys synced to Vercel, and Slack release posts",
   "version": "0.2.0",
   "license": "MIT",
   "author": "owvy (https://github.com/owvy)",
@@ -13,9 +13,11 @@
   "keywords": [
     "changelog",
     "release",
+    "release-notes",
     "deploy",
-    "slack",
-    "release-notes"
+    "vercel",
+    "1password",
+    "slack"
   ],
   "type": "module",
   "sideEffects": false,
@@ -42,7 +44,8 @@
     "templates",
     "README.md",
     "CHANGELOG.md",
-    "LICENSE"
+    "LICENSE",
+    "THIRD_PARTY_NOTICES.md"
   ],
   "scripts": {
     "build": "tsup",
@@ -63,21 +66,12 @@
     "@types/node": "^24.0.0",
     "@vitest/coverage-v8": "^5.1.2",
     "eslint": "^10.14.0",
+    "eslint-plugin-functional": "^10.0.1",
     "prettier": "^3.5.3",
     "tsup": "^9.0.0",
     "typescript": "~6.0.0",
-    "vitest": "^5.1.0"
-  },
-  "prettier": "@owvy/config/prettier",
-  "peerDependencies": {
-    "playwright": ">=1.40.0"
-  },
-  "peerDependenciesMeta": {
-    "playwright": {
-      "optional": true
-    }
-  },
-  "dependencies": {
+    "vitest": "^5.1.0",
     "zod": "^4.6.7"
-  }
+  },
+  "prettier": "@owvy/config/prettier"
 }
