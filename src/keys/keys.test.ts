@@ -1,6 +1,16 @@
 import type { PluginContext } from './plugin.js';
 
-import { groupedKeys, isKeyPlace, isKeyReference, isTarget, sourceOf, variablesFor } from './keys.js';
+import {
+	describeSharedKey,
+	groupedKeys,
+	isKeyPlace,
+	isKeyReference,
+	isTarget,
+	readSharedKey,
+	sharedPlaceOf,
+	sourceOf,
+	variablesFor,
+} from './keys.js';
 
 const context: PluginContext = {
 	env: {},
@@ -70,6 +80,49 @@ describe('groupedKeys', () => {
 		expect(sourceOf(grouped({ keys: { Live: {} }, place: 'Global' }, [])).problem()).toBe(
 			'has a place and a key both named Live. Rename one of them',
 		);
+	});
+});
+
+/** A source with the key A per place and SHARED in the place Global, recording each place read. */
+function withShared(reads: string[], values: ReadonlyMap<string, string> = new Map([['SHARED', 'everywhere']])) {
+	return groupedKeys({
+		describe: (place) => `vault/${place}`,
+		keys: { A: {} },
+		name: 'Vault',
+		places: ['Live'],
+		read: async (_context, place) => {
+			reads.push(place);
+			return values;
+		},
+		shared: { keys: { SHARED: {} }, place: 'Global' },
+	});
+}
+
+describe('shared keys', () => {
+	it('says which keys are shared, and reads one from the shared place', async () => {
+		const reads: string[] = [];
+		const keys = withShared(reads);
+		const source = sourceOf(keys);
+		expect(source.shared).toStrictEqual({ keys: ['SHARED'], place: 'Global' });
+		expect(source.describe('Global')).toBe('vault/Global');
+		expect(sharedPlaceOf(keys.SHARED)).toBe('Global');
+		expect(sharedPlaceOf(keys.A)).toBeNull();
+		expect(describeSharedKey(keys.SHARED)).toBe('keys.SHARED (vault/Global)');
+		expect(describeSharedKey(keys.A)).toBe('keys.A (not a shared key)');
+		await expect(readSharedKey(context, keys.SHARED)).resolves.toBe('everywhere');
+		expect(reads).toStrictEqual(['Global']);
+	});
+
+	it('refuses a key that is not shared, and a shared key without a value', async () => {
+		await expect(readSharedKey(context, withShared([]).A)).rejects.toThrow(
+			'keys.A is not a shared key: list it in shared.keys.',
+		);
+		expect(sourceOf(grouped(null, [])).shared).toBeNull();
+		for (const values of [new Map(), new Map([['SHARED', '']])]) {
+			await expect(readSharedKey(context, withShared([], values).SHARED)).rejects.toThrow(
+				'SHARED has no value in vault/Global.',
+			);
+		}
 	});
 });
 

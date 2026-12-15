@@ -1,4 +1,6 @@
 import { main } from '../cli/main.js';
+import { parseConfig } from '../config/config.js';
+import { groupedKeys } from '../keys/keys.js';
 import { useTestRepo } from '../test/repo.js';
 
 const repo = useTestRepo();
@@ -57,6 +59,40 @@ describe('notify', () => {
 		const agreeing = { ...run, confirm: async () => true };
 		expect(await main(['notify', 'app'], agreeing)).toBe(0);
 		expect(posts).toHaveLength(2);
+	});
+
+	it('reads the token from a shared key, and hides it in Actions logs', async () => {
+		const { fetchFake, posts } = fakeSlack();
+		const slack = groupedKeys({
+			describe: (place) => `vault/${place}`,
+			keys: {},
+			name: 'Vault',
+			places: [],
+			read: async (_context, place) => new Map(place === 'Slack bot' ? [['SLACK_BOT_TOKEN', 'xoxb-from-key']] : []),
+			shared: { keys: { SLACK_BOT_TOKEN: {} }, place: 'Slack bot' },
+		});
+		const masked: string[] = [];
+		const run = {
+			...repo.context({ fetch: fetchFake }),
+			loadConfig: async () =>
+				parseConfig(
+					{
+						environments: { app: { url: 'https://acme.app', notify: true, deploy: 'echo deploy' } },
+						notify: { slack: { token: slack.SLACK_BOT_TOKEN } },
+					},
+					'acme/app',
+				),
+			mask: (value: string) => {
+				masked.push(value);
+			},
+		};
+		await main(['record', 'app'], run);
+		expect(await main(['notify', 'app', '--yes'], run)).toBe(0);
+		expect(posts[0]?.token).toBe('Bearer xoxb-from-key');
+		expect(masked).toStrictEqual(['xoxb-from-key']);
+
+		expect(await main(['deploy', 'app', '--dry-run'], run)).toBe(0);
+		expect(run.output.at(-1)).toContain('  read the Slack token from keys.SLACK_BOT_TOKEN (vault/Slack bot)\n');
 	});
 
 	it('refuses an environment that does not post', async () => {

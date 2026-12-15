@@ -183,7 +183,7 @@ export function groupedKeys<Key extends string, SharedKey extends string, Place 
 	const isPlace = (place: string): boolean => source.places.some((each) => each === place);
 	return keysOf<Key | SharedKey, Place>({
 		describe: (place) =>
-			sharedPlace === undefined
+			sharedPlace === undefined || place === sharedPlace
 				? source.describe(place)
 				: `${source.describe(place)} (shared: ${source.describe(sharedPlace)})`,
 		keys: { ...source.keys, ...source.shared?.keys },
@@ -195,5 +195,35 @@ export function groupedKeys<Key extends string, SharedKey extends string, Place 
 			const shared = sharedPlace === undefined ? [] : pick(await source.read(context, sharedPlace), sharedKeys);
 			return new Map([...values, ...shared]);
 		},
+		shared: sharedPlace === undefined ? null : { keys: sharedKeys, place: sharedPlace },
 	});
+}
+
+/** The place holding the one value of `reference` for every environment, or null when it isn't a shared key. */
+export function sharedPlaceOf(reference: KeyReference): string | null {
+	const shared = referenceSource(reference).shared;
+	return shared?.keys.includes(reference.key) === true ? shared.place : null;
+}
+
+/** Where a shared key is read from, for messages: `keys.SLACK_BOT_TOKEN (op://Acme/Global)`. */
+export function describeSharedKey(reference: KeyReference): string {
+	const place = sharedPlaceOf(reference);
+	const where = place === null ? 'not a shared key' : referenceSource(reference).describe(place);
+	return `keys.${reference.key} (${where})`;
+}
+
+/** The value of a shared key, such as the Slack token; an error when it has none. */
+export async function readSharedKey(context: PluginContext, reference: KeyReference): Promise<string> {
+	const place = sharedPlaceOf(reference);
+	if (place === null) {
+		throw new Error(`keys.${reference.key} is not a shared key: list it in shared.keys.`);
+	}
+
+	const source = referenceSource(reference);
+	const value = (await source.read(context, place)).get(reference.key);
+	if (value === undefined) {
+		throw new Error(`${reference.key} has no value in ${source.describe(place)}.`);
+	}
+
+	return value;
 }
