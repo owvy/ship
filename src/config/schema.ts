@@ -44,25 +44,17 @@ export const textList = (what: string): z.ZodMiniType<string[]> =>
 /**
  * An object that refuses a key it doesn't know, so a typo such as
  * `beforDeploy` fails loudly instead of skipping the checks it was meant to
- * add. `notObject` is the error when the value isn't an object at all, and
- * `moved` explains keys that people may write but that live elsewhere.
+ * add. `notObject` is the error when the value isn't an object at all.
  */
 export function options<Shape extends z.core.$ZodLooseShape>(
 	shape: Shape,
-	{
-		moved = {},
-		notObject = 'must be an object',
-	}: { readonly moved?: Readonly<Record<string, string>>; readonly notObject?: string } = {},
+	{ notObject = 'must be an object' }: { readonly notObject?: string } = {},
 ): z.ZodMiniObject<Shape, z.core.$strict> {
 	const known = Object.keys(shape).toSorted((a, b) => a.localeCompare(b));
 	return z.strictObject(shape, {
 		error: (issue) => {
 			if (issue.code === 'unrecognized_keys') {
 				const [key = ''] = issue.keys;
-				if (Object.hasOwn(moved, key)) {
-					return `is not an option. ${moved[key] ?? ''}`;
-				}
-
 				const suggestion = closest(key, known);
 				const hint = suggestion === null ? '' : ` Did you mean "${suggestion}"?`;
 				return `is not an option.${hint} Options: ${known.join(', ')}`;
@@ -80,14 +72,14 @@ export const group = <Shape extends z.core.$ZodLooseShape>(
 	shape: Shape,
 ): z.ZodMiniType<z.output<z.ZodMiniObject<Shape, z.core.$strict>>> => z.pipe(emptyWhenLeftOut, options(shape));
 
-/** A record keyed by names matching `key`; `keyRule` says what a name may be. */
+/** A record keyed by names matching `key`; `keyRule` says what a name may be, and `example` what the record looks like. */
 export const namedRecord = <Value extends z.core.SomeType>(
 	key: RegExp,
-	keyRule: string,
+	rules: { readonly example: string; readonly keyRule: string },
 	value: Value,
 ): z.ZodMiniType<Record<string, z.output<Value>>> => {
-	const name = z.string().check(z.regex(key, keyRule));
-	return z._default(z.record(name, value), {});
+	const name = z.string().check(z.regex(key, rules.keyRule));
+	return z._default(z.record(name, value, { error: `must be an object, such as ${rules.example}` }), {});
 };
 
 /** Where a value sits in the config, such as `environments.app.deploy[0]`. */

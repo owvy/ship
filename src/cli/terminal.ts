@@ -59,7 +59,7 @@ export async function runInTerminal(
 		});
 		child.on('exit', (code, signal) => {
 			done();
-			resolve(code ?? (signal === null ? 1 : signalExitCode(signal)));
+			resolve(signal === null ? (code ?? 1) : signalExitCode(signal));
 		});
 	});
 }

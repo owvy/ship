@@ -61,4 +61,38 @@ describe('readShipped', () => {
 			"Not posting #4's media: changelog/media/4/shot.png is a link to something outside the repository; commit the file itself.",
 		]);
 	});
+
+	it('reads pictures in name order without hidden files, with or without a release note', async () => {
+		save('changelog/media/5/b.png', new Uint8Array([2]));
+		save('changelog/media/5/a.png', new Uint8Array([1]));
+		save('changelog/media/5/.DS_Store', 'finder');
+		save('changelog/media/6/release.md', '# Has a headline\nand a stray line\n- See [docs](https://x.y)');
+		const warnings: string[] = [];
+		const since = {
+			commits: [
+				{ date: '2026-12-01', sha: 'a', subject: 'Pictures only (#5)' },
+				{ date: '2026-12-01', sha: 'b', subject: 'A broken note (#6)' },
+			],
+			deployed: null,
+			onMain: true,
+			tag: 'deploy/app/2026-11-30-000000',
+			watchedChanges: [],
+		};
+		const shipped = await readShipped(root.path, parseConfig({}, 'acme/app'), since, (warning) => {
+			warnings.push(warning);
+		});
+		const [pictures, broken] = shipped.pullRequests;
+		expect(pictures?.files).toStrictEqual([
+			{ bytes: new Uint8Array([1]), name: 'a.png' },
+			{ bytes: new Uint8Array([2]), name: 'b.png' },
+		]);
+		expect([pictures?.note, broken?.note, broken?.files]).toStrictEqual([null, null, []]);
+		expect(warnings).toStrictEqual([
+			[
+				"Not posting #6's release.md:",
+				'Use an optional "# Headline" first, then "- " bullets; found: and a stray line',
+				'Keep it plain text (no links or HTML): - See [docs](https://x.y)',
+			].join(' '),
+		]);
+	});
 });

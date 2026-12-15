@@ -115,8 +115,8 @@ export function parseConfig(source: unknown, repository: string | null = null): 
 
 /** `owner/name` from a GitHub remote URL (https or ssh), or null. */
 export function repositoryFromRemote(url: string): string | null {
-	const match = /github\.com[/:](?<owner>[\w.-]+)\/(?<name>[\w.-]+?)(?:\.git)?\/?$/.exec(url.trim());
-	return match?.groups === undefined ? null : `${match.groups['owner'] ?? ''}/${match.groups['name'] ?? ''}`;
+	const match = /github\.com[/:](?<repository>[\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/.exec(url.trim());
+	return match?.groups?.['repository'] ?? null;
 }
 
 /** The module `file` exports; a ConfigError when it doesn't load. */
@@ -186,12 +186,12 @@ export function pickEnvironment(
 	positional: readonly string[],
 ): { readonly key: string; readonly site: Environment } {
 	const keys = Object.keys(config.environments);
-	const key = positional[0] ?? (keys.length === 1 ? keys[0] : undefined);
-	if (key === undefined && keys.length > 1) {
+	if (positional.length === 0 && keys.length > 1) {
 		throw new CommandError(`Name the environment: ${keys.join(' or ')}.`);
 	}
 
-	return { key: key ?? '', site: findEnvironment(config, key ?? '') };
+	const [key = keys[0] ?? ''] = positional;
+	return { key, site: findEnvironment(config, key) };
 }
 
 /** `https://github.com/owner/name`. */

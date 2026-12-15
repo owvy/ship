@@ -72,9 +72,25 @@ describe('parseConfig', () => {
 		expect(parseConfig({ environments: { app: { disabled: true } } }, 'a/b').environments['app']?.disabled).toBe(
 			'no reason given',
 		);
-		expect(() => parseConfig({ environments: { app: { disabled: '' } } }, 'a/b')).toThrow(
-			'"environments.app.disabled" must be true, false or the reason.',
-		);
+		for (const disabled of ['', '  ', 3]) {
+			expect(() => parseConfig({ environments: { app: { disabled } } }, 'a/b')).toThrow(
+				'"environments.app.disabled" must be true, false or the reason.',
+			);
+		}
+
+		expect(parseConfig({ environments: { app: { disabled: false } } }, 'a/b').environments['app']?.disabled).toBeNull();
+		for (const url of ['http://localhost:3000', 'https://acme.app/path']) {
+			expect(parseConfig({ environments: { app: { url } } }, 'a/b').environments['app']?.url).toBe(url);
+		}
+
+		for (const url of ['xhttps://acme.app', 'ssh://acme.app', 'https:///path', 'https:// acme.app']) {
+			expect(() => parseConfig({ environments: { app: { url } } }, 'a/b')).toThrow('must be an http(s) address');
+		}
+
+		const steps = parseConfig({ environments: { app: { afterDeploy: null, deploy: 'one' } } }, 'a/b').environments[
+			'app'
+		];
+		expect([steps?.afterDeploy, steps?.deploy]).toStrictEqual([[], [{ env: {}, run: 'one' }]]);
 	});
 
 	it('reads overrides', () => {
@@ -118,6 +134,9 @@ describe('parseConfig', () => {
 		expect(() =>
 			parseConfig({ environments: { a: { dependsOn: ['b'] }, b: { dependsOn: ['c'] }, c: {} } }, 'a/b'),
 		).toThrow('"environments.a.dependsOn" names "b"');
+		expect(() => parseConfig({ environments: { app: { dependsOn: ['demo'] } } }, 'a/b')).toThrow(
+			'"environments.app.dependsOn" names "demo", which must be another environment that depends on nothing.',
+		);
 		expect(() => parseConfig({ environments: { app: { dependsOn: 'demo' } } }, 'a/b')).toThrow(
 			'must be a list of environment keys',
 		);
@@ -217,6 +236,13 @@ describe('parseConfig', () => {
 		expect(problem({ app: { afterDeploy: [migrate], keys: otherKeys.Live } })).toThrow(
 			'"environments.app.afterDeploy[0].env" reads keys.A from other keys than this environment\'s.',
 		);
+		// Each keys source is checked, also when another environment's is fine.
+		const wrongPlace: object = { required: ['Prod'] };
+		const broken = onePasswordKeys({ items, keys: { A: wrongPlace }, vault: 'Other' });
+		expect(problem({ a: { keys: keys.Live }, b: { keys: broken.Live } })).toThrow(
+			'"environments.b.keys.A.required" names "Prod", which is not one of Live.',
+		);
+		expect(problem({ app: { deploy: [{ env: { A: 'plain' }, run: 'x' }] } })).not.toThrow();
 		expect(problem({ app: { deploy: [{ env: { A: 3 }, run: 'x' }] } })).toThrow(
 			'"environments.app.deploy[0].env.A" must be text, a secret reference or a key, such as keys.DATABASE_URL.',
 		);
@@ -272,6 +298,12 @@ describe('loadConfig', () => {
 		const config = await loadConfig(root, { env: { GITHUB_REPOSITORY: 'acme/ci' }, originUrl: noOrigin });
 		expect(config.repository).toBe('acme/ci');
 		expect((await loadConfig(root, { env: {}, originUrl: noOrigin })).repository).toBe('unknown/repository');
+		const empty = await loadConfig(root, { env: { GITHUB_REPOSITORY: '' }, originUrl: noOrigin });
+		expect(empty.repository).toBe('unknown/repository');
+		const elsewhere = async (): Promise<string> => 'https://gitlab.com/acme/app.git';
+		expect((await loadConfig(root, { env: { GITHUB_REPOSITORY: 'acme/ci' }, originUrl: elsewhere })).repository).toBe(
+			'acme/ci',
+		);
 	});
 
 	it('says what is wrong with a file that does not load or export a config', async () => {
@@ -294,6 +326,12 @@ describe('repositoryFromRemote', () => {
 		expect(repositoryFromRemote('https://github.com/acme/app.git')).toBe('acme/app');
 		expect(repositoryFromRemote('git@github.com:acme/app.git\n')).toBe('acme/app');
 		expect(repositoryFromRemote('https://gitlab.com/acme/app.git')).toBeNull();
+		expect(repositoryFromRemote('https://github.com/acme/app')).toBe('acme/app');
+		expect(repositoryFromRemote('https://github.com/acme/app/')).toBe('acme/app');
+		expect(repositoryFromRemote('ssh://git@github.com/acme/my.app.git')).toBe('acme/my.app');
+		expect(repositoryFromRemote('https://github.com/acme/app/pulls')).toBeNull();
+		expect(repositoryFromRemote('https://github.com/acme')).toBeNull();
+		expect(repositoryFromRemote('')).toBeNull();
 	});
 });
 
@@ -311,6 +349,10 @@ describe('pickEnvironment', () => {
 		const two = parseConfig({ environments: { demo: {}, production: {} } }, 'a/b');
 		expect(pickEnvironment(two, ['production']).key).toBe('production');
 		expect(() => pickEnvironment(two, [])).toThrow('Name the environment: demo or production.');
-		expect(pickEnvironment(parseConfig({ environments: { app: {} } }, 'a/b'), []).key).toBe('app');
+		const one = parseConfig({ environments: { app: { url: 'https://app.test' } } }, 'a/b');
+		expect(pickEnvironment(one, [])).toStrictEqual({ key: 'app', site: one.environments['app'] });
+		expect(pickEnvironment(one, ['app']).key).toBe('app');
+		expect(() => pickEnvironment(one, ['other'])).toThrow('Unknown environment "other". Use app.');
+		expect(() => pickEnvironment(parseConfig({}, 'a/b'), [])).toThrow(/^No environments in ship\.config\.ts/);
 	});
 });

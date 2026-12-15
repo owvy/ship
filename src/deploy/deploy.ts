@@ -290,9 +290,10 @@ export async function deploy(context: Context, commandArguments: readonly string
 	const slack = await readySlack(context, config, site);
 	const commit = await context.git('log', '-1', '--format=%h %s');
 	const names = chain.map(([, each]) => each.name).join(', then ');
-	const skipped = beforeDeploySkipped ? before.map(({ run }) => run) : [];
-	const skippedList = skipped.join(', ');
-	const without = skipped.length > 0 ? ` WITHOUT beforeDeploy (${skippedList})` : '';
+	const without =
+		beforeDeploySkipped && before.length > 0
+			? ` WITHOUT beforeDeploy (${before.map(({ run }) => run).join(', ')})`
+			: '';
 	await confirmDeploy(context, {
 		chain,
 		flags,
@@ -300,10 +301,8 @@ export async function deploy(context: Context, commandArguments: readonly string
 		summary: `Deploy ${commit} to ${names}${without}?`,
 		typed: values.get('--confirm'),
 	});
-	if (checks.length > 0) {
-		await runBefore(context, 'Before deploy', checks);
-		await requireSameCheckout(context, head);
-	}
+	await runBefore(context, 'Before deploy', checks);
+	await requireSameCheckout(context, head);
 
 	const failed = async (failedAt: Environment, reason: string): Promise<void> =>
 		postFailure(context, slack, { config, failedAt: failedAt.name, reason, site });

@@ -107,11 +107,15 @@ const variableName = /^[a-z_]\w*$/i;
 function keyProblem(keys: KeyPlace | null, step: { readonly env: Readonly<Record<string, StepValue>> }): string | null {
 	const references = Object.values(step.env).filter((value) => isKeyReference(value));
 	const [first] = references;
-	if (first !== undefined && keys === null) {
+	if (first === undefined) {
+		return null;
+	}
+
+	if (keys === null) {
 		return `reads keys.${first.key}, but this environment has no keys`;
 	}
 
-	const foreign = references.find((reference) => keys !== null && referenceSource(reference) !== placeSource(keys));
+	const foreign = references.find((reference) => referenceSource(reference) !== placeSource(keys));
 	return foreign === undefined ? null : `reads keys.${foreign.key} from other keys than this environment's`;
 }
 
@@ -140,7 +144,11 @@ function checkStepKeys(key: string, each: CheckedEnvironment): void {
 const stepValue = z.union([text(), z.custom<KeyReference>(isKeyReference)], {
 	error: 'must be text, a secret reference or a key, such as keys.DATABASE_URL',
 });
-const stepEnv = namedRecord(variableName, 'is not a valid variable name', stepValue);
+const stepEnv = namedRecord(
+	variableName,
+	{ example: "{ DATABASE_URL: 'op://Acme/Live/DATABASE_URL' }", keyRule: 'is not a valid variable name' },
+	stepValue,
+);
 const stepObject = options({ env: stepEnv, run: text() }, { notObject: 'must be a command or { run, env }' });
 const stringAsRun = z.transform((value: unknown) => (typeof value === 'string' ? { run: value } : value));
 
@@ -176,7 +184,7 @@ const disabled = z.pipe(
 );
 
 const httpUrl = text().check(
-	z.refine((value) => /^https?:\/\/[^\s/]+/.test(value), 'must be an http(s) address, such as https://example.com'),
+	z.refine((value) => /^https?:\/\/[^\s/]/.test(value), 'must be an http(s) address, such as https://example.com'),
 );
 const optionalUrl = z._default(z.nullable(httpUrl), null);
 
@@ -212,7 +220,7 @@ type CheckedEnvironment = Omit<Environment, 'keys' | 'name'> & { readonly keys: 
 /** The `environments` schema: keys are what the command line uses. */
 export const environmentsSchema: z.ZodMiniType<Record<string, CheckedEnvironment>> = namedRecord(
 	/^[\w-]+$/,
-	'may only use letters, digits, "-" and "_"',
+	{ example: "{ production: { deploy: 'npm run deploy' } }", keyRule: 'may only use letters, digits, "-" and "_"' },
 	environment,
 );
 
@@ -258,7 +266,8 @@ function checkEnvironment(
 	each: CheckedEnvironment,
 	all: Readonly<Record<string, CheckedEnvironment>>,
 ): void {
-	const wrong = each.dependsOn.find((other) => other === key || (all[other]?.dependsOn.length ?? 1) > 0);
+	// Itself, an unknown name, or one that depends on others too (a chain is one level deep).
+	const wrong = each.dependsOn.find((other) => (all[other]?.dependsOn.length ?? 1) > 0);
 	if (wrong !== undefined) {
 		throw configProblem(
 			['environments', key, 'dependsOn'],

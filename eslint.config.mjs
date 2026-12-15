@@ -4,7 +4,11 @@ import functional from 'eslint-plugin-functional';
 const tests = ['src/**/*.test.ts', 'src/test/**'];
 
 export default [
-	...owvy({ tsconfigRootDir: import.meta.dirname, publicApi: ['src/index.ts', 'src/plugins.ts'] }),
+	...owvy({
+		ignores: ['reports', '.stryker-tmp'],
+		publicApi: ['src/index.ts', 'src/plugins.ts'],
+		tsconfigRootDir: import.meta.dirname,
+	}),
 	// The package's code builds new values instead of changing old ones. Tests
 	// may record calls in arrays; the rest of src may not.
 	{

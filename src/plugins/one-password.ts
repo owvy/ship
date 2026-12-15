@@ -43,7 +43,7 @@ function parseItem(json: string): unknown {
 	}
 }
 
-/** The non-empty variable fields of an item, as `op item get --format json` prints it. */
+/** The variable fields of an item, as `op item get --format json` prints it; empty ones are left out later. */
 function fieldsOf(json: string): Map<string, string> {
 	const item = parseItem(json);
 	const list: unknown = isRecord(item) ? item['fields'] : undefined;
@@ -52,7 +52,7 @@ function fieldsOf(json: string): Map<string, string> {
 		fields
 			.filter(isRecord)
 			.flatMap(({ label, value }) =>
-				typeof value === 'string' && value !== '' && typeof label === 'string' && variableName.test(label)
+				typeof value === 'string' && typeof label === 'string' && variableName.test(label)
 					? [[label, value] as const]
 					: [],
 			),
@@ -80,21 +80,20 @@ export function onePasswordKeys<const Item extends string, Key extends string, S
 ): Keys<Key | SharedKey, Item> {
 	const { account, items, shared, vault } = options;
 	const accountArguments = account === undefined ? [] : ['--account', account];
-	const readItem = async (context: PluginContext, item: string): Promise<Map<string, string>> => {
+	// Only op's own failure gets the sign-in advice; what it printed is parsed after.
+	const printItem = async (context: PluginContext, item: string): Promise<string> => {
 		try {
-			return fieldsOf(
-				await context.exec('op', [
-					'item',
-					'get',
-					item,
-					'--vault',
-					vault,
-					...accountArguments,
-					'--format',
-					'json',
-					'--reveal',
-				]),
-			);
+			return await context.exec('op', [
+				'item',
+				'get',
+				item,
+				'--vault',
+				vault,
+				...accountArguments,
+				'--format',
+				'json',
+				'--reveal',
+			]);
 		} catch (error) {
 			if (isRecord(error) && error['code'] === 'ENOENT') {
 				throw new Error(
@@ -120,7 +119,7 @@ export function onePasswordKeys<const Item extends string, Key extends string, S
 		keys: options.keys,
 		name: '1Password',
 		places: items,
-		read: readItem,
+		read: async (context, item) => fieldsOf(await printItem(context, item)),
 		shared: shared === undefined ? null : { keys: shared.keys, place: shared.item },
 	});
 }

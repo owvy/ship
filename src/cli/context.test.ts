@@ -72,4 +72,24 @@ describe('processContext', () => {
 		processContext(root.path, root.path, { TOKEN: 'quiet' }).mask('quiet');
 		expect(written).toStrictEqual([]);
 	});
+
+	it('prints errors to stderr, tells the time, and reads the repository from origin', async () => {
+		const written: string[] = [];
+		const stderr = vi.spyOn(process.stderr, 'write').mockImplementation((text) => {
+			written.push(String(text));
+			return true;
+		});
+		const context = processContext(root.path, root.path, { PATH: process.env['PATH'] });
+		context.error('Broke.');
+		stderr.mockRestore();
+		expect(written).toStrictEqual(['Broke.\n']);
+
+		const before = Date.now();
+		const now = context.now().getTime();
+		expect(now >= before && now <= Date.now()).toBe(true);
+
+		await context.git('init', '-q');
+		await context.git('remote', 'add', 'origin', 'git@github.com:acme/from-origin.git');
+		await expect(context.loadConfig()).resolves.toMatchObject({ repository: 'acme/from-origin' });
+	});
 });

@@ -55,8 +55,12 @@ const startingConfig = [
 	'',
 ].join('\n');
 
+/** The address a fetch call asks for. */
+export const requestUrl = (input: Request | string | URL): string =>
+	input instanceof Request ? input.url : input.toString();
+
 const noNetwork: typeof fetch = async (input) => {
-	throw new Error(`No network in tests: ${input instanceof Request ? input.url : input.toString()}`);
+	throw new Error(`No network in tests: ${requestUrl(input)}`);
 };
 
 /** Sets up a fresh repository before each test of the file and removes it after. */

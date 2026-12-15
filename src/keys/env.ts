@@ -71,13 +71,15 @@ async function readValues(
 /** The longest note shown beside a key; the whole note stays in the config. */
 const noteLength = 100;
 
-/** `KEY: the first sentence of its note`, so a list says what each key is for. */
+/** `KEY: the first sentence of its note`, on one line, so a list says what each key is for. */
 function withNote({ key, note }: EnvVariable): string {
 	if (note === null) {
 		return key;
 	}
 
-	const sentence = /^.*?[.!?](?=\s|$)/u.exec(note)?.[0] ?? note;
+	const [line = ''] = note.trim().split(/\r?\n/u, 1);
+	// A sentence ends at a stop followed by a space, so "v1.2" doesn't end one.
+	const sentence = /^.*?[.!?](?=\s)/u.exec(line)?.[0] ?? line;
 	const short = sentence.length > noteLength ? `${sentence.slice(0, noteLength - 1).trimEnd()}…` : sentence;
 	return `${key}: ${short}`;
 }
@@ -113,11 +115,10 @@ async function planWrites(
 ): Promise<SyncPlan> {
 	// `copy: false` keys stay out of the target, and aren't listed as unknown there.
 	const keptOut = new Set(env.keys.keys.filter(({ copy }) => !copy).map(({ key }) => key));
-	const synced = read.values.filter(({ variable }) => !keptOut.has(variable.key));
 	const plan = planSync({
 		ignore: [...(target.ignore ?? []), ...keptOut],
 		remote: await target.list(context.plugins),
-		values: new Map(synced.map(({ value, variable }) => [variable.key, value])),
+		values: new Map(read.values.map(({ value, variable }) => [variable.key, value])),
 		variables: read.variables.filter(({ key }) => !keptOut.has(key)),
 	});
 	printList(

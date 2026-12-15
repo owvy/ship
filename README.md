@@ -18,6 +18,7 @@ It is the release process of [Karamelo](https://karamelo.app), made configurable
 - [Agent skills](#agent-skills)
 - [Recommended extras](#recommended-extras)
 - [Reference](#reference)
+- [Working on ship](#working-on-ship)
 
 ## Get started
 
@@ -369,6 +370,10 @@ owvy-ship env check|sync|pull <env>               check keys, copy them to the h
 owvy-ship changelog check <pr>                    check a pull request's note and media (CI)
 owvy-ship changelog build                         move merged notes into HISTORY.md (CI)
 ```
+
+## Working on ship
+
+`npm run prepublishOnly` runs every check a release needs: lint, types, tests with their coverage floors, the build and a test of the packed package. `npm run test:mutation` runs [Stryker](https://stryker-mutator.io) on the source (it takes several minutes) and fails below its score floor in `stryker.config.mjs`. Run it after changing tests or logic, open `reports/mutation/index.html` to see each change no test caught, and raise the floor when the score goes up. Never lower a floor to get a change through.
 
 ## License
 
