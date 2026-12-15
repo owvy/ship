@@ -73,6 +73,59 @@ describe('groupedKeys', () => {
 		expect(reads).toStrictEqual(['Live', 'Live']);
 	});
 
+	it('dates each key by the place it is read from, and only for a source that can say', async () => {
+		const edited: Readonly<Record<string, Date>> = {
+			Global: new Date('2026-12-01T00:00:00Z'),
+			Live: new Date('2026-12-14T00:00:00Z'),
+		};
+		const asked: string[] = [];
+		const source = sourceOf(
+			groupedKeys({
+				describe: (place) => place,
+				keys: { A: {}, B: {} },
+				lastEdited: async (_context, place) => {
+					asked.push(place);
+					return edited[place] ?? null;
+				},
+				name: 'Vault',
+				places: ['Live', 'Preview'],
+				read: async () => new Map(),
+				shared: { keys: { SHARED: {} }, place: 'Global' },
+			}),
+		);
+		await expect(source.editedAt?.(context, 'Live')).resolves.toStrictEqual(
+			new Map([
+				['A', edited['Live']],
+				['B', edited['Live']],
+				['SHARED', edited['Global']],
+			]),
+		);
+		// Preview has no date; the shared place isn't one an environment picks.
+		await expect(source.editedAt?.(context, 'Preview')).resolves.toStrictEqual(new Map([['SHARED', edited['Global']]]));
+		await expect(source.editedAt?.(context, 'Global')).resolves.toStrictEqual(new Map([['SHARED', edited['Global']]]));
+		expect(asked).toStrictEqual(['Live', 'Global', 'Preview', 'Global', 'Global']);
+		expect(sourceOf(grouped(null, [])).editedAt).toBeUndefined();
+
+		// Without shared keys only the picked place is asked.
+		asked.length = 0;
+		const unshared = sourceOf(
+			groupedKeys({
+				describe: (place) => place,
+				keys: { A: {} },
+				lastEdited: async (_context, place) => {
+					asked.push(place);
+					return edited[place] ?? null;
+				},
+				name: 'Vault',
+				places: ['Live'],
+				read: async () => new Map(),
+				shared: null,
+			}),
+		);
+		await expect(unshared.editedAt?.(context, 'Live')).resolves.toStrictEqual(new Map([['A', edited['Live']]]));
+		expect(asked).toStrictEqual(['Live']);
+	});
+
 	it('names keys listed twice, and a place named like a key', () => {
 		expect(sourceOf(grouped({ keys: { A: {}, B: {} }, place: 'Global' }, [])).problem()).toBe(
 			'lists A, B both in keys and in shared.keys. Keep each key in one of them',
