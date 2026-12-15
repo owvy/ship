@@ -76,7 +76,7 @@ npx owvy-ship pending <env> --preview  # what merged since the last deploy, and 
 A deploy goes like this:
 
 1. **It checks your checkout.** There must be no uncommitted changes, and you must be on an up-to-date default branch unless the environment has `anyBranch`. It shows what merged since the last deploy, and warns about files you asked it to watch (`warnWhenChanged`), such as migrations.
-2. **It checks everything that needs you.** If a command calls `vercel`, it checks `vercel whoami`, and that `.vercelignore` covers your `.gitignore` (`vercel deploy` uploads the folder from disk). It checks that every required key has a value and shows what the key sync will change. It reads every secret the commands need.
+2. **It checks everything that needs you.** If a command calls `vercel`, it checks `vercel whoami`, and that `.vercelignore` covers your `.gitignore` (`vercel deploy` uploads the folder from disk). A folder covers everything in it. It checks that every required key has a value and shows what the key sync will change. It reads every secret the commands need.
 3. **It asks.** Answer yes, or type the environment's name when it has `confirmByTyping`.
 4. **It runs `beforeDeploy`,** such as your test suite, for this environment and the ones it depends on.
 5. **It deploys.** First each `dependsOn` environment, then this one. For each: copy its keys to the host, run the `deploy` commands in order, and tag the commit `deploy/<env>/<time>`.
@@ -274,14 +274,21 @@ The package includes [Agent Skills](https://agentskills.io) that teach coding ag
 | `release-screenshots` | Takes the screenshots with the app's own tools on demo data, and checks them.       |
 | `ship-deploy`         | Shows what will ship, deploys with `owvy-ship deploy`, and fixes or redoes a post.  |
 
-Link them into your repository with the [skills CLI](https://github.com/vercel-labs/skills), so they update with the package:
+Add them to your repository with the [skills CLI](https://github.com/vercel-labs/skills) (`npm install -D skills`). Put one of these in the `prepare` script of your `package.json`, so they update with the package on every install:
 
-```sh
-npm install -D skills
-npx skills sync -y
-```
+- **Commit them**, so everyone who contributes gets the same skills and sees their changes in pull requests. Name the agents you use with `-a`, and commit the updated files when you upgrade ship:
 
-Add `"prepare": "skills sync -y"` to your `package.json` scripts to relink them after every install. The skills CLI sends anonymous usage data unless `DISABLE_TELEMETRY=1` is set.
+  ```json
+  "prepare": "skills sync --copy --no-gitignore -a claude-code -y"
+  ```
+
+- **Keep them out of git.** This links them from `node_modules` and lists them in `.gitignore`:
+
+  ```json
+  "prepare": "skills sync -y"
+  ```
+
+Either way, if you deploy with Vercel, add `/.agents` and `/.claude` to `.vercelignore`: the app doesn't need them. The skills CLI sends anonymous usage data unless `DISABLE_TELEMETRY=1` is set.
 
 ## Recommended extras
 
