@@ -48,6 +48,13 @@ export interface KeySource {
 	readonly name: string;
 	/** The places an environment can read, such as `['Preview', 'Live']`. */
 	readonly places: readonly string[];
+	/**
+	 * When each key's value at `place` last changed, at the latest, such as
+	 * when the 1Password item holding it was last edited. `deploy` doesn't
+	 * write a key again when its target got it after that. Keys left out (or
+	 * a source without `editedAt`) are written on every deploy.
+	 */
+	readonly editedAt?: (context: PluginContext, place: string) => Promise<ReadonlyMap<string, Date>>;
 	/** What is wrong with the source as written, or null. */
 	readonly problem: () => string | null;
 	/** The values of the listed keys at `place`; keys without a value are left out. */
@@ -67,6 +74,8 @@ export interface RemoteVariable {
 	readonly key: string;
 	/** Why it is left alone, or null when sync may update it. */
 	readonly lockedBecause: string | null;
+	/** When the target last got its value. Left out or null: `deploy` writes it every time. */
+	readonly writtenAt?: Date | null;
 }
 
 /** Where one environment's values go, such as a Vercel environment. */

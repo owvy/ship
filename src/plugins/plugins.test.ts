@@ -3,7 +3,7 @@ import os, { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 
-import type { EnvVariable, PluginContext } from '../keys/plugin.js';
+import type { EnvVariable, KeySource, PluginContext } from '../keys/plugin.js';
 
 import { sourceOf } from '../keys/keys.js';
 import { requestUrl } from '../test/repo.js';
@@ -36,6 +36,11 @@ async function failureOf(promise: Promise<unknown>): Promise<unknown> {
 	} catch (error) {
 		return error;
 	}
+}
+
+/** What `source.editedAt` gives for `place` when programs print what `exec` returns; empty without `editedAt`. */
+async function datesFrom(source: KeySource, place: string, exec: PluginContext['exec']): Promise<[string, Date][]> {
+	return [...((await source.editedAt?.(pluginContext({ exec }), place)) ?? [])];
 }
 
 describe('onePasswordKeys', () => {
@@ -89,6 +94,49 @@ describe('onePasswordKeys', () => {
 		expect(source.describe('Live')).toBe('op://Acme/Live (shared: op://Acme/Global)');
 		expect(source.problem()).toBeNull();
 		expect(sourceOf(oneKey()).describe('Preview')).toBe('op://Acme/Preview');
+	});
+
+	it('dates each key by when its item was last edited, from a list that holds no values', async () => {
+		const calls: string[][] = [];
+		const keys = onePasswordKeys({
+			account: 'my',
+			items: ['Preview', 'Live'],
+			keys: { A: {}, B: {} },
+			shared: { item: 'Global', keys: { SHARED: {} } },
+			vault: 'Acme',
+		});
+		const datesOf = async (listing: unknown, item: string): Promise<[string, Date][]> =>
+			datesFrom(sourceOf(keys), item, async (_command, commandArguments) => {
+				calls.push([...commandArguments]);
+				return JSON.stringify(listing);
+			});
+
+		const everyItem = [
+			'odd',
+			null,
+			{ id: 'abc', title: 'Live', updated_at: '2026-12-14T10:00:00Z' },
+			{ id: 'def', title: 'Global', updated_at: '2026-12-01T08:30:00Z' },
+			{ id: 'ghi', title: 'Preview', updated_at: 'not a date' },
+		];
+		expect(await datesOf(everyItem, 'Live')).toStrictEqual([
+			['A', new Date('2026-12-14T10:00:00Z')],
+			['B', new Date('2026-12-14T10:00:00Z')],
+			['SHARED', new Date('2026-12-01T08:30:00Z')],
+		]);
+		expect(calls).toStrictEqual([
+			['item', 'list', '--vault', 'Acme', '--account', 'my', '--format', 'json'],
+			['item', 'list', '--vault', 'Acme', '--account', 'my', '--format', 'json'],
+		]);
+		// No date, a title listed twice, or no list: the keys are written every time.
+		expect(await datesOf(everyItem, 'Preview')).toStrictEqual([['SHARED', new Date('2026-12-01T08:30:00Z')]]);
+		const twice = [
+			{ id: 'abc', title: 'Live', updated_at: '2026-12-14T10:00:00Z' },
+			{ id: 'xyz', title: 'Live', updated_at: '2026-12-15T10:00:00Z' },
+			{ id: 'Global', title: 'Shared keys', updated_at: '2026-12-02T00:00:00Z' },
+		];
+		expect(await datesOf(twice, 'Live')).toStrictEqual([['SHARED', new Date('2026-12-02T00:00:00Z')]]);
+		expect(await datesOf({ items: [] }, 'Live')).toStrictEqual([]);
+		expect(await datesOf([{ title: 'Live', updated_at: 7 }], 'Live')).toStrictEqual([]);
 	});
 
 	it('reads no shared item without shared keys', async () => {
@@ -247,7 +295,7 @@ describe('vercel', () => {
 				});
 				return Response.json({
 					envs: [
-						{ id: 'e1', key: 'A', target: ['production'] },
+						{ id: 'e1', key: 'A', target: ['production'], updatedAt: 1_765_800_000_000 },
 						{ id: 'e2', key: 'B', target: ['production', 'preview'] },
 						{ gitBranch: 'feature', id: 'e3', key: 'C', target: ['production'] },
 						{ id: 'e4', key: 'D', target: ['preview'] },
@@ -264,9 +312,9 @@ describe('vercel', () => {
 		});
 		expect(target.ignore).toStrictEqual(['BLOB_STORE_ID']);
 		expect(await target.list(context)).toStrictEqual([
-			{ id: 'e1', key: 'A', lockedBecause: null },
-			{ id: 'e2', key: 'B', lockedBecause: 'shared by production, preview' },
-			{ id: 'e3', key: 'C', lockedBecause: 'only for Git branch feature' },
+			{ id: 'e1', key: 'A', lockedBecause: null, writtenAt: new Date('2025-12-15T12:00:00.000Z') },
+			{ id: 'e2', key: 'B', lockedBecause: 'shared by production, preview', writtenAt: null },
+			{ id: 'e3', key: 'C', lockedBecause: 'only for Git branch feature', writtenAt: null },
 		]);
 		await target.create(context, [
 			{ value: 'x', variable: variable('NEW', { note: 'Why.' }) },
@@ -453,15 +501,16 @@ describe('vercel', () => {
 				listing([
 					'odd',
 					{ id: 'no-key', target: ['production'] },
-					{ id: 'e1', key: 'ONE', target: 'production' },
+					{ id: 'e1', key: 'ONE', target: 'production', updatedAt: '1765800000000' },
 					{ id: 'e2', key: 'MIXED', target: ['production', 7, 'preview'] },
 					{ key: 'NO_ID', target: ['production'] },
 				]),
 			),
 		).toStrictEqual([
-			{ id: 'e1', key: 'ONE', lockedBecause: null },
-			{ id: 'e2', key: 'MIXED', lockedBecause: 'shared by production, preview' },
-			{ id: null, key: 'NO_ID', lockedBecause: null },
+			// A date that isn't a number isn't trusted: the key is written every time.
+			{ id: 'e1', key: 'ONE', lockedBecause: null, writtenAt: null },
+			{ id: 'e2', key: 'MIXED', lockedBecause: 'shared by production, preview', writtenAt: null },
+			{ id: null, key: 'NO_ID', lockedBecause: null, writtenAt: null },
 		]);
 		expect(await target.list(listing('none'))).toStrictEqual([]);
 		await expect(target.update(listing([]), [{ id: null, value: 'v', variable: variable('NO_ID') }])).rejects.toThrow(

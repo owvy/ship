@@ -29,5 +29,60 @@ describe('planSync', () => {
 		expect(plan.locked).toStrictEqual([{ key: 'C', reason: 'shared by production, preview' }]);
 		expect(plan.missing.map(({ key }) => key)).toStrictEqual(['D', 'E']);
 		expect(plan.undeclared).toStrictEqual(['OLD']);
+		// Without dates every key the target holds is written again.
+		expect(plan.changed).toStrictEqual([]);
+		expect(plan.unchanged).toStrictEqual([]);
+	});
+
+	it('leaves out keys the target got after they last changed in the source', () => {
+		const at = (day: number): Date => new Date(Date.UTC(2026, 11, day));
+		const plan = planSync({
+			editedAt: new Map([
+				['CHANGED', at(10)],
+				['SAME_TIME', at(10)],
+				['UNCHANGED', at(10)],
+				['UNDATED_THERE', at(10)],
+				['LOCKED', at(10)],
+				['NEW', at(10)],
+			]),
+			ignore: [],
+			remote: [
+				{ id: 'c', key: 'CHANGED', lockedBecause: null, writtenAt: at(9) },
+				{ id: 's', key: 'SAME_TIME', lockedBecause: null, writtenAt: at(10) },
+				{ id: 'u', key: 'UNCHANGED', lockedBecause: null, writtenAt: at(11) },
+				{ id: 't', key: 'UNDATED_THERE', lockedBecause: null, writtenAt: null },
+				{ id: 'h', key: 'UNDATED_HERE', lockedBecause: null, writtenAt: at(11) },
+				{ id: 'o', key: 'OLD_TARGET', lockedBecause: null },
+				{ id: 'l', key: 'LOCKED', lockedBecause: 'shared by production, preview', writtenAt: at(11) },
+			],
+			values: new Map(
+				['CHANGED', 'SAME_TIME', 'UNCHANGED', 'UNDATED_THERE', 'UNDATED_HERE', 'OLD_TARGET', 'LOCKED', 'NEW'].map(
+					(key) => [key, key.toLowerCase()],
+				),
+			),
+			variables: [
+				'CHANGED',
+				'SAME_TIME',
+				'UNCHANGED',
+				'UNDATED_THERE',
+				'UNDATED_HERE',
+				'OLD_TARGET',
+				'LOCKED',
+				'NEW',
+			].map((key) => variable(key)),
+		});
+		expect(plan.unchanged).toStrictEqual(['UNCHANGED']);
+		expect(plan.changed).toStrictEqual(['CHANGED', 'SAME_TIME']);
+		expect(plan.update).toStrictEqual(
+			[
+				['c', 'CHANGED'],
+				['s', 'SAME_TIME'],
+				['t', 'UNDATED_THERE'],
+				['h', 'UNDATED_HERE'],
+				['o', 'OLD_TARGET'],
+			].map(([id = '', key = '']) => ({ id, value: key.toLowerCase(), variable: variable(key) })),
+		);
+		expect(plan.create.map(({ variable: { key } }) => key)).toStrictEqual(['NEW']);
+		expect(plan.locked).toStrictEqual([{ key: 'LOCKED', reason: 'shared by production, preview' }]);
 	});
 });

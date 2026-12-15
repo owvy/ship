@@ -145,7 +145,9 @@ npx owvy-ship env sync production    # show what would change in Vercel, ask, th
 npx owvy-ship env pull preview       # write .env.local for local work (it must be git-ignored)
 ```
 
-`deploy` runs `check` and `sync` by itself. Sync only creates and updates; it never deletes. Vercel can't show a sensitive value, so sync writes every key it holds again. It lists what Vercel holds that isn't in your list, so you can clean up by hand.
+`deploy` runs `check` and `sync` by itself. Sync only creates and updates; it never deletes. It lists what Vercel holds that isn't in your list, so you can clean up by hand.
+
+Vercel can't show a sensitive value to compare, so `deploy` compares dates instead: it writes a key again only when its 1Password item was edited after Vercel last got it. Editing one field of an item counts for every key in that item. A value someone changed by hand in Vercel stays until the item is edited again, or until `env sync`, which always writes every key.
 
 `env pull` refuses a value with a `$`: Next.js reads `$NAME` in a `.env` file as another variable, even in single quotes, and Node doesn't, so no way of writing it works for both. Copy that one by hand.
 
@@ -309,7 +311,7 @@ Not part of ship, and all optional. These are what we use with it; pick what fit
 | `anyBranch`       | Deploy from whatever branch is checked out, such as a preview. Without it, deploy needs the default branch, up to date with origin.   | `false`                 |
 | `disabled`        | Stop deploys for now: `true`, or better the reason, such as `'Neon migration until Friday'`. Environments that depend on it stop too. | `false`                 |
 | `keys`            | The keys it reads, such as `keys.Live` (see [Keys](#keys)).                                                                           | none                    |
-| `syncKeysTo`      | Where its keys are copied before each deploy, such as `vercel({ environment: 'production' })`.                                        | none                    |
+| `syncKeysTo`      | Where its keys are copied before each deploy (the ones changed since), such as `vercel({ environment: 'production' })`.               | none                    |
 | `notify`          | Post each deploy to Slack.                                                                                                            | `false`                 |
 
 A command is a string, or `{ run, env }` to give it its own environment variables. An `env` value can be a secret reference, read before anything changes and never printed: `op://vault/item/field` (1Password), `env:NAME` (an environment variable) or `cmd:<command>` (what a command prints). In `deploy` and `afterDeploy`, it can also be one of the environment's keys, such as `keys.DATABASE_URL_UNPOOLED`. No other command gets the keys' values.

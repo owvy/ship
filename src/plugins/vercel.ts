@@ -96,6 +96,7 @@ interface VercelEnv {
 	readonly id: string | null;
 	readonly key: string;
 	readonly targets: readonly string[];
+	readonly updatedAt: Date | null;
 }
 
 async function readJson(file: string): Promise<Json> {
@@ -123,6 +124,7 @@ function envsOf(answer: unknown): VercelEnv[] {
 						id: nonEmpty(entry['id']) ?? null,
 						key,
 						targets: targets.filter((name) => typeof name === 'string'),
+						updatedAt: typeof entry['updatedAt'] === 'number' ? new Date(entry['updatedAt']) : null,
 					},
 				];
 	});
@@ -253,7 +255,12 @@ export function vercel(options: VercelOptions): EnvTarget {
 		list: async (context): Promise<RemoteVariable[]> => {
 			return envsOf(await callVercel(context, 'GET', ''))
 				.filter((entry) => entry.targets.includes(target))
-				.map((entry) => ({ id: entry.id, key: entry.key, lockedBecause: lockedBecause(entry) }));
+				.map((entry) => ({
+					id: entry.id,
+					key: entry.key,
+					lockedBecause: lockedBecause(entry),
+					writtenAt: entry.updatedAt,
+				}));
 		},
 		ignore: options.ignore ?? [],
 		name: 'Vercel',

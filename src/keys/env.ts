@@ -9,7 +9,7 @@ import { parseArguments } from '../cli/arguments.js';
 import { type EnvironmentKeys, findEnvironment, type ShipConfig } from '../config/config.js';
 import { CommandError } from '../lib/errors.js';
 import { gitSaysYes } from '../lib/git.js';
-import { errorText } from '../lib/text.js';
+import { errorText, plural } from '../lib/text.js';
 import { dotenvText } from './dotenv.js';
 import { variablesFor } from './keys.js';
 import { planSync, type SyncPlan } from './sync.js';
@@ -106,16 +106,22 @@ async function check(context: Context, env: EnvContext): Promise<void> {
 	context.print(`\n${env.key}: every required key is in ${describe(env)} (${values.length} found).`);
 }
 
-/** What `env sync` would write to `target` from what `readValues` found, after printing it. */
+/**
+ * What `env sync` would write to `target` from what `readValues` found,
+ * after printing it. With `editedAt` (deploy), keys the target got after
+ * they last changed in the source are left out.
+ */
 async function planWrites(
 	context: Context,
 	env: EnvContext,
 	target: EnvTarget,
 	read: { readonly values: readonly EnvValue[]; readonly variables: readonly EnvVariable[] },
+	editedAt?: ReadonlyMap<string, Date>,
 ): Promise<SyncPlan> {
 	// `copy: false` keys stay out of the target, and aren't listed as unknown there.
 	const keptOut = new Set(env.keys.keys.filter(({ copy }) => !copy).map(({ key }) => key));
 	const plan = planSync({
+		editedAt,
 		ignore: [...(target.ignore ?? []), ...keptOut],
 		remote: await target.list(context.plugins),
 		values: new Map(read.values.map(({ value, variable }) => [variable.key, value])),
@@ -128,12 +134,24 @@ async function planWrites(
 	);
 	printList(context, `In ${target.name} but not among the keys (never deleted):`, plan.undeclared);
 	printList(context, `Create in ${target.name}:`, keyNames(plan.create));
-	// Sensitive values can't be read back, so every key the target holds is written again.
+	const source = env.keys.source.name;
+	printList(
+		context,
+		`Write again in ${target.name} (changed in ${source} since ${target.name} got them):`,
+		plan.changed,
+	);
+	// Sensitive values can't be read back, so a key without dates to compare is written again.
 	printList(
 		context,
 		`Write again in ${target.name} (its values can't be read back to compare):`,
-		keyNames(plan.update),
+		keyNames(plan.update).filter((key) => !plan.changed.includes(key)),
 	);
+	if (plan.unchanged.length > 0) {
+		context.print(
+			`\n${plural(plan.unchanged.length, 'key', 'keys')} unchanged in ${source} since ${target.name} got them. \`owvy-ship env sync ${env.key}\` writes every key again.`,
+		);
+	}
+
 	return plan;
 }
 
@@ -200,9 +218,13 @@ export async function prepareForDeploy(
 		return { ...prepared, sync: null };
 	}
 
+	// When each key last changed in the source, so deploy doesn't write the ones the target already has.
+	const { editedAt } = env.keys.source;
+	const edited =
+		editedAt === undefined ? undefined : await beforeAnythingChanges(editedAt(context.plugins, env.keys.place));
 	return {
 		...prepared,
-		sync: { key, plan: await beforeAnythingChanges(planWrites(context, env, target, read)), target },
+		sync: { key, plan: await beforeAnythingChanges(planWrites(context, env, target, read, edited)), target },
 	};
 }
 
