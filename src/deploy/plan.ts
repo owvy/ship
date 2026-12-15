@@ -57,17 +57,20 @@ const secretsOf = (steps: readonly Step[]): string[] =>
 		}),
 	);
 
+/** The step that writes an environment's keys to its `syncKeysTo`, or none. */
+function syncStep({ keys, syncKeysTo }: Environment): Step[] {
+	if (keys === null || syncKeysTo === null) {
+		return [];
+	}
+
+	const from = `write its keys from ${keys.source.describe(keys.place)} to ${syncKeysTo.name}`;
+	const only = keys.source.editedAt === undefined ? '' : ` (only those changed since ${syncKeysTo.name} got them)`;
+	return [{ env: {}, run: from + only }];
+}
+
 /** What deploying one environment does: its keys to `syncKeysTo`, its commands, then the tag. */
 function deploySection(name: string, each: Environment): string[] {
-	const sync =
-		each.keys === null || each.syncKeysTo === null
-			? []
-			: [
-					{
-						env: {},
-						run: `write its keys from ${each.keys.source.describe(each.keys.place)} to ${each.syncKeysTo.name}`,
-					},
-				];
+	const sync = syncStep(each);
 	return [
 		`Deploy ${each.name}:`,
 		...numbered([...sync, ...each.deploy]),

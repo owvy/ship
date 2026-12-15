@@ -139,6 +139,11 @@ export interface GroupedSource<Key extends string, SharedKey extends string, Pla
 	/** A place for messages: `op://Acme/Live`. */
 	readonly describe: (place: string) => string;
 	readonly keys: Readonly<Record<Key, KeyOptions<Place>>>;
+	/**
+	 * When `place` was last edited, or null when it can't say. Every key read
+	 * from it is taken to have changed then (see `KeySource.editedAt`).
+	 */
+	readonly lastEdited?: (context: PluginContext, place: string) => Promise<Date | null>;
 	readonly name: string;
 	/** The places an environment can pick, such as 1Password items: `['Preview', 'Live']`. */
 	readonly places: readonly Place[];
@@ -181,11 +186,23 @@ export function groupedKeys<Key extends string, SharedKey extends string, Place 
 	const sharedKeys = source.shared === null ? [] : Object.keys(source.shared.keys);
 	const sharedPlace = sharedKeys.length === 0 ? undefined : source.shared?.place;
 	const isPlace = (place: string): boolean => source.places.some((each) => each === place);
+	const { lastEdited } = source;
 	return keysOf<Key | SharedKey, Place>({
 		describe: (place) =>
 			sharedPlace === undefined || place === sharedPlace
 				? source.describe(place)
 				: `${source.describe(place)} (shared: ${source.describe(sharedPlace)})`,
+		...(lastEdited !== undefined && {
+			// Each key changed when the place it is read from did.
+			editedAt: async (context: PluginContext, place: string): Promise<ReadonlyMap<string, Date>> => {
+				const own = isPlace(place) ? await lastEdited(context, place) : null;
+				const shared = sharedPlace === undefined ? null : await lastEdited(context, sharedPlace);
+				return new Map([
+					...(own === null ? [] : ownKeys.map((key) => [key, own] as const)),
+					...(shared === null ? [] : sharedKeys.map((key) => [key, shared] as const)),
+				]);
+			},
+		}),
 		keys: { ...source.keys, ...source.shared?.keys },
 		name: source.name,
 		places: source.places,

@@ -60,6 +60,22 @@ function fieldsOf(json: string): Map<string, string> {
 }
 
 /**
+ * When the item titled (or with the id) `item` was last edited, from
+ * `op item list --format json`; null when op lists it more than once or
+ * without a date.
+ */
+function lastEditedOf(json: string, item: string): Date | null {
+	const list = parseItem(json);
+	const matching = (Array.isArray(list) ? list : [])
+		.filter(isRecord)
+		.filter(({ id, title }) => title === item || id === item);
+	const [only, ...others] = matching;
+	const updated: unknown = only !== undefined && others.length === 0 ? only['updated_at'] : undefined;
+	const date = typeof updated === 'string' ? new Date(updated) : null;
+	return date === null || Number.isNaN(date.getTime()) ? null : date;
+}
+
+/**
  * The keys an app uses, kept in 1Password and read with its CLI (`op`,
  * signed in or with `OP_SERVICE_ACCOUNT_TOKEN`): a key is the field with
  * its name. Each environment reads `keys` from the item it picks
@@ -81,18 +97,22 @@ export function onePasswordKeys<const Item extends string, Key extends string, S
 	const { account, items, shared, vault } = options;
 	const accountArguments = account === undefined ? [] : ['--account', account];
 	// Only op's own failure gets the sign-in advice; what it printed is parsed after.
-	const printItem = async (context: PluginContext, item: string): Promise<string> => {
+	const runOp = async (
+		context: PluginContext,
+		item: string,
+		command: readonly string[],
+		reveal: readonly string[] = [],
+	): Promise<string> => {
 		try {
 			return await context.exec('op', [
 				'item',
-				'get',
-				item,
+				...command,
 				'--vault',
 				vault,
 				...accountArguments,
 				'--format',
 				'json',
-				'--reveal',
+				...reveal,
 			]);
 		} catch (error) {
 			if (isRecord(error) && error['code'] === 'ENOENT') {
@@ -118,8 +138,10 @@ export function onePasswordKeys<const Item extends string, Key extends string, S
 		describe: (item: string) => `op://${vault}/${item}`,
 		keys: options.keys,
 		name: '1Password',
+		// `op item list` holds no values, only each item's title and when it was last edited.
+		lastEdited: async (context, item) => lastEditedOf(await runOp(context, item, ['list']), item),
 		places: items,
-		read: async (context, item) => fieldsOf(await printItem(context, item)),
+		read: async (context, item) => fieldsOf(await runOp(context, item, ['get', item], ['--reveal'])),
 		shared: shared === undefined ? null : { keys: shared.keys, place: shared.item },
 	});
 }

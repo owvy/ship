@@ -6,6 +6,7 @@ import type { EnvTarget } from './plugin.js';
 import { main } from '../cli/main.js';
 import { parseConfig, type ShipConfig } from '../config/config.js';
 import { useTestRepo, vaultKeys } from '../test/repo.js';
+import { makeKeys } from './keys.js';
 
 const repo = useTestRepo();
 
@@ -290,6 +291,95 @@ describe('env check, sync and pull', () => {
 		expect(await main(['deploy', 'app', '--yes'], run)).toBe(0);
 		expect(run.output).toContain('Nothing to change.');
 		expect(calls).toStrictEqual([]);
+	});
+
+	it('writes on deploy only the keys changed since the target got them; env sync writes them all', async () => {
+		const at = (day: number): Date => new Date(Date.UTC(2026, 11, day));
+		const edited = (fails: boolean): ReadonlyMap<string, Date> => {
+			if (fails) {
+				throw new Error('The vault is locked.');
+			}
+
+			return new Map([
+				['A', at(10)],
+				['B', at(10)],
+				['C', at(10)],
+			]);
+		};
+		const keys = (fails: boolean) =>
+			makeKeys({
+				describe: (place) => `vault/${place}`,
+				editedAt: async () => edited(fails),
+				keys: { A: {}, B: {}, C: {} },
+				name: 'Vault',
+				places: ['app'],
+				problem: () => null,
+				read: async () =>
+					new Map([
+						['A', 'a'],
+						['B', 'b'],
+						['C', 'c'],
+					]),
+			});
+		const calls: string[] = [];
+		// When the target last got B; a later entry replaces it.
+		const bWritten = [at(11)];
+		const target: EnvTarget = {
+			create: async () => {
+				calls.push('create');
+			},
+			list: async () => [
+				{ id: 'a1', key: 'A', lockedBecause: null, writtenAt: at(9) },
+				{ id: 'b1', key: 'B', lockedBecause: null, writtenAt: bWritten.at(-1) ?? null },
+				{ id: 'c1', key: 'C', lockedBecause: null, writtenAt: at(12) },
+			],
+			name: 'Host',
+			update: async (_context, values) => {
+				calls.push(`update ${values.map(({ variable }) => variable.key).join(' ')}`);
+			},
+		};
+		const run = (fails = false) => ({
+			...repo.context(),
+			loadConfig: async () =>
+				parseConfig(
+					{ environments: { app: { deploy: 'echo ship', keys: keys(fails).app, syncKeysTo: target } } },
+					'acme/app',
+				),
+		});
+		const plan = run();
+		expect(await main(['deploy', 'app', '--dry-run'], plan)).toBe(0);
+		expect(plan.output.at(-1)).toContain(
+			'  1. write its keys from vault/app to Host (only those changed since Host got them)\n',
+		);
+
+		const deploy = run();
+		expect(await main(['deploy', 'app', '--yes'], deploy)).toBe(0);
+		expect(deploy.output).toContain('\nWrite again in Host (changed in Vault since Host got them):\n  A');
+		expect(deploy.output).toContain(
+			'\n2 keys unchanged in Vault since Host got them. `owvy-ship env sync app` writes every key again.',
+		);
+		expect(deploy.output.join('\n')).not.toContain("can't be read back");
+		expect(calls).toStrictEqual(['update A']);
+
+		calls.length = 0;
+		const sync = run();
+		expect(await main(['env', 'sync', 'app', '--yes'], sync)).toBe(0);
+		expect(sync.output).toContain("\nWrite again in Host (its values can't be read back to compare):\n  A\n  B\n  C");
+		expect(calls).toStrictEqual(['update A B C']);
+
+		calls.length = 0;
+		bWritten.push(at(8));
+		const again = run();
+		expect(await main(['deploy', 'app', '--yes'], again)).toBe(0);
+		expect(again.output).toContain('\nWrite again in Host (changed in Vault since Host got them):\n  A\n  B');
+		expect(again.output).toContain(
+			'\n1 key unchanged in Vault since Host got them. `owvy-ship env sync app` writes every key again.',
+		);
+		expect(calls).toStrictEqual(['update A B']);
+
+		const locked = run(true);
+		expect(await main(['deploy', 'app', '--yes'], locked)).toBe(1);
+		expect(locked.errors.at(-1)).toBe('Stopped before anything changed: The vault is locked.');
 	});
 
 	it('says in words what it checks, plans and writes', async () => {
