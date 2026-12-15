@@ -199,12 +199,38 @@ After each deploy of an environment with `notify: true`, ship posts one message 
 
 To set it up once:
 
-1. **Create a Slack app.** Go to [api.slack.com/apps](https://api.slack.com/apps), choose **Create New App**, then **From scratch**. Name it (for example "Release bot") and pick your workspace.
-2. **Give it two permissions.** Open **OAuth & Permissions**, and under **Bot Token Scopes** add `chat:write` (to post) and `files:write` (to attach screenshots).
-3. **Install it.** On the same page, choose **Install to Workspace** and allow it. Copy the **Bot User OAuth Token**, which starts with `xoxb-`.
-4. **Keep the token in 1Password,** for example in an item "Slack release bot" with a field `SLACK_BOT_TOKEN`. Don't put it in your code or `.env` files.
-5. **Invite the bot to the channel.** In Slack, open the channel (say `#release`) and type `/invite @Release bot`.
-6. **Point ship at it** in `ship.config.ts`, and turn it on for the environments that should post:
+1. **Create the Slack app from the manifest.** Go to [api.slack.com/apps](https://api.slack.com/apps), choose **Create New App**, then **From a manifest**, and pick your workspace. Paste the manifest below and choose **Create**. It makes a bot called "Release bot" with only the two permissions ship needs: `chat:write` to post and `files:write` to attach screenshots. Rename it if you like. The same file is in the package, at `node_modules/@owvy/ship/templates/slack-app-manifest.json`.
+
+   ```json
+   {
+     "display_information": {
+       "name": "Release bot",
+       "description": "Posts what each deploy shipped, with screenshots. Sent by @owvy/ship.",
+       "background_color": "#1f2937"
+     },
+     "features": {
+       "bot_user": {
+         "display_name": "Release bot",
+         "always_online": false
+       }
+     },
+     "oauth_config": {
+       "scopes": {
+         "bot": ["chat:write", "files:write"]
+       }
+     },
+     "settings": {
+       "org_deploy_enabled": false,
+       "socket_mode_enabled": false,
+       "token_rotation_enabled": false
+     }
+   }
+   ```
+
+2. **Install it.** Open **OAuth & Permissions**, choose **Install to Workspace** and allow it. Copy the **Bot User OAuth Token**, which starts with `xoxb-`.
+3. **Keep the token in 1Password,** for example in an item "Slack release bot" with a field `SLACK_BOT_TOKEN`. Don't put it in your code or `.env` files.
+4. **Invite the bot to the channel.** In Slack, open the channel (say `#release`) and type `/invite @Release bot`.
+5. **Point ship at it** in `ship.config.ts`, and turn it on for the environments that should post:
 
    ```ts
    export default defineConfig({
@@ -217,7 +243,7 @@ To set it up once:
    });
    ```
 
-7. **Check it** before the next deploy: `npx owvy-ship pending production --preview` shows the exact post. After a deploy, `npx owvy-ship notify production` shows the post for that deploy and asks before sending it again, which is handy when a post failed.
+6. **Check it** before the next deploy: `npx owvy-ship pending production --preview` shows the exact post. After a deploy, `npx owvy-ship notify production` shows the post for that deploy and asks before sending it again, which is handy when a post failed.
 
 The token can also come from an environment variable (`env:SLACK_BOT_TOKEN`, the default) or a command (`cmd:pass show slack/release`).
 
