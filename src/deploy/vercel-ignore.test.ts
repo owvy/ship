@@ -20,6 +20,20 @@ describe('missingVercelIgnores', () => {
 		]);
 	});
 
+	it('counts an entry as kept out when .vercelignore has a folder that holds it', () => {
+		const skills = '/.agents/skills/ship-deploy\n/.claude/skills/ship-deploy/\n';
+		const missing = (vercelignore: string) =>
+			missingVercelIgnores(['vercel deploy'], { gitignore: skills, vercelignore });
+
+		expect(missing('/.agents\n/.claude/skills/\n')).toStrictEqual([]);
+		expect(missing('/.claude\n')).toStrictEqual(['/.agents/skills/ship-deploy']);
+		// A name that only starts the same, a folder further in, and the root itself hold none of them.
+		expect(missing('/.agent\n/.claude/skills/ship\n/.claude/skills/ship-deploy/docs\n/\n')).toStrictEqual([
+			'/.agents/skills/ship-deploy',
+			'/.claude/skills/ship-deploy',
+		]);
+	});
+
 	it('says nothing when no command calls vercel or there is no .gitignore', () => {
 		expect(missingVercelIgnores(['netlify deploy'], { gitignore, vercelignore: null })).toStrictEqual([]);
 		expect(missingVercelIgnores(['vercel deploy'], { gitignore: null, vercelignore: null })).toStrictEqual([]);

@@ -216,7 +216,7 @@ describe('deploy', () => {
 			[
 				'It would stop at once:',
 				'  !! Commit or stash your changes first.',
-				"  !! `vercel deploy` uploads the folder from disk and doesn't read .gitignore. Add these to .vercelignore: /.next-e2e",
+				"  !! `vercel deploy` uploads the folder from disk and doesn't read .gitignore. Add these, or folders that hold them, to .vercelignore: /.next-e2e",
 				'',
 				'Before anything changes:',
 				'  check the Vercel CLI sign-in: vercel whoami',
@@ -235,7 +235,7 @@ describe('deploy', () => {
 		repo.commit('Ignore e2e builds');
 		repo.sh('push', '--quiet', 'origin', 'main');
 		expect(await main(['deploy', 'hosted', '--yes'], run)).toBe(1);
-		expect(run.errors.at(-1)).toContain('Add these to .vercelignore: /.next-e2e');
+		expect(run.errors.at(-1)).toContain('Add these, or folders that hold them, to .vercelignore: /.next-e2e');
 		expect(repo.commands).toStrictEqual([]);
 
 		repo.write('.vercelignore', '/.next-e2e\n');
