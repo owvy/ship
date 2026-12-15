@@ -1,14 +1,8 @@
 import { type Environment, findEnvironment, type ShipConfig } from '../config.js';
-import {
-	deployTagName,
-	deployTagPrefix,
-	formatPendingReport,
-	latestDeployTag,
-	sortCommitsSinceDeploy,
-} from '../deploy-tags.js';
+import { deployTagName, deployTagPrefix, formatPendingReport, latestDeployTag } from '../deploy-tags.js';
 import { readSecret, readShipped, readSinceLastDeploy } from '../io.js';
-import { failureMessage, formatReleasePreview, type ReleasePost, releasePost } from '../release-post.js';
-import { postLine, postRelease, type SlackClient } from '../slack.js';
+import { formatReleasePreview, type ReleasePost, releasePost } from '../release-post.js';
+import { postRelease, type SlackClient } from '../slack.js';
 import { parseArguments, revision } from './arguments.js';
 import { CommandError, type Context, repositoryUrl } from './context.js';
 
@@ -37,12 +31,11 @@ async function warnIfCheckoutDiffers(context: Context, commit: string): Promise<
 }
 
 /**
- * `pending [env] [--preview] [--json]`: what merged since the environment's
- * last deploy, and with `--preview` the post its next deploy would send.
- * `--json` prints it for scripts and agents.
+ * `pending [env] [--preview]`: what merged since the environment's last
+ * deploy, and with `--preview` the post its next deploy would send.
  */
 export async function pending(context: Context, commandArguments: readonly string[]): Promise<void> {
-	const { flags, positional } = parseArguments(commandArguments, { switches: ['--preview', '--json'] });
+	const { flags, positional } = parseArguments(commandArguments, { switches: ['--preview'] });
 	const config = await context.loadConfig();
 	const { key, site } = pickEnvironment(config, positional);
 	const head = `origin/${config.defaultBranch}`;
@@ -58,22 +51,6 @@ export async function pending(context: Context, commandArguments: readonly strin
 			siteName: site.name,
 			siteUrl: site.url,
 		});
-	}
-
-	if (flags.has('--json')) {
-		const features = post?.features.map(({ files, number, text }) => ({
-			files: files.map(({ name }) => name),
-			number,
-			text,
-		}));
-		const report = {
-			site: { key, name: site.name },
-			...since,
-			...sortCommitsSinceDeploy(since.commits),
-			post: post === null ? null : { features, header: post.header.text },
-		};
-		context.print(JSON.stringify(report, null, 2));
-		return;
 	}
 
 	context.print(formatPendingReport(since, site.name));
@@ -144,25 +121,13 @@ export async function lastDeployPost(
 
 /**
  * `notify <env> [--yes]`: posts what the environment's last recorded deploy
- * shipped. Shows the post and asks first, unless `--yes`. With
- * `--failed <reason>`, posts one line saying a deploy failed instead.
+ * shipped, such as after a deploy whose Slack post failed. Shows the post and
+ * asks first, unless `--yes`.
  */
 export async function notify(context: Context, commandArguments: readonly string[]): Promise<void> {
-	const { flags, positional, values } = parseArguments(commandArguments, {
-		switches: ['--yes'],
-		values: ['--failed', '--failed-at', '--commit'],
-	});
+	const { flags, positional } = parseArguments(commandArguments, { switches: ['--yes'] });
 	const config = await context.loadConfig();
 	const { key, site } = pickEnvironment(config, positional);
-	const reason = values.get('--failed');
-	if (reason !== undefined) {
-		await notifyFailure(context, config, { reason, site, values });
-		return;
-	}
-
-	if (values.has('--failed-at') || values.has('--commit')) {
-		throw new CommandError(`--failed-at and --commit go with --failed: owvy-ship notify ${key} --failed <reason>`);
-	}
 
 	if (!site.notify) {
 		throw new CommandError(`${site.name} doesn't post to Slack. Set notify: true for it in ship.config.ts.`);
@@ -177,24 +142,4 @@ export async function notify(context: Context, commandArguments: readonly string
 
 	await postRelease(await slackClient(config), post);
 	context.print(`Posted to ${channelName(config)}.`);
-}
-
-/** `notify <env> --failed <reason> [--failed-at <env>] [--commit <ref>]`: one line saying a deploy failed. */
-async function notifyFailure(
-	context: Context,
-	config: ShipConfig,
-	options: { reason: string; site: Environment; values: ReadonlyMap<string, string> },
-): Promise<void> {
-	const { reason, site, values } = options;
-	const failedAt = values.get('--failed-at');
-	const commit = revision(values.get('--commit') ?? 'HEAD', '--commit');
-	const text = failureMessage({
-		commit: await context.git('rev-parse', '--short', commit),
-		...(failedAt !== undefined && { failedAt: findEnvironment(config, failedAt).name }),
-		reason,
-		repositoryUrl: repositoryUrl(config),
-		siteName: site.name,
-	});
-	await postLine(await slackClient(config), text);
-	context.print(`Told ${channelName(config)} the deploy failed.`);
 }

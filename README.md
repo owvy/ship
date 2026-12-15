@@ -1,36 +1,35 @@
 # @owvy/ship
 
-Release kit for apps: every pull request carries a changelog fragment and, when people can see the change, a screenshot and a short release note. After a merge, `changelog build` writes the fragments into `changelog/HISTORY.md`, deploys are recorded as git tags, and each deploy posts what it shipped to Slack: one message with each new thing's headline, then one reply per thing with its pictures.
+Ship an app the same careful way every time, from one config file.
 
-It is the release process of Karamelo, made configurable.
+- **Deploys you can walk away from.** `owvy-ship deploy production` checks everything that needs you first (sign-ins, keys, your yes), then runs the tests, deploys, tags the commit and checks the live site.
+- **Keys kept in one place.** List your app's keys once. Each environment reads them from 1Password and copies them to Vercel before it deploys. Values are never printed.
+- **Release notes that write themselves.** Each pull request carries a short changelog note and, when people can see the change, a screenshot. After a deploy, Slack gets one post with what shipped.
+
+It is the release process of [Karamelo](https://karamelo.app), made configurable for any app.
+
+## Contents
+
+- [Get started](#get-started)
+- [Deploy](#deploy)
+- [Keys](#keys)
+- [Release notes on pull requests](#release-notes-on-pull-requests)
+- [Post releases to Slack](#post-releases-to-slack)
+- [Agent skills](#agent-skills)
+- [Reference](#reference)
+
+## Get started
+
+You need Node 22.18 or later, which loads `ship.config.ts` without a build step.
 
 ```sh
 npm install --save-dev @owvy/ship
 npx owvy-ship init
 ```
 
-`init` adds `ship.config.ts` and `changelog/` (with `HISTORY.md` and `pending/`). It never overwrites a file.
+`init` adds `ship.config.ts` and a `changelog/` folder. It never overwrites a file.
 
-## Agent skills
-
-The package ships [Agent Skills](https://agentskills.io) that teach coding agents the process, at `skills/<name>/SKILL.md`. The [skills CLI](https://github.com/vercel-labs/skills) links them into `.agents/skills/` and each agent's own folder (such as `.claude/skills/`), so they update with the package:
-
-```bash
-npm install -D skills
-npx skills sync -y
-```
-
-Add `"prepare": "skills sync -y"` to the scripts in `package.json` to relink them after every install. The skills CLI sends anonymous usage data unless `DISABLE_TELEMETRY=1` is set.
-
-| Skill                 | What it does                                                                                                 |
-| --------------------- | ------------------------------------------------------------------------------------------------------------ |
-| `release-notes`       | Every pull request gets a changelog fragment; UI changes get screenshots and a `release.md`.                 |
-| `release-screenshots` | Run the app on demo data, take the shots with `owvy-ship screenshot`, look at them, keep them small.         |
-| `ship-deploy`         | Preview what ships, deploy an environment with `owvy-ship deploy`, post it to Slack, and fix or redo a post. |
-
-Needs Node 22.18 or later, which loads `ship.config.ts` without a build step.
-
-## Configuration
+Then describe where your app deploys. Each environment is keyed by the name you type on the command line:
 
 ```ts
 // ship.config.ts
@@ -38,141 +37,67 @@ import { defineConfig } from '@owvy/ship';
 
 export default defineConfig({
   environments: {
-    demo: {
-      url: 'https://acme.dev',
+    preview: {
+      url: 'https://dev.acme.app',
+      anyBranch: true, // a preview can come from any branch
       deploy: 'vercel deploy',
     },
     production: {
       url: 'https://acme.app',
-      dependsOn: ['demo'],
-      beforeDeploy: ['npm run ci', 'npm run test:mutation'],
-      deploy: [
-        { run: 'npx prisma migrate deploy', env: { DATABASE_URL: 'op://Acme/Live/DATABASE_URL_UNPOOLED' } },
-        'vercel deploy --prod',
-      ],
-      afterDeploy: ['npm run test:smoke'],
+      dependsOn: ['preview'], // deploy preview first, with the same commit
+      beforeDeploy: 'npm test',
+      deploy: 'vercel deploy --prod',
+      afterDeploy: 'npm run test:smoke',
       rollbackHint: 'vercel rollback',
       confirmByTyping: true,
-      notify: true,
     },
   },
-  notify: {
-    slack: { channel: '#release', token: 'op://Acme/Slack release bot/SLACK_BOT_TOKEN' },
-  },
-  screenshots: {
-    baseUrl: 'http://localhost:3000',
-    waitUntilHidden: '.skeleton',
-  },
-  warnWhenChanged: ['prisma/migrations/**', 'vercel.json'],
 });
 ```
 
-The GitHub repository is read from the `origin` remote (or `GITHUB_REPOSITORY` in Actions). A key the package doesn't know is an error that names the closest option, so a typo such as `beforDeploy` can't quietly skip your tests.
-
-**Environments** are where the app deploys, keyed by the name you type: `npx owvy-ship deploy production`.
-
-| Option            | What it does                                                                                                                                    | Default                 |
-| ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------- |
-| `url`             | Where it runs. Messages name it by its host (`acme.app`), and the Slack post links it.                                                          | none (named by its key) |
-| `dependsOn`       | Environments deployed first with the same commit, such as a demo before production.                                                             | none                    |
-| `beforeDeploy`    | Commands that must pass before anything changes, such as the full test suite. They run after the question.                                      | none                    |
-| `deploy`          | The commands that deploy it, in order.                                                                                                          | none (can't `deploy`)   |
-| `disabled`        | Stops deploys for now: `true`, or better the reason, such as `'Neon migration until Friday'`. Environments that `dependsOn` it are stopped too. | `false`                 |
-| `afterDeploy`     | Commands that check the live environment, such as read-only smoke tests. A failure can't undo the deploy.                                       | none                    |
-| `rollbackHint`    | The command shown (never run) when `afterDeploy` fails.                                                                                         | none                    |
-| `confirmByTyping` | Ask the person to type the environment's key instead of answering yes.                                                                          | `false`                 |
-| `anyBranch`       | Deploy from whatever branch is checked out, such as a preview of a pull request. Otherwise `deploy` needs the default branch, matching origin.  | `false`                 |
-| `keys`            | The keys of the place it reads, such as the 1Password item `Live`: `keys: keys.Live` (see Keys).                                                | none                    |
-| `syncKeysTo`      | Where `env sync` copies them, which `deploy` does by itself before the `deploy` commands, such as `vercel({ ... })`.                            | none                    |
-| `notify`          | Post each deploy to the channels in `notify`.                                                                                                   | `false`                 |
-
-Each command is a string, or `{ run, env }` to give that command its own environment variables. An `env` value starting with `op://`, `env:` or `cmd:` is a secret, read before anything changes and never printed. In `deploy` and `afterDeploy`, a value can also be one of the environment's keys, which deploy has already read: `{ run: 'npx drizzle-kit migrate', env: { DATABASE_URL: keys.DATABASE_URL_UNPOOLED } }`. No other command gets the keys' values.
-
-**Everything else:**
-
-| Option                                                           | What it does                                                                                                                                                                                                                               | Default                           |
-| ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------- |
-| `notify.slack.channel`, `notify.slack.token`                     | Where releases are posted, and the bot token (a secret reference).                                                                                                                                                                         | `#release`, `env:SLACK_BOT_TOKEN` |
-| `warnWhenChanged`                                                | Paths (git pathspecs) that deserve a second look before a deploy, such as `['prisma/migrations/**', 'vercel.json']`. `pending` and `deploy` list the files under them that changed since the last deploy. A warning only; it never blocks. | none                              |
-| `screenshots.baseUrl`                                            | Where the app runs locally; page paths are opened from here.                                                                                                                                                                               | `http://localhost:3000`           |
-| `screenshots.waitUntilHidden`                                    | A CSS selector for loading placeholders to wait out.                                                                                                                                                                                       | none                              |
-| `screenshots.browserPath`                                        | A Chromium to use instead of Playwright's own.                                                                                                                                                                                             | none                              |
-| `changelog.directory`, `changelog.maxBullets`                    | The changelog folder, and bullets per fragment.                                                                                                                                                                                            | `changelog`, `5`                  |
-| `media.maxFiles`, `media.maxImageBytes`, `media.maxClipBytes`    | Release media limits per pull request.                                                                                                                                                                                                     | `3`, 1 MB, 5 MB                   |
-| `releaseNote.maxBullets`, `maxBulletLength`, `maxHeadlineLength` | Limits for `release.md`.                                                                                                                                                                                                                   | `3`, `100`, `60`                  |
-| `defaultBranch`                                                  | The branch deploys ship from (GitHub's default branch).                                                                                                                                                                                    | `main`                            |
-
-The Slack token belongs to a Slack app with `chat:write` and `files:write`, invited to the channel. Secrets are references, never values: `env:NAME` reads an environment variable, `op://…` reads 1Password with its CLI (`op`), and `cmd:<command>` uses what a command prints (for any other vault, e.g. `cmd:pass show slack/release`). They are never printed or written.
-
-## Pull requests
-
-- `changelog/pending/<number>.md`: one to five `- ` bullets, plain text.
-- `changelog/media/<number>/`: up to three screenshots (`.png`, `.jpg`, `.webp`, `.gif`, under 1 MB) or clips (`.mp4`, `.mov`, `.gif`, under 5 MB), and an optional `release.md`: a `# Headline` of at most 60 characters and at most three `- ` bullets of at most 100.
+Try it without changing anything:
 
 ```sh
-npx owvy-ship changelog check <number>   # what CI checks
-npx owvy-ship screenshot <number> /settings --size tablet   # save a release screenshot of the local app
-npx owvy-ship screenshot <number> http://admin.localhost:3000/users   # a full URL, for an app with several hosts
+npx owvy-ship deploy production --dry-run
 ```
 
-`screenshot` opens the page with the app's own Playwright (an optional peer dependency), waits until it has loaded, and saves it to `changelog/media/<number>/`. It retakes at normal pixel density when the sharp shot is over the size limit, and refuses a fourth picture. Sizes: `desktop` 1440×900, `tablet` 1180×1024, `phone` 390×844.
+A misspelled option is an error that names the closest one, so a typo such as `beforDeploy` can't quietly skip your tests.
 
-A pull request with media or a `release.md` is a feature in the release post; the rest count as "smaller fixes and updates". A pull request is found from its squash-merge subject, `Title (#123)`.
-
-## CI
-
-Use the reusable workflow in [owvy/.github](https://github.com/owvy/.github): it checks fragments on pull requests and writes them into `HISTORY.md` after merge.
-
-```yaml
-# .github/workflows/changelog.yml
-name: Changelog
-on:
-  pull_request:
-  push: { branches: [main], paths: [changelog/pending/**] }
-  workflow_dispatch:
-permissions: { contents: write, pull-requests: read }
-jobs:
-  changelog:
-    uses: owvy/.github/.github/workflows/changelog.yml@main
-```
-
-## Deploys
+## Deploy
 
 ```sh
 npx owvy-ship deploy <env>             # check, deploy, record, verify and post
-npx owvy-ship deploy <env> --dry-run   # print what it would do, and do none of it
-npx owvy-ship deploy <env> --skip-before-deploy   # an emergency fix: no beforeDeploy (the question says so)
+npx owvy-ship deploy <env> --dry-run   # show what it would do, and do none of it
+npx owvy-ship pending <env> --preview  # what merged since the last deploy, and the Slack post it would send
 ```
 
-`deploy` refuses unless the checkout is a clean default branch that matches origin, then shows what ships (with any `warnWhenChanged` files that changed) and:
+A deploy goes like this:
 
-1. makes the automatic checks: when a command calls `vercel`, that `.vercelignore` keeps out every root entry of `.gitignore` (`vercel deploy` uploads the folder from disk) and that `vercel whoami` passes; when one calls `op`, that 1Password is unlocked; and for each environment with `keys`, that every required key has a value (`env check`) and, with `syncKeysTo`, what the sync will change. Then it reads every secret the commands need. A check of your own goes first in `beforeDeploy`. Any failure stops it in seconds, not after the tests;
-2. asks (`--yes` answers it; with `confirmByTyping` the key must be typed, or passed as `--confirm <env>`);
-3. runs `beforeDeploy` of the environment and of its `dependsOn`, and stops if one fails or the checkout changed while they ran;
-4. deploys each `dependsOn` environment, then this one: its keys to `syncKeysTo` (as read in step 1), each `deploy` command in order, then a `deploy/<env>/<time>` tag;
-5. runs `afterDeploy`; a failure can't undo the deploy, so it says so loudly with `rollbackHint`;
-6. posts the release to Slack when `notify` is on, or one line saying what failed.
+1. **It checks your checkout.** There must be no uncommitted changes, and you must be on an up-to-date default branch unless the environment has `anyBranch`. It shows what merged since the last deploy, and warns about files you asked it to watch (`warnWhenChanged`), such as migrations.
+2. **It checks everything that needs you.** If a command calls `vercel`, it checks `vercel whoami`, and that `.vercelignore` covers your `.gitignore` (`vercel deploy` uploads the folder from disk). It checks that every required key has a value and shows what the key sync will change. It reads every secret the commands need.
+3. **It asks.** Answer yes, or type the environment's name when it has `confirmByTyping`.
+4. **It runs `beforeDeploy`,** such as your test suite, for this environment and the ones it depends on.
+5. **It deploys.** First each `dependsOn` environment, then this one. For each: copy its keys to the host, run the `deploy` commands in order, and tag the commit `deploy/<env>/<time>`.
+6. **It checks the live site** with `afterDeploy`. A failure there can't undo the deploy, so it says so loudly and shows your `rollbackHint`.
+7. **It posts to Slack** when the environment has `notify: true`.
 
-Everything that needs you (sign-ins, 1Password, the question) happens in the first seconds, so you can walk away during the long checks. Nothing changes before step 4. Anything specific to one app (wiping a demo database, pushing a deploy branch) stays a command of its own in `deploy`. Slack problems only warn: they never fail a deploy.
+Steps 1 to 3 take seconds, so after you answer you can walk away while the tests run. Nothing changes before step 5. Slack problems only warn; they never fail a deploy.
 
-`--dry-run` prints what ships and each of these steps with its commands, the secrets they read and where from, and what would stop the deploy at once (an unclean checkout, a missing `.vercelignore` entry). It runs no command, reads no secret and deploys nothing, so it works without a sign-in.
+Ctrl-C stops the running command, and ship tells you where the deploy stopped. A deploy that had started also says it may be half done.
 
-Ctrl-C during a command stops that command; ship waits for it to end and says where the deploy stopped (`vercel deploy --prod` was stopped with Ctrl-C), and a deploy that had started also says it may be half done. A CI job that is cancelled gets the same report.
-
-The steps are also commands of their own, for a deploy script that does more:
+**First time on an existing app:** tag what is live now, so `pending` and the next deploy have a starting point:
 
 ```sh
-npx owvy-ship pending [env] [--preview] [--json]  # what merged since the last deploy; --preview adds the post the next one sends
-npx owvy-ship record <env>                        # after a deploy: tag HEAD as deploy/<env>/<UTC time> and push the tag
-npx owvy-ship notify <env> --yes                  # post what that deploy shipped to Slack
-npx owvy-ship notify <env> --failed "Migrations failed" [--failed-at demo]
+npx owvy-ship record production <commit that is live>
 ```
 
-`notify` reads the pictures and release notes from the current checkout, so run it from the commit you deployed. Without `--yes` it shows the post and asks first. Slack failures exit with 1; a deploy script that must not fail on them can ignore that.
+**An emergency fix** can skip `beforeDeploy` with `--skip-before-deploy`. The question says so, so nobody skips the tests by accident.
+
+**Something specific to one app,** such as wiping a demo database or pushing a deploy branch, is just another command in `deploy`.
 
 ## Keys
 
-List the keys the app uses once, where they are kept, and let each environment pick the place it reads (a 1Password item) and, if it has a host, where `env sync` copies them (`syncKeysTo`):
+List the keys your app uses once, say where they are kept, and let each environment pick its own set:
 
 ```ts
 // ship.config.ts
@@ -183,13 +108,12 @@ const keys = onePasswordKeys({
   vault: 'Acme',
   items: ['Preview', 'Live'],
   keys: {
-    APP_SECRET_KEY: { note: 'Never change it: stored tokens are encrypted with it.' },
     DATABASE_URL: { note: 'Neon, pooled' },
-    DATABASE_URL_UNPOOLED: { copy: false }, // only the migration command reads it
-    STRIPE_SECRET_KEY: { required: ['Live'] }, // missing in Preview is fine
-    NEXT_PUBLIC_POSTHOG_TOKEN: { required: false },
+    DATABASE_URL_UNPOOLED: { copy: false }, // only the migration reads it; never sent to Vercel
+    STRIPE_SECRET_KEY: { required: ['Live'] }, // fine to be missing in Preview
+    NEXT_PUBLIC_POSTHOG_KEY: { required: false },
   },
-  // One value for every environment, from one item.
+  // The same value for every environment, kept once.
   shared: { item: 'Global', keys: { RESEND_API_KEY: {} } },
 });
 
@@ -211,31 +135,168 @@ export default defineConfig({
 });
 ```
 
-`DATABASE_URL` is the `DATABASE_URL` field of `Preview` for preview and of `Live` for production; `RESEND_API_KEY` comes from `Global` for both. In a step, `keys.DATABASE_URL_UNPOOLED` is read from the item the step's environment picks. Only the listed keys are read, checked and copied; anything else in an item is left alone. Item and key names are typed, so `keys.Prevew` or `keys.DATABASE_URL_UNPOOLD` is an error in the editor. A key listed both in `keys` and `shared.keys`, or an item named like a key, is a config error.
-
-| Key option | What it does                                                                                                                                 | Default |
-| ---------- | -------------------------------------------------------------------------------------------------------------------------------------------- | ------- |
-| `required` | `true`: every item needs a value. `false`: none does. A list of items, such as `['Live']`: only those do.                                    | `true`  |
-| `copy`     | `false` keeps it out of `syncKeysTo`, for a key only deploy commands read, such as a migration URL. `env check` and `env pull` still see it. | `true`  |
-| `note`     | Why it exists or how to handle it; Vercel keeps it as the variable's comment.                                                                | none    |
+Here preview reads `DATABASE_URL` from the 1Password item `Preview` and production reads it from `Live`. Both read `RESEND_API_KEY` from `Global`. Only the listed keys are read and copied, and anything else in an item is left alone. Item and key names are typed, so `keys.Prevew` is an error in your editor.
 
 ```sh
-npx owvy-ship env check production   # fails when a required key has no value (deploy runs it by itself)
-npx owvy-ship env sync production    # shows what it would create or update, asks, writes (deploy does it by itself)
-npx owvy-ship env pull preview       # writes .env.local (it must be git-ignored); --file, --force
+npx owvy-ship env check production   # which keys have no value (required and optional listed apart)
+npx owvy-ship env sync production    # show what would change in Vercel, ask, then write it
+npx owvy-ship env pull preview       # write .env.local for local work (it must be git-ignored)
 ```
 
-The keys list is the truth: `sync` only creates and updates, never deletes. It lists what the host holds that isn't a key, and leaves alone what it can't change safely (on Vercel: a variable shared by several environments, or tied to a Git branch). Values are never printed.
+`deploy` runs `check` and `sync` by itself. Sync only creates and updates; it never deletes. It lists what Vercel holds that isn't in your list, so you can clean up by hand.
 
-### Built-in plugins
+**1Password sign-in:** sign in to the `op` CLI (or unlock the 1Password app with CLI integration on), or set `OP_SERVICE_ACCOUNT_TOKEN`. If you have several 1Password accounts, add `account: 'my'` to `onePasswordKeys`, or set `OP_ACCOUNT`.
 
-| Plugin                                                       | What it does                                                                                                                                                                                                                                                                                                                                                                                                                              |
-| ------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `onePasswordKeys({ vault, items, keys, shared?, account? })` | Reads the item an environment picks (`keys.Live`) with the `op` CLI (signed in, or `OP_SERVICE_ACCOUNT_TOKEN`; `account: 'my'` when op knows several accounts), and `shared.item` for `shared.keys`: a key is the field with its name. Never writes to 1Password.                                                                                                                                                                         |
-| `envFileKeys({ files, keys, shared? })`                      | Reads named sets of `.env` files, such as `files: { local: ['.env', '.env.local'] }` (an environment picks `keys.local`), and `shared: { files: ['.env'], keys }`; a later file wins.                                                                                                                                                                                                                                                     |
-| `vercel({ environment, readable?, ignore?, token? })`        | Writes to one Vercel environment of the project `vercel link` saved (or `VERCEL_PROJECT_ID`), as you are signed in with `vercel login` (or `VERCEL_TOKEN`, or `token: 'op://…'`). Keys are stored as sensitive (nobody can read them back; 1Password still has them), except `NEXT_PUBLIC_*`, which the browser gets anyway; `readable` changes that list. In Vercel's development environment every key is readable, as Vercel requires. |
+**Vercel:** keys are stored as sensitive, so nobody can read them back from Vercel (1Password still has them). `NEXT_PUBLIC_*` keys stay readable, because the browser gets them anyway.
 
-Another vault or host needs nothing from this package. `groupedKeys` builds the same shape from where each place is and how to read one, and a host is a plain `EnvTarget` object:
+## Release notes on pull requests
+
+Each pull request adds a short note to `changelog/pending/<number>.md`:
+
+```md
+- Added a calendar view to bookings.
+- Fixed the time zone shown in reminder emails.
+```
+
+When people can see the change, it also adds up to three screenshots or short clips in `changelog/media/<number>/`, and optionally a `release.md` with a headline and up to three bullets:
+
+```md
+# Bookings have a calendar view
+
+- See the whole week at a glance
+- Drag a booking to move it
+```
+
+Take screenshots of your app running locally, on demo data:
+
+```sh
+npx owvy-ship screenshot <number> /bookings --size desktop   # or tablet, phone
+```
+
+It waits for the page to load and keeps the file under the size limit. It needs Playwright, which your app probably has already.
+
+In CI, the shared workflow in [owvy/.github](https://github.com/owvy/.github) checks the note on each pull request and, after a merge, moves it into `changelog/HISTORY.md`:
+
+```yaml
+# .github/workflows/changelog.yml
+name: Changelog
+on:
+  pull_request:
+  push: { branches: [main], paths: [changelog/pending/**] }
+  workflow_dispatch:
+permissions: { contents: write, pull-requests: read }
+jobs:
+  changelog:
+    uses: owvy/.github/.github/workflows/changelog.yml@main
+```
+
+The same check runs locally with `npx owvy-ship changelog check <number>`.
+
+## Post releases to Slack
+
+After each deploy of an environment with `notify: true`, ship posts one message listing what shipped. Each pull request with screenshots or a `release.md` gets its own reply in the thread, with its pictures. The rest are counted as smaller fixes.
+
+To set it up once:
+
+1. **Create a Slack app.** Go to [api.slack.com/apps](https://api.slack.com/apps), choose **Create New App**, then **From scratch**. Name it (for example "Release bot") and pick your workspace.
+2. **Give it two permissions.** Open **OAuth & Permissions**, and under **Bot Token Scopes** add `chat:write` (to post) and `files:write` (to attach screenshots).
+3. **Install it.** On the same page, choose **Install to Workspace** and allow it. Copy the **Bot User OAuth Token**, which starts with `xoxb-`.
+4. **Keep the token in 1Password,** for example in an item "Slack release bot" with a field `SLACK_BOT_TOKEN`. Don't put it in your code or `.env` files.
+5. **Invite the bot to the channel.** In Slack, open the channel (say `#release`) and type `/invite @Release bot`.
+6. **Point ship at it** in `ship.config.ts`, and turn it on for the environments that should post:
+
+   ```ts
+   export default defineConfig({
+     notify: {
+       slack: { channel: '#release', token: 'op://Acme/Slack release bot/SLACK_BOT_TOKEN' },
+     },
+     environments: {
+       production: { notify: true /* ... */ },
+     },
+   });
+   ```
+
+7. **Check it** before the next deploy: `npx owvy-ship pending production --preview` shows the exact post. After a deploy, `npx owvy-ship notify production` shows the post for that deploy and asks before sending it again, which is handy when a post failed.
+
+The token can also come from an environment variable (`env:SLACK_BOT_TOKEN`, the default) or a command (`cmd:pass show slack/release`).
+
+## Agent skills
+
+The package includes [Agent Skills](https://agentskills.io) that teach coding agents (Claude Code, Cursor and others) this process:
+
+| Skill                 | What it does                                                                        |
+| --------------------- | ----------------------------------------------------------------------------------- |
+| `release-notes`       | Adds the changelog note to every pull request, and screenshots for visible changes. |
+| `release-screenshots` | Runs the app on demo data, takes the screenshots, looks at them, keeps them small.  |
+| `ship-deploy`         | Shows what will ship, deploys with `owvy-ship deploy`, and fixes or redoes a post.  |
+
+Link them into your repository with the [skills CLI](https://github.com/vercel-labs/skills), so they update with the package:
+
+```sh
+npm install -D skills
+npx skills sync -y
+```
+
+Add `"prepare": "skills sync -y"` to your `package.json` scripts to relink them after every install. The skills CLI sends anonymous usage data unless `DISABLE_TELEMETRY=1` is set.
+
+## Reference
+
+### Environment options
+
+| Option            | What it does                                                                                                                          | Default                 |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------- | ----------------------- |
+| `url`             | Where it runs. Messages name it by its host (`acme.app`), and the Slack post links it.                                                | none (named by its key) |
+| `deploy`          | The commands that deploy it, in order.                                                                                                | none (can't deploy)     |
+| `dependsOn`       | Environments deployed first with the same commit, such as preview before production.                                                  | none                    |
+| `beforeDeploy`    | Commands that must pass before anything changes, such as the test suite. They run after the question.                                 | none                    |
+| `afterDeploy`     | Commands that check the live site, such as read-only smoke tests.                                                                     | none                    |
+| `rollbackHint`    | The command shown (never run) when `afterDeploy` fails.                                                                               | none                    |
+| `confirmByTyping` | Type the environment's name instead of answering yes.                                                                                 | `false`                 |
+| `anyBranch`       | Deploy from whatever branch is checked out, such as a preview. Without it, deploy needs the default branch, up to date with origin.   | `false`                 |
+| `disabled`        | Stop deploys for now: `true`, or better the reason, such as `'Neon migration until Friday'`. Environments that depend on it stop too. | `false`                 |
+| `keys`            | The keys it reads, such as `keys.Live` (see [Keys](#keys)).                                                                           | none                    |
+| `syncKeysTo`      | Where its keys are copied before each deploy, such as `vercel({ environment: 'production' })`.                                        | none                    |
+| `notify`          | Post each deploy to Slack.                                                                                                            | `false`                 |
+
+A command is a string, or `{ run, env }` to give it its own environment variables. An `env` value can be a secret reference, read before anything changes and never printed: `op://vault/item/field` (1Password), `env:NAME` (an environment variable) or `cmd:<command>` (what a command prints). In `deploy` and `afterDeploy`, it can also be one of the environment's keys, such as `keys.DATABASE_URL_UNPOOLED`. No other command gets the keys' values.
+
+In GitHub Actions, every secret and key ship reads is masked, so a command that prints one by mistake shows `***` in the log.
+
+### Other options
+
+| Option                                                           | What it does                                                                                                                                   | Default                           |
+| ---------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------- |
+| `notify.slack.channel`, `notify.slack.token`                     | Where releases are posted, and the bot token as a secret reference.                                                                            | `#release`, `env:SLACK_BOT_TOKEN` |
+| `warnWhenChanged`                                                | Paths (git pathspecs) worth a second look before a deploy, such as `['prisma/migrations/**', 'vercel.json']`. A warning only; it never blocks. | none                              |
+| `defaultBranch`                                                  | The branch deploys come from.                                                                                                                  | `main`                            |
+| `screenshots.baseUrl`                                            | Where the app runs locally; page paths are opened from here. A full URL works too, for apps with several hosts.                                | `http://localhost:3000`           |
+| `screenshots.waitUntilHidden`                                    | A CSS selector for loading placeholders to wait out.                                                                                           | none                              |
+| `screenshots.browserPath`                                        | A Chromium to use instead of Playwright's own.                                                                                                 | none                              |
+| `changelog.directory`, `changelog.maxBullets`                    | The changelog folder, and bullets per note.                                                                                                    | `changelog`, `5`                  |
+| `media.maxFiles`, `media.maxImageBytes`, `media.maxClipBytes`    | Release media limits per pull request.                                                                                                         | `3`, 1 MB, 5 MB                   |
+| `releaseNote.maxBullets`, `maxBulletLength`, `maxHeadlineLength` | Limits for `release.md`.                                                                                                                       | `3`, `100`, `60`                  |
+
+The GitHub repository is read from the `origin` remote, or `GITHUB_REPOSITORY` in Actions. Screenshot sizes: `desktop` 1440×900, `tablet` 1180×1024, `phone` 390×844. A pull request is found from its squash-merge subject, `Title (#123)`.
+
+### Key options
+
+| Option     | What it does                                                                                                        | Default |
+| ---------- | ------------------------------------------------------------------------------------------------------------------- | ------- |
+| `required` | `true`: every item needs a value. `false`: none does. A list of items, such as `['Live']`: only those do.           | `true`  |
+| `copy`     | `false` keeps it out of `syncKeysTo`, for a key only deploy commands read. `env check` and `env pull` still see it. | `true`  |
+| `note`     | What it is for. `env check` shows it, and Vercel keeps it as the variable's comment.                                | none    |
+
+### Plugins
+
+| Plugin                                                       | What it does                                                                                                                                                                                                                             |
+| ------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `onePasswordKeys({ vault, items, keys, shared?, account? })` | Reads the item an environment picks with the `op` CLI. A key is the field with its name. Never writes to 1Password.                                                                                                                      |
+| `envFileKeys({ files, keys, shared? })`                      | Reads named sets of `.env` files, such as `files: { local: ['.env', '.env.local'] }`. A later file wins.                                                                                                                                 |
+| `vercel({ environment, readable?, ignore?, token? })`        | Writes to one environment of the Vercel project `vercel link` saved (or `VERCEL_PROJECT_ID`), signed in with `vercel login`, `VERCEL_TOKEN` or `token: 'op://…'`. `readable` changes which keys stay readable (default `NEXT_PUBLIC_*`). |
+
+### Your own vault or host
+
+Another password manager or host needs nothing from this package beyond its types. `groupedKeys` builds the same shape as `onePasswordKeys` from where each place is and how to read it, and a host is a plain `EnvTarget` object:
 
 ```ts
 import { groupedKeys, type KeyOptions } from '@owvy/ship';
@@ -265,9 +326,23 @@ const dopplerKeys = <const Config extends string, Key extends string>(options: {
   });
 ```
 
-`makeKeys` takes a bare `KeySource` (`name`, `keys`, `places`, `describe`, `problem`, `read`) for anything that doesn't fit that shape.
+`makeKeys` takes a bare `KeySource` for anything that doesn't fit that shape.
 
-Everything is also exported for scripts: `releasePost`, `postRelease`, `readSinceLastDeploy`, `buildHistory` and the rest (see `dist/index.d.ts`).
+### All commands
+
+```text
+owvy-ship init                                    add ship.config.ts and changelog/
+owvy-ship deploy <env> [--yes | --confirm <env>]  check, deploy, record, verify and post
+owvy-ship deploy <env> --dry-run                  show what deploy would do
+owvy-ship deploy <env> --skip-before-deploy       an emergency fix, without beforeDeploy
+owvy-ship pending [env] [--preview]               what merged since the last deploy
+owvy-ship record <env> [commit]                   tag a deploy made some other way
+owvy-ship notify <env> [--yes]                    post what the last deploy shipped to Slack
+owvy-ship env check|sync|pull <env>               check keys, copy them to the host, or write .env.local
+owvy-ship screenshot <pr> <path-or-url>           save a release screenshot of the local app
+owvy-ship changelog check <pr>                    check a pull request's note and media (CI)
+owvy-ship changelog build                         move merged notes into HISTORY.md (CI)
+```
 
 ## License
 

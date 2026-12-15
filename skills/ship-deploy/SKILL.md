@@ -11,7 +11,7 @@ Environments (such as `demo` and `production`), their deploy commands and the Sl
 
 ```bash
 npx owvy-ship pending <env>            # pull requests merged since the last deploy, and changed warnWhenChanged files (e.g. migrations)
-npx owvy-ship pending <env> --preview  # also the Slack post the deploy will send (--json for a machine-readable copy)
+npx owvy-ship pending <env> --preview  # also the Slack post the deploy will send
 ```
 
 Show the person that list (and the post) before deploying, and point out anything risky: changed `warnWhenChanged` files such as migrations, a pull request without its screenshots, commits pushed without a pull request. Fix missing media in a follow-up pull request before the deploy if they want it in the post.
@@ -51,7 +51,6 @@ When an environment in `ship.config.ts` has `keys`, `npx owvy-ship env check <en
 ```bash
 npx owvy-ship record <env>                   # tag a deploy made some other way
 npx owvy-ship notify <env>                   # post the last recorded deploy again (asks first; --yes)
-npx owvy-ship notify <env> --failed "Migrations failed"
 ```
 
 `notify` reads pictures and release notes from the checkout, so run it at the deployed commit. Delete a wrong post in Slack by hand before reposting. Posting is outward-facing: confirm with the person before every `notify`.
