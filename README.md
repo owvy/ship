@@ -16,6 +16,7 @@ It is the release process of [Karamelo](https://karamelo.app), made configurable
 - [Release notes on pull requests](#release-notes-on-pull-requests)
 - [Post releases to Slack](#post-releases-to-slack)
 - [Agent skills](#agent-skills)
+- [Recommended extras](#recommended-extras)
 - [Reference](#reference)
 
 ## Get started
@@ -238,6 +239,16 @@ npx skills sync -y
 ```
 
 Add `"prepare": "skills sync -y"` to your `package.json` scripts to relink them after every install. The skills CLI sends anonymous usage data unless `DISABLE_TELEMETRY=1` is set.
+
+## Recommended extras
+
+Not part of ship, and all optional. These are what we use with it; pick what fits your app.
+
+- **Mutation testing before production.** [Stryker](https://stryker-mutator.io) changes your code on purpose and checks that a test fails each time, so you learn which tests would never catch a bug. It is slow, so run it only where it counts: on your most important code, in production's `beforeDeploy` (`beforeDeploy: ['npm test', 'npm run test:mutation']`).
+- **Smoke tests after deploy.** A few read-only checks against the live site, such as "the home page loads" and "sign-in answers", in `afterDeploy`. They catch a broken deploy in a minute, and ship shows your `rollbackHint` when one fails.
+- **Watch the risky files.** `warnWhenChanged: ['prisma/migrations/**', 'vercel.json']` lists those files before every deploy, so a migration never ships unnoticed.
+- **Coding skills for your agents.** [pstack](https://github.com/cursor/plugins/tree/main/pstack) is a set of agent skills for careful work, such as `tdd`, `principle-prove-it-works` and `create-verification-skill` (which writes a skill that drives your app like a user does). Install it in Cursor with `/add-plugin pstack`, or in Claude Code with `/plugin marketplace add cursor/plugins` and then `/plugin install pstack@cursor-plugins`.
+- **A ready Slack channel.** Set up [Slack posts](#post-releases-to-slack) before the first real deploy, so the team sees each release from day one.
 
 ## Reference
 
