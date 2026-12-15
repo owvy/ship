@@ -227,7 +227,13 @@ export async function prepareForDeploy(
 	// When each key last changed in the source, so deploy doesn't write the ones the target already has.
 	const { editedAt } = env.keys.source;
 	const edited =
-		editedAt === undefined ? undefined : await beforeAnythingChanges(editedAt(context.plugins, env.keys.place));
+		editedAt === undefined
+			? undefined
+			: await beforeAnythingChanges(
+					context.waitFor(`Reading when ${describe(env)} changed`, async () =>
+						editedAt(context.plugins, env.keys.place),
+					),
+				);
 	return {
 		...prepared,
 		sync: { key, plan: await beforeAnythingChanges(planWrites(context, env, target, read, edited)), target },

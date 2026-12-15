@@ -367,6 +367,12 @@ describe('env check, sync and pull', () => {
 		);
 		expect(deploy.output.join('\n')).not.toContain("can't be read back");
 		expect(calls).toStrictEqual(['update A']);
+		expect(deploy.waits).toStrictEqual([
+			'Reading vault/app',
+			'Reading when vault/app changed',
+			'Reading what Host holds',
+			'Writing 1 to Host',
+		]);
 
 		calls.length = 0;
 		const sync = run();
