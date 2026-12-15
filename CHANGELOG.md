@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.5.0](https://github.com/owvy/ship/compare/ship-v0.4.1...ship-v0.5.0) (2026-12-15)
+
+
+### Features
+
+* deploy writes only the keys changed since Vercel got them ([#22](https://github.com/owvy/ship/issues/22)) ([7aee230](https://github.com/owvy/ship/commit/7aee23026d832d1b2fb0a4921b59beadd9322440))
+* owvy-ship without a command shows a menu in a terminal ([#23](https://github.com/owvy/ship/issues/23)) ([b235979](https://github.com/owvy/ship/commit/b23597935862d44b7efd1527aaac9cbf0efdde6d))
+
+
+### Bug Fixes
+
+* a folder in .vercelignore covers what .gitignore lists inside it ([#24](https://github.com/owvy/ship/issues/24)) ([d71cfd1](https://github.com/owvy/ship/commit/d71cfd16b9ffb4a36190f2cd306cf89834a66aa6))
+
 ## [0.4.1](https://github.com/owvy/ship/compare/ship-v0.4.0...ship-v0.4.1) (2026-12-15)
 
 
