@@ -17,6 +17,7 @@ describe('deploy', () => {
 		const run = repo.context({ env, fetch: slack });
 		expect(await main(['deploy', 'app', '--yes'], run)).toBe(0);
 		expect(run.output).toContain('Posted the release to #release.');
+		expect(run.waits).toStrictEqual(['Posting to #release']);
 		expect(texts).toHaveLength(1);
 
 		expect(await main(['deploy', 'loud', '--yes'], run)).toBe(1);

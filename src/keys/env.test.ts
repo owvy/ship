@@ -78,8 +78,15 @@ describe('env check, sync and pull', () => {
 		written.length = 0;
 		expect(await main(['env', 'sync', 'app'], optional)).toBe(1);
 		expect(written).toStrictEqual([]);
+		optional.waits.length = 0;
 		expect(await main(['env', 'sync', 'app', '--yes'], optional)).toBe(0);
 		expect(written).toStrictEqual(['create A', 'update B b1']);
+		expect(optional.waits).toStrictEqual([
+			'Reading vault/app',
+			'Reading what Host holds',
+			'Creating 1 in Host',
+			'Writing 1 to Host',
+		]);
 		expect(optional.output.join('\n')).toContain('In Host but not among the keys (never deleted):\n  OLD');
 		expect(optional.output.join('\n')).not.toContain('b value');
 		expect(optional.output.join('\n')).not.toContain('UNLISTED');
@@ -360,6 +367,12 @@ describe('env check, sync and pull', () => {
 		);
 		expect(deploy.output.join('\n')).not.toContain("can't be read back");
 		expect(calls).toStrictEqual(['update A']);
+		expect(deploy.waits).toStrictEqual([
+			'Reading vault/app',
+			'Reading when vault/app changed',
+			'Reading what Host holds',
+			'Writing 1 to Host',
+		]);
 
 		calls.length = 0;
 		const sync = run();

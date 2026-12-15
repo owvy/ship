@@ -51,7 +51,7 @@ try {
 	writeFileSync(path.join(app, '.gitignore'), 'node_modules\n');
 	run('npm', ['install', '--no-audit', '--no-fund', '--ignore-scripts', path.join(work, String(tarball))]);
 	const installed = readdirSync(path.join(app, 'node_modules')).filter((name) => !name.startsWith('.'));
-	check(installed.join(' ') === '@owvy', 'installing ship adds no other packages (zod is bundled)');
+	check(installed.join(' ') === '@owvy', 'installing ship adds no other packages (zod and @clack/prompts are bundled)');
 	const shipped = readdirSync(path.join(app, 'node_modules/@owvy/ship/dist'));
 	check(
 		shipped.every((name) => !name.endsWith('.map')),

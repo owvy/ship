@@ -16,7 +16,7 @@ import { createGit } from '../lib/git.js';
 import { type Env, readSecret } from '../lib/secrets.js';
 
 /** A Context that keeps what it printed. */
-type TestRun = Context & { readonly errors: string[]; readonly output: string[] };
+type TestRun = Context & { readonly errors: string[]; readonly output: string[]; readonly waits: string[] };
 
 /** What a test may change about its run. */
 interface RunOptions {
@@ -85,11 +85,13 @@ export function useTestRepo(): TestRepo {
 	const context = (options: RunOptions = {}): TestRun => {
 		const output: string[] = [];
 		const errors: string[] = [];
+		const waits: string[] = [];
 		const root = state.root;
 		const env = { GITHUB_REPOSITORY: 'acme/app', ...options.env };
 		const git = createGit(root);
 		return {
 			ask: async () => null,
+			choose: async () => null,
 			confirm: async () => false,
 			error: (text) => {
 				errors.push(text);
@@ -121,6 +123,11 @@ export function useTestRepo(): TestRepo {
 
 				return command.includes('fail') || signedOut.has(command) ? 3 : 0;
 			},
+			waitFor: async (label, work) => {
+				waits.push(label);
+				return work();
+			},
+			waits,
 		};
 	};
 

@@ -6,12 +6,25 @@ import type { PluginContext } from '../keys/plugin.js';
 import { loadConfig, type ShipConfig } from '../config/config.js';
 import { createGit, type Git } from '../lib/git.js';
 import { type Env, maskCommands, readSecret } from '../lib/secrets.js';
-import { askInTerminal, confirmInTerminal, runInTerminal } from './terminal.js';
+import { askInTerminal, chooseInTerminal, confirmInTerminal, runInTerminal, waitInTerminal } from './terminal.js';
+
+/** One answer to pick in `Context.choose`: what it shows, and what it gives back. */
+export interface Choice<Value extends string> {
+	/** A few grey words beside it. */
+	readonly hint?: string;
+	readonly label: string;
+	readonly value: Value;
+}
 
 /** Everything a command touches outside itself; tests pass their own. */
 export interface Context {
 	/** Asks for a typed answer; null when there is no terminal to ask in. */
 	readonly ask: (question: string) => Promise<string | null>;
+	/**
+	 * Asks to pick one of `choices` with the arrow keys; null when there is no
+	 * terminal to ask in. Stops the command when the person presses Ctrl-C or Esc.
+	 */
+	readonly choose: <Value extends string>(question: string, choices: readonly Choice<Value>[]) => Promise<Value | null>;
 	/** Asks a yes/no question; false when there is no terminal to ask in. */
 	readonly confirm: (question: string) => Promise<boolean>;
 	readonly error: (text: string) => void;
@@ -31,6 +44,8 @@ export interface Context {
 	 * to its environment; resolves to its exit code.
 	 */
 	readonly runCommand: (command: string, env?: Readonly<Record<string, string>>) => Promise<number>;
+	/** Runs `work` while a spinner shows `label` in a terminal; elsewhere (CI) it only runs it. */
+	readonly waitFor: <Result>(label: string, work: () => Promise<Result>) => Promise<Result>;
 }
 
 const run = promisify(execFile);
@@ -47,6 +62,7 @@ export function processContext(rootDirectory: string, packageRoot: string, env: 
 
 	return {
 		ask: askInTerminal,
+		choose: chooseInTerminal,
 		confirm: confirmInTerminal,
 		error: (text) => process.stderr.write(`${text}\n`),
 		git,
@@ -71,5 +87,6 @@ export function processContext(rootDirectory: string, packageRoot: string, env: 
 		rootDirectory,
 		runCommand: async (command, extra = {}) =>
 			runInTerminal(command, { cwd: rootDirectory, env: { ...env, ...extra } }),
+		waitFor: waitInTerminal,
 	};
 }

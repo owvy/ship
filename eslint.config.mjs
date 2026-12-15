@@ -19,8 +19,11 @@ export default [
 			'functional/immutable-data': ['error', { ignoreClasses: true, ignoreImmediateMutation: true }],
 			'functional/no-let': 'error',
 			'functional/no-this-expressions': 'error',
-			// tsup bundles zod into dist (noExternal), so it is a devDependency; nothing else may be.
-			'import-x/no-extraneous-dependencies': ['error', { devDependencies: false, whitelist: ['zod'] }],
+			// tsup bundles zod and @clack/prompts into dist (noExternal), so they are devDependencies; nothing else may be.
+			'import-x/no-extraneous-dependencies': [
+				'error',
+				{ devDependencies: false, whitelist: ['zod', '@clack/prompts'] },
+			],
 		},
 	},
 ];
