@@ -247,7 +247,30 @@ export async function fetchPull(
  * `env:NAME` from the environment, or `cmd:<command>`, what a shell command
  * prints (any secret manager's CLI). Never printed or written.
  */
+/**
+ * In GitHub Actions, tells the runner to hide `value` in every later log line
+ * (`::add-mask::`), so a command that prints a secret by mistake shows `***`.
+ * Elsewhere, output goes to your own terminal and nothing is done.
+ */
+export function maskSecret(value: string): void {
+	if (process.env['GITHUB_ACTIONS'] !== 'true') {
+		return;
+	}
+
+	for (const line of value.split(/\r?\n/u)) {
+		if (line.trim() !== '') {
+			process.stdout.write(`::add-mask::${line}\n`);
+		}
+	}
+}
+
 export async function readSecret(reference: string): Promise<string> {
+	const value = await readSecretValue(reference);
+	maskSecret(value);
+	return value;
+}
+
+async function readSecretValue(reference: string): Promise<string> {
 	if (reference.startsWith('env:')) {
 		const name = reference.slice(4);
 		const value = process.env[name];

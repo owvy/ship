@@ -7,6 +7,7 @@ import type { EnvTarget, EnvValue, EnvVariable } from '../env/plugin.js';
 import { type EnvironmentKeys, errorText, findEnvironment, type ShipConfig } from '../config.js';
 import { variablesFor } from '../env/keys.js';
 import { dotenvText, planSync, type SyncPlan } from '../env/plan.js';
+import { maskSecret } from '../io.js';
 import { parseArguments } from './arguments.js';
 import { CommandError, type Context } from './context.js';
 
@@ -58,6 +59,10 @@ async function readValues(
 		const value = found.get(variable.key);
 		return value === undefined || value === '' ? [] : [{ value, variable }];
 	});
+	for (const { value } of values) {
+		maskSecret(value);
+	}
+
 	return { missingRequired: missing.some(({ required }) => required), values, variables };
 }
 

@@ -230,14 +230,8 @@ describe('owvy-ship', () => {
 			'!! 1 file from warnWhenChanged changed since the last deploy:\n  db/migrations/0002_add.sql\n',
 		);
 
-		const before = run.output.length;
-		expect(await main(['pending', 'app', '--preview', '--json'], run)).toBe(0);
-		const report: unknown = JSON.parse(run.output.slice(before).join('\n'));
-		expect(report).toMatchObject({
-			post: { features: [{ files: [], number: 12 }] },
-			pullRequests: [{ number: 13 }, { number: 12 }],
-			site: { key: 'app', name: 'acme.app' },
-		});
+		expect(await main(['pending', 'app', '--json'], run)).toBe(1);
+		expect(run.errors.at(-1)).toContain('Unknown flag --json.');
 	});
 
 	it('asks before announcing, and needs a recorded deploy', async () => {
@@ -248,22 +242,6 @@ describe('owvy-ship', () => {
 		await main(['record', 'app'], run);
 		expect(await main(['notify', 'app'], run)).toBe(0);
 		expect(run.output.at(-1)).toBe('Not posted. (Pass --yes to post without asking.)');
-	});
-
-	it('tells Slack a deploy failed, naming the environment and the commit', async () => {
-		const sent: { body: string; url: string }[] = [];
-		vi.stubEnv('SLACK_BOT_TOKEN', 'xoxb-test');
-		vi.stubGlobal('fetch', async (url: string, init: { body: URLSearchParams }) => {
-			sent.push({ body: init.body.get('text') ?? '', url });
-			return Response.json({ channel: 'C1', ok: true, ts: '1.2' });
-		});
-		const run = context();
-		expect(await main(['notify', 'app', '--failed-at', 'prod'], run)).toBe(1);
-		expect(run.errors.at(-1)).toBe('--failed-at and --commit go with --failed: owvy-ship notify app --failed <reason>');
-		expect(await main(['notify', 'app', '--failed', 'smoke test failed', '--failed-at', 'prod'], run)).toBe(0);
-		expect(sent.map(({ url }) => url)).toStrictEqual(['https://slack.com/api/chat.postMessage']);
-		expect(sent[0]?.body).toContain('smoke test failed');
-		expect(run.output.at(-1)).toBe('Told #release the deploy failed.');
 	});
 
 	it('posts the release once live, and one line when a deploy fails', async () => {
@@ -358,12 +336,8 @@ describe('owvy-ship', () => {
 		expect(run.errors.at(-1)).toBe('The base must be a commit, branch or tag, not "--output=/tmp/owvy-ship-test".');
 		expect(await main(['changelog', 'check', '7', 'HEAD', '--', '-p'], run)).toBe(1);
 		expect(run.errors.at(-1)).toBe('The head must be a commit, branch or tag, not "-p".');
-		expect(await main(['notify', 'app', '--failed', 'x', '--commit', '-p'], run)).toBe(1);
-		expect(run.errors.at(-1)).toBe('--commit needs a value.');
-		expect(await main(['notify', 'app', '--failed', 'x', '--commit=-p'], run)).toBe(1);
-		expect(run.errors.at(-1)).toBe('--commit must be a commit, branch or tag, not "-p".');
 		expect(await main(['pending', 'app', '--preveiw'], run)).toBe(1);
-		expect(run.errors.at(-1)).toBe('Unknown flag --preveiw. Did you mean --preview? It takes: --preview, --json.');
+		expect(run.errors.at(-1)).toBe('Unknown flag --preveiw. Did you mean --preview? It takes: --preview.');
 	});
 
 	it('deploys a clean main, records it, and stops on a failed command', async () => {

@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 
 import { parseConfig } from './config.js';
-import { fetchPull, type Git, githubToken, readSecret, readShipped, readSinceLastDeploy } from './io.js';
+import { fetchPull, type Git, githubToken, maskSecret, readSecret, readShipped, readSinceLastDeploy } from './io.js';
 
 const reply = (status: number, body: unknown) => async () => Response.json(body, { status });
 
@@ -14,6 +14,22 @@ describe('readSecret', () => {
 		await expect(readSecret('cmd:echo " from-command "')).resolves.toBe('from-command');
 		await expect(readSecret('env:OWVY_SHIP_NOT_SET')).rejects.toThrow('OWVY_SHIP_NOT_SET is not set.');
 		await expect(readSecret('cmd:exit 3')).rejects.toThrow(/Could not read a secret with `exit 3`/);
+	});
+
+	it('hides each secret in GitHub Actions logs, and prints nothing elsewhere', async () => {
+		const written: string[] = [];
+		vi.spyOn(process.stdout, 'write').mockImplementation((text) => {
+			written.push(String(text));
+			return true;
+		});
+		vi.stubEnv('GITHUB_ACTIONS', '');
+		maskSecret('quiet');
+		expect(written).toStrictEqual([]);
+		vi.stubEnv('GITHUB_ACTIONS', 'true');
+		vi.stubEnv('OWVY_SHIP_TEST_TOKEN', 'line one\n\nline two');
+		await expect(readSecret('env:OWVY_SHIP_TEST_TOKEN')).resolves.toBe('line one\n\nline two');
+		expect(written).toStrictEqual(['::add-mask::line one\n', '::add-mask::line two\n']);
+		vi.restoreAllMocks();
 	});
 
 	it('names the reference when 1Password can’t read it', async () => {
