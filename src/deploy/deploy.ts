@@ -12,7 +12,7 @@ import { type DeploySync, type PreparedEnvironment, syncForDeploy } from '../key
 import { CommandError } from '../lib/errors.js';
 import { inOrder } from '../lib/in-order.js';
 import { errorText } from '../lib/text.js';
-import { channelName, lastDeployPost, slackClient } from '../release/notify.js';
+import { channelName, describeToken, lastDeployPost, slackClient } from '../release/notify.js';
 import { failureMessage } from '../release/post.js';
 import { postLine, postRelease, type SlackClient } from '../release/slack.js';
 import { automaticChecks, type Chain, chainCommands, checkoutProblems, envChecks } from './checks.js';
@@ -243,7 +243,7 @@ async function dryRun(
 			postsTo: slack === null ? null : channelName(config),
 			problems,
 			signIns: signInChecks(commands),
-			slackToken: slack?.token ?? null,
+			slackToken: slack === null ? null : describeToken(slack.token),
 		})}`,
 	);
 }
