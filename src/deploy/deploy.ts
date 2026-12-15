@@ -158,7 +158,7 @@ interface ReadyEnvironment {
 
 type ReportFailure = (failedAt: Environment, reason: string) => Promise<void>;
 
-/** Deploys each environment in order and records it; a failed command reports and stops. */
+/** Deploys each environment in order and records it; a failed command reports and stops, a failed record only warns. */
 async function shipSites(
 	context: Context,
 	options: {
@@ -187,7 +187,14 @@ async function shipSites(
 			throw new CommandError(`${howItEnded(step)}. ${each.site.name} may be half deployed; check it.${untouched}`);
 		}
 
-		await recordDeploy(context, each.name, each.site, head);
+		// It is live now: a tag origin refuses must not stop the rest of the deploy.
+		try {
+			await recordDeploy(context, each.name, each.site, head);
+		} catch (error) {
+			context.error(
+				`!! ${each.site.name} is live, but its deploy wasn't recorded: ${errorText(error).trim()}\nRecord it once origin takes the tag: owvy-ship record ${each.name} ${head}`,
+			);
+		}
 	}
 }
 
