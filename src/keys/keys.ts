@@ -60,7 +60,7 @@ export const isTarget = (value: unknown): value is EnvTarget =>
 	['list', 'create', 'update'].every((name) => typeof value[name] === 'function');
 
 /** Whether `value` came from a keys plugin, such as `onePasswordKeys(...)`. */
-export const isKeys = <Key extends string = string, Place extends string = string>(
+const isKeys = <Key extends string = string, Place extends string = string>(
 	value: unknown,
 ): value is Keys<Key, Place> => isObject(value) && Object.hasOwn(value, sourceMark);
 

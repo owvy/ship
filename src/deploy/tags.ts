@@ -9,7 +9,7 @@ import { lines } from '../lib/text.js';
 const tagTime = /^\d{4}-\d{2}-\d{2}-\d{6}$/;
 
 /** Every deploy tag of `site` starts with this. */
-export const deployTagPrefix = (site: string): string => `deploy/${site}/`;
+const deployTagPrefix = (site: string): string => `deploy/${site}/`;
 
 /**
  * The tag for a deploy of `site` at `instant`, in UTC, such as

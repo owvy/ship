@@ -16,10 +16,10 @@ import { createGit } from '../lib/git.js';
 import { type Env, readSecret } from '../lib/secrets.js';
 
 /** A Context that keeps what it printed. */
-export type TestRun = Context & { readonly errors: string[]; readonly output: string[] };
+type TestRun = Context & { readonly errors: string[]; readonly output: string[] };
 
 /** What a test may change about its run. */
-export interface RunOptions {
+interface RunOptions {
 	/** The environment variables ship sees; GITHUB_REPOSITORY is acme/app unless given. */
 	readonly env?: Env;
 	/** Answers network calls; the default fails, so no test reaches the network by accident. */

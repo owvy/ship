@@ -25,7 +25,7 @@ import { mediaDirectory, mediaProblems, releaseNoteName, releaseNoteProblems } f
  * branch left `base`, uncommitted and new files included, so a local check
  * sees what CI will. Renames count as a deletion and an addition.
  */
-export async function changedPendingFiles(
+async function changedPendingFiles(
 	git: Git,
 	options: { readonly base: string; readonly directory: string; readonly head: string | undefined },
 ): Promise<string[]> {

@@ -7,7 +7,7 @@
 export const releaseNoteName = 'release.md';
 
 /** The most pictures and clips one pull request may post. */
-export const maxMediaFiles = 3;
+const maxMediaFiles = 3;
 
 /** The largest file of each kind, in bytes. */
 const maxBytes = { clip: 5_000_000, image: 1_000_000 } as const;

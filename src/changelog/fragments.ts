@@ -60,7 +60,7 @@ export function foreignFragmentChanges(
 }
 
 /** A fragment's non-empty lines, without trailing spaces. */
-export function readChangelogBullets(source: string): string[] {
+function readChangelogBullets(source: string): string[] {
 	return source
 		.split(/\r?\n/)
 		.map((line) => line.trimEnd())
@@ -94,7 +94,7 @@ const escapeLinkLabel = (value: string): string =>
 		.replaceAll(']', String.raw`\]`);
 
 /** One history entry: the title linked to its pull request, then its bullets. */
-export function renderHistoryEntry(entry: {
+function renderHistoryEntry(entry: {
 	readonly bullets: readonly string[];
 	readonly pullUrl: string;
 	readonly title: string;

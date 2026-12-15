@@ -9,7 +9,7 @@ import type { ReleaseNote } from '../changelog/media.js';
 import { plural } from '../lib/text.js';
 
 /** A file attached to a feature's reply. */
-export interface ReleaseFile {
+interface ReleaseFile {
 	readonly bytes: Uint8Array;
 	readonly name: string;
 }
