@@ -1,4 +1,4 @@
-import { rmSync } from 'node:fs';
+import { chmodSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
 import { main } from '../cli/main.js';
@@ -133,6 +133,37 @@ describe('deploy', () => {
 			`\nDeploy to acme.app, then prod\n  branch  main\n  commit  ${repo.sh('log', '-1', '--format=%h %s')}\n  WITHOUT beforeDeploy (echo check)\nType prod to go on: `,
 		);
 		expect(repo.commands).toStrictEqual(['echo deploy', 'echo prod', 'fail verify']);
+	});
+
+	it('carries on when origin refuses the deploy tag, since the environment is already live', async () => {
+		const hook = path.join(path.dirname(repo.root()), 'origin.git', 'hooks', 'pre-receive');
+		writeFileSync(
+			hook,
+			'#!/bin/sh\nwhile read old new ref; do case "$ref" in refs/tags/*) echo "tags are protected" >&2; exit 1;; esac; done\n',
+		);
+		chmodSync(hook, 0o755);
+		const run = repo.context();
+		const head = repo.sh('rev-parse', 'HEAD');
+		const hash = repo.sh('log', '-1', '--format=%h');
+		expect(await main(['deploy', 'late', '--yes'], run)).toBe(0);
+		expect(repo.commands).toStrictEqual(['echo preview', 'echo late']);
+		expect(run.errors).toHaveLength(2);
+		expect(run.errors[0]).toMatch(
+			/^!! preview is live, but its deploy wasn't recorded: Command failed: git push .+tags are protected/su,
+		);
+		expect(run.errors[0]).toMatch(
+			new RegExp(
+				String.raw`failed to push some refs to '[^']+'\nRecord it once origin takes the tag: owvy-ship record preview ${head}$`,
+				'u',
+			),
+		);
+		expect(run.errors[1]).toMatch(
+			new RegExp(
+				String.raw`^!! late is live, .+\nRecord it once origin takes the tag: owvy-ship record late ${head}$`,
+				'su',
+			),
+		);
+		expect(run.output.at(-1)).toBe(`\nDone: ${hash} is on preview, then late.`);
 	});
 
 	it('refuses a disabled environment, and one that depends on it, with the reason', async () => {

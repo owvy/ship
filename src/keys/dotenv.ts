@@ -4,11 +4,16 @@ import { CommandError } from '../lib/errors.js';
 
 /**
  * `value` as dotenv (Next.js, Vite) and Node's `--env-file` read it back:
- * plain when it is safe, else in single quotes (taken literally), else in
- * double quotes, where `\n` is the only escape both readers know. Null when
- * neither form can hold it.
+ * plain when it is safe, else in single quotes, else in double quotes, where
+ * `\n` is the only escape both readers know. Null when no form can hold it:
+ * Next.js and Vite read `$NAME` as another variable even in single quotes
+ * and need `\$`, which Node keeps as it is.
  */
 function quoted(value: string): string | null {
+	if (value.includes('$')) {
+		return null;
+	}
+
 	if (/^[\w./:@+-]*$/.test(value)) {
 		return value;
 	}
@@ -25,7 +30,7 @@ function dotenvLine({ value, variable }: EnvValue): string {
 	const text = quoted(value);
 	if (text === null) {
 		throw new CommandError(
-			`${variable.key} can't go in a .env file as it is: it has a line break and a quote or backslash, which .env readers change. Read it with your source's own tool instead.`,
+			`${variable.key} can't go in a .env file as it is: it has a $, or a line break with a quote or backslash, which .env readers don't all read back the same. Read it with your source's own tool instead.`,
 		);
 	}
 

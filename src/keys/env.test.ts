@@ -340,9 +340,9 @@ describe('env check, sync and pull', () => {
 		expect(run.output.slice(-6)).toStrictEqual([
 			'\nLeft alone (fix them in Host, then run again):\n  B: it is shared with other projects',
 			'\nCreate in Host:\n  C',
-			'\nUpdate in Host:\n  A',
+			"\nWrite again in Host (its values can't be read back to compare):\n  A",
 			'Created 1.',
-			'Updated 1.',
+			'Wrote 1 again.',
 			'Redeploy for the new values to take effect.',
 		]);
 		expect(calls).toStrictEqual(['create C', 'update A']);

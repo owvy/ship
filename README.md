@@ -145,9 +145,11 @@ npx owvy-ship env sync production    # show what would change in Vercel, ask, th
 npx owvy-ship env pull preview       # write .env.local for local work (it must be git-ignored)
 ```
 
-`deploy` runs `check` and `sync` by itself. Sync only creates and updates; it never deletes. It lists what Vercel holds that isn't in your list, so you can clean up by hand.
+`deploy` runs `check` and `sync` by itself. Sync only creates and updates; it never deletes. Vercel can't show a sensitive value, so sync writes every key it holds again. It lists what Vercel holds that isn't in your list, so you can clean up by hand.
 
-**1Password sign-in:** sign in to the `op` CLI (or unlock the 1Password app with CLI integration on), or set `OP_SERVICE_ACCOUNT_TOKEN`. If you have several 1Password accounts, add `account: 'my'` to `onePasswordKeys`, or set `OP_ACCOUNT`.
+`env pull` refuses a value with a `$`: Next.js reads `$NAME` in a `.env` file as another variable, even in single quotes, and Node doesn't, so no way of writing it works for both. Copy that one by hand.
+
+**1Password sign-in:** sign in to the `op` CLI (or unlock the 1Password app with CLI integration on), or set `OP_SERVICE_ACCOUNT_TOKEN`. If you have several 1Password accounts, add `account: 'my'` to `onePasswordKeys`, or set `OP_ACCOUNT`. `op://` secret references (a Slack or Vercel token, a command's `env`) don't use that `account`: set `OP_ACCOUNT`, or write them as `cmd:op read --account my op://vault/item/field`.
 
 **Vercel:** keys are stored as sensitive, so nobody can read them back from Vercel (1Password still has them). `NEXT_PUBLIC_*` keys stay readable, because the browser gets them anyway.
 

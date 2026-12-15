@@ -128,7 +128,12 @@ async function planWrites(
 	);
 	printList(context, `In ${target.name} but not among the keys (never deleted):`, plan.undeclared);
 	printList(context, `Create in ${target.name}:`, keyNames(plan.create));
-	printList(context, `Update in ${target.name}:`, keyNames(plan.update));
+	// Sensitive values can't be read back, so every key the target holds is written again.
+	printList(
+		context,
+		`Write again in ${target.name} (its values can't be read back to compare):`,
+		keyNames(plan.update),
+	);
 	return plan;
 }
 
@@ -144,7 +149,7 @@ async function writePlan(context: Context, target: EnvTarget, plan: SyncPlan): P
 	}
 
 	await target.update(context.plugins, plan.update);
-	context.print(`Updated ${plan.update.length}.`);
+	context.print(`Wrote ${plan.update.length} again.`);
 }
 
 /** The keys `deploy` writes to an environment's `syncKeysTo` right before its deploy commands. */
