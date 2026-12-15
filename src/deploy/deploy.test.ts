@@ -70,6 +70,24 @@ describe('deploy', () => {
 
 		expect(await main(['deploy', 'preview', '--dry-run'], run)).toBe(0);
 		expect(run.output.at(-1)).not.toContain('It would stop at once');
+
+		// The question names the branch, so a deploy from the wrong one shows before anything runs.
+		const questions: string[] = [];
+		const declined = {
+			...run,
+			confirm: async (question: string) => {
+				questions.push(question);
+				return false;
+			},
+		};
+		const commit = repo.sh('log', '-1', '--format=%h %s');
+		expect(await main(['deploy', 'preview'], declined)).toBe(1);
+		expect(questions.at(-1)).toBe(`\nDeploy to preview\n  branch  try-it\n  commit  ${commit}\nGo on?`);
+		repo.sh('switch', '--quiet', '--detach');
+		expect(await main(['deploy', 'preview'], declined)).toBe(1);
+		expect(questions.at(-1)).toBe(`\nDeploy to preview\n  branch  none (detached HEAD)\n  commit  ${commit}\nGo on?`);
+		expect(repo.commands).toStrictEqual([]);
+
 		expect(await main(['deploy', 'preview', '--yes'], run)).toBe(0);
 		expect(repo.commands).toStrictEqual(['echo preview']);
 		expect(repo.sh('tag', '--list', 'deploy/preview/*')).toBe('deploy/preview/2026-12-13-102030');
@@ -111,7 +129,9 @@ describe('deploy', () => {
 		expect(await main(['deploy', 'prod', '--skip-before-deploy', '--dry-run'], run)).toBe(0);
 		expect(run.output.at(-1)).toContain('Before deploy: skipped (--skip-before-deploy):\n  1. echo check\n');
 		expect(await main(['deploy', 'prod', '--skip-before-deploy'], run)).toBe(1);
-		expect(questions.at(-1)).toContain('to acme.app, then prod WITHOUT beforeDeploy (echo check)?');
+		expect(questions.at(-1)).toBe(
+			`\nDeploy to acme.app, then prod\n  branch  main\n  commit  ${repo.sh('log', '-1', '--format=%h %s')}\n  WITHOUT beforeDeploy (echo check)\nType prod to go on: `,
+		);
 		expect(repo.commands).toStrictEqual(['echo deploy', 'echo prod', 'fail verify']);
 	});
 
@@ -227,10 +247,11 @@ describe('where a deploy stops', () => {
 				return true;
 			},
 		};
+		const hash = repo.sh('log', '-1', '--format=%h');
 		const commit = repo.sh('log', '-1', '--format=%h %s');
 		expect(await main(['deploy', 'preview', '--skip-before-deploy'], run)).toBe(0);
-		expect(questions).toStrictEqual([`\nDeploy ${commit} to preview?`]);
-		expect(run.output.at(-1)).toBe(`\nDone: ${commit} is on preview.`);
+		expect(questions).toStrictEqual([`\nDeploy to preview\n  branch  main\n  commit  ${commit}\nGo on?`]);
+		expect(run.output.at(-1)).toBe(`\nDone: ${hash} is on preview.`);
 		expect(run.output[0]).toBe('No deploy of preview is recorded yet. `owvy-ship record` records one as a git tag.');
 		expect(run.errors).toStrictEqual([]);
 
@@ -239,9 +260,9 @@ describe('where a deploy stops', () => {
 			confirm: run.confirm,
 		};
 		expect([await main(['deploy', 'late'], later), later.errors]).toStrictEqual([0, []]);
-		expect(questions.at(-1)).toBe(`\nDeploy ${commit} to preview, then late?`);
+		expect(questions.at(-1)).toBe(`\nDeploy to preview, then late\n  branch  main\n  commit  ${commit}\nGo on?`);
 		expect(later.output[0]).toBe('No deploy of late is recorded yet. `owvy-ship record` records one as a git tag.');
-		expect(later.output.at(-1)).toBe(`\nDone: ${commit} is on preview, then late.`);
+		expect(later.output.at(-1)).toBe(`\nDone: ${hash} is on preview, then late.`);
 
 		const again = repo.context({ now: new Date('2026-12-13T12:00:00Z') });
 		expect(await main(['deploy', 'preview', '--yes'], again)).toBe(0);
