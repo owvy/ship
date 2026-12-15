@@ -178,4 +178,17 @@ describe('fragment files', () => {
 			foreignFragmentChanges('changelog', 7, ['changelog/pending/7.md', 'changelog/pending/6.md', 'src/a.ts']),
 		).toStrictEqual(['changelog/pending/6.md']);
 	});
+
+	it("lets the pull request that runs init add the pending folder's .gitkeep", () => {
+		expect(
+			foreignFragmentChanges('notes', 7, [
+				'notes/pending/.gitkeep',
+				'notes/pending/7.md',
+				'changelog/pending/.gitkeep',
+			]),
+		).toStrictEqual([]);
+		expect(
+			foreignFragmentChanges('notes', 7, ['notes/pending/.gitkeep.md', 'notes/pending/sub/.gitkeep']),
+		).toStrictEqual(['notes/pending/.gitkeep.md', 'notes/pending/sub/.gitkeep']);
+	});
 });

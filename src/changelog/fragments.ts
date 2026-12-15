@@ -48,7 +48,8 @@ export function pendingPullNumbers(fileNames: readonly string[]): number[] {
 /**
  * The files under `<directory>/pending/` a pull request changes besides its
  * own fragment. A merged fragment is added as it was reviewed, so another
- * pull request must never edit it.
+ * pull request must never edit it. The `.gitkeep` that `init` writes isn't a
+ * fragment, so the pull request that sets ship up may add it.
  */
 export function foreignFragmentChanges(
 	directory: string,
@@ -56,7 +57,10 @@ export function foreignFragmentChanges(
 	changedFiles: readonly string[],
 ): string[] {
 	const own = fragmentPath(directory, pullNumber);
-	return changedFiles.filter((file) => file.startsWith(`${directory}/pending/`) && file !== own);
+	const placeholder = `${directory}/pending/.gitkeep`;
+	return changedFiles.filter(
+		(file) => file.startsWith(`${directory}/pending/`) && file !== own && file !== placeholder,
+	);
 }
 
 /** A fragment's non-empty lines, without trailing spaces. */
