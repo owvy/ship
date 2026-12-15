@@ -1,10 +1,17 @@
 import type { Context } from '../cli/context.js';
 
 import { parseArguments } from '../cli/arguments.js';
-import { type Environment, pickEnvironment, repositoryUrl, type ShipConfig } from '../config/config.js';
+import {
+	type Environment,
+	pickEnvironment,
+	repositoryUrl,
+	type ShipConfig,
+	type SlackSettings,
+} from '../config/config.js';
 import { warnIfCheckoutDiffers } from '../deploy/pending.js';
 import { readSinceLastDeploy } from '../deploy/since.js';
 import { fetchDeployTags, latestDeployTag } from '../deploy/tags.js';
+import { describeSharedKey, isKeyReference, readSharedKey } from '../keys/keys.js';
 import { CommandError } from '../lib/errors.js';
 import { formatReleasePreview, type ReleasePost, releasePost } from './post.js';
 import { readShipped } from './shipped.js';
@@ -13,6 +20,21 @@ import { postRelease, type SlackClient } from './slack.js';
 /** The channel releases are posted to, for messages. */
 export const channelName = (config: ShipConfig): string => config.notify.slack?.channel ?? 'Slack';
 
+/** Where the bot token is read from, for messages: the reference, or the shared key and its place. */
+export const describeToken = (token: SlackSettings['token']): string =>
+	isKeyReference(token) ? describeSharedKey(token) : token;
+
+/** The bot token: a secret reference, or a shared key read from its place. Never printed. */
+async function readToken(context: Context, token: SlackSettings['token']): Promise<string> {
+	if (!isKeyReference(token)) {
+		return context.plugins.readSecret(token);
+	}
+
+	const value = await readSharedKey(context.plugins, token);
+	context.mask(value);
+	return value;
+}
+
 /** Slack, with the bot token read from where the config says. */
 export async function slackClient(context: Context, config: ShipConfig): Promise<SlackClient> {
 	const slack = config.notify.slack;
@@ -20,7 +42,7 @@ export async function slackClient(context: Context, config: ShipConfig): Promise
 		throw new CommandError('Nowhere to post: set notify.slack in ship.config.ts.');
 	}
 
-	return { channel: slack.channel, fetch: context.plugins.fetch, token: await context.plugins.readSecret(slack.token) };
+	return { channel: slack.channel, fetch: context.plugins.fetch, token: await readToken(context, slack.token) };
 }
 
 /** The post for the environment's last recorded deploy, with media read from this checkout. */

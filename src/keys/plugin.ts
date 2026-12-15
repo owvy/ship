@@ -52,6 +52,12 @@ export interface KeySource {
 	readonly problem: () => string | null;
 	/** The values of the listed keys at `place`; keys without a value are left out. */
 	readonly read: (context: PluginContext, place: string) => Promise<ReadonlyMap<string, string>>;
+	/**
+	 * Keys with one value for every environment, and the place that holds
+	 * them (such as the 1Password item `Global`); `read` of that place gives
+	 * their values. Only these can be the Slack token. Left out: none.
+	 */
+	readonly shared?: { readonly keys: readonly string[]; readonly place: string } | null;
 }
 
 /** A variable as a target holds it. */

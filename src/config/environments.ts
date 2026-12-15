@@ -285,7 +285,7 @@ function checkEnvironment(
 }
 
 /** The keys of `source`, checked; `path` is the first place it is used, for errors. */
-function checkSource(source: KeySource, path: readonly PropertyKey[]): readonly CheckedKey[] {
+export function checkSource(source: KeySource, path: readonly PropertyKey[]): readonly CheckedKey[] {
 	const problem = source.problem();
 	if (problem !== null) {
 		throw configProblem(path, `${source.name} ${problem}`);

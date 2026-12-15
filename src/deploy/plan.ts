@@ -22,7 +22,7 @@ export interface DeployPlan {
 	/** Why the real deploy would stop at once, such as an unclean checkout. */
 	readonly problems: readonly string[];
 	readonly signIns: readonly SignInCheck[];
-	/** The Slack token's reference, when the release is posted. */
+	/** Where the Slack token is read from, when the release is posted. */
 	readonly slackToken: string | null;
 }
 
