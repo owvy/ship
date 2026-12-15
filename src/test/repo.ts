@@ -90,6 +90,7 @@ export function useTestRepo(): TestRepo {
 		const git = createGit(root);
 		return {
 			ask: async () => null,
+			choose: async () => null,
 			confirm: async () => false,
 			error: (text) => {
 				errors.push(text);

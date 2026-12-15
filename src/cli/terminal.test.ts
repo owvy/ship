@@ -2,9 +2,21 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
-import { askInTerminal, confirmInTerminal, runInTerminal, signalExitCode } from './terminal.js';
+import { CommandError } from '../lib/errors.js';
+import { askInTerminal, chooseInTerminal, confirmInTerminal, runInTerminal, signalExitCode } from './terminal.js';
 
 const typed = vi.hoisted(() => ({ answers: [] as string[], closed: 0, questions: [] as string[] }));
+
+const cancelled = Symbol('clack:cancel');
+const picked = vi.hoisted(() => ({ answers: [] as unknown[], asked: [] as unknown[] }));
+
+vi.mock('@clack/prompts', () => ({
+	isCancel: (value: unknown) => value === cancelled,
+	select: async (options: unknown) => {
+		picked.asked.push(options);
+		return picked.answers.shift();
+	},
+}));
 
 vi.mock('node:readline/promises', () => ({
 	createInterface: () => ({
@@ -59,6 +71,42 @@ describe('questions', () => {
 		);
 		expect(answers).toStrictEqual([true, true, false, false, false]);
 		expect(typed.questions).toStrictEqual(['A? [y/N] ', 'B? [y/N] ', 'C? [y/N] ', 'D? [y/N] ', 'E? [y/N] ']);
+	});
+});
+
+describe('chooseInTerminal', () => {
+	const choices = [
+		{ hint: 'check, deploy, tag and post', label: 'Deploy', value: 'deploy' },
+		{ label: 'Show every command', value: 'help' },
+	] as const;
+
+	beforeEach(() => {
+		picked.answers.length = 0;
+		picked.asked.length = 0;
+	});
+
+	it('asks nothing without a terminal', async () => {
+		await expect(chooseInTerminal('What?', choices)).resolves.toBeNull();
+		expect(picked.asked).toStrictEqual([]);
+	});
+
+	it("shows each choice with its hint, and gives back the picked one's value", async () => {
+		picked.answers.push('help', 'not offered');
+		await expect(withTerminal(async () => chooseInTerminal('What?', choices))).resolves.toBe('help');
+		await expect(withTerminal(async () => chooseInTerminal('What?', choices))).resolves.toBeNull();
+		expect(picked.asked[0]).toStrictEqual({
+			message: 'What?',
+			options: [
+				{ hint: 'check, deploy, tag and post', label: 'Deploy', value: 'deploy' },
+				{ label: 'Show every command', value: 'help' },
+			],
+		});
+	});
+
+	it('stops the command on Ctrl-C or Esc', async () => {
+		picked.answers.push(cancelled);
+		const stop = withTerminal(async () => chooseInTerminal('What?', choices));
+		await expect(stop).rejects.toThrow(new CommandError('Stopped. Nothing was run.'));
 	});
 });
 

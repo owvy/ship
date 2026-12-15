@@ -10,6 +10,7 @@ import { CommandError } from '../lib/errors.js';
 import { errorText } from '../lib/text.js';
 import { notify } from '../release/notify.js';
 import { init } from './init.js';
+import { pickCommand } from './menu.js';
 
 /** The CLI's help text. */
 const usage = `owvy-ship: release notes, deploys, keys and Slack release posts
@@ -26,6 +27,7 @@ Usage:
   owvy-ship notify <env> [--yes]                   post what the last deploy shipped to Slack
   owvy-ship env check|sync|pull <env> [--yes]     check, sync to the host, or write .env.local from the source
 
+Run it without a command in a terminal to pick one from a menu.
 Settings are read from ship.config.ts in the current directory.`;
 
 type Command = (context: Context, commandArguments: readonly string[]) => Promise<void>;
@@ -41,10 +43,39 @@ const commands: Readonly<Record<string, Command>> = {
 	record,
 };
 
+/** Prints why a command failed: its own words for a `CommandError`, else the error's text. */
+function report(context: Context, error: unknown): number {
+	context.error(error instanceof CommandError ? error.message : `owvy-ship: ${errorText(error)}`);
+	return 1;
+}
+
+/**
+ * Without a command in a terminal: what the menu picks, run as if typed
+ * (and shown, so it can be typed next time). Elsewhere, the help text.
+ */
+async function runFromMenu(context: Context): Promise<number> {
+	try {
+		const picked = await pickCommand(context);
+		if (picked === null) {
+			context.print(usage);
+			return 0;
+		}
+
+		context.print(`\n$ owvy-ship ${picked.join(' ')}`);
+		return await main(picked, context);
+	} catch (error) {
+		return report(context, error);
+	}
+}
+
 /** Runs the CLI with `argv` (without `node` and the script) and resolves to its exit code. */
 export async function main(argv: readonly string[], context: Context): Promise<number> {
 	const [first = '', second = ''] = argv;
-	if (['', '--help', '-h', 'help'].includes(first)) {
+	if (first === '') {
+		return runFromMenu(context);
+	}
+
+	if (['--help', '-h', 'help'].includes(first)) {
 		context.print(usage);
 		return 0;
 	}
@@ -61,7 +92,6 @@ export async function main(argv: readonly string[], context: Context): Promise<n
 		await command(context, argv.slice(name.split(' ').length));
 		return 0;
 	} catch (error) {
-		context.error(error instanceof CommandError ? error.message : `owvy-ship: ${errorText(error)}`);
-		return 1;
+		return report(context, error);
 	}
 }

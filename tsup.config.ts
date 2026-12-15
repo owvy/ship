@@ -5,8 +5,9 @@ export default defineConfig({
 	dts: { entry: ['src/index.ts', 'src/plugins.ts'] },
 	target: 'node22',
 	platform: 'node',
-	// zod is bundled, so installing ship adds no packages; its licence is in THIRD_PARTY_NOTICES.md.
-	noExternal: ['zod'],
+	// zod and @clack/prompts (with what it uses) are bundled, so installing ship adds no packages;
+	// their licences are in THIRD_PARTY_NOTICES.md.
+	noExternal: ['zod', /^@clack\//, 'sisteransi', /^fast-string-/, 'fast-wrap-ansi'],
 	clean: true,
 	entry: ['src/index.ts', 'src/plugins.ts', 'src/bin.ts'],
 });

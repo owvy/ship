@@ -73,6 +73,8 @@ npx owvy-ship deploy <env> --dry-run   # show what it would do, and do none of i
 npx owvy-ship pending <env> --preview  # what merged since the last deploy, and the Slack post it would send
 ```
 
+Or run `npx owvy-ship` with no command (an app's `npm run ship`): in a terminal it shows a menu. Pick what to run with the arrow keys (deploy, a dry run, what's pending, keys, the Slack post), then the environment. It prints the command it runs, such as `$ owvy-ship deploy preview`, so you can type it next time. Without a terminal, such as in CI, it prints the help instead.
+
 A deploy goes like this:
 
 1. **It checks your checkout.** There must be no uncommitted changes, and you must be on an up-to-date default branch unless the environment has `anyBranch`. It shows what merged since the last deploy, and warns about files you asked it to watch (`warnWhenChanged`), such as migrations.
@@ -379,6 +381,7 @@ const dopplerKeys = <const Config extends string, Key extends string>(options: {
 ### All commands
 
 ```text
+owvy-ship                                         pick a command from a menu (in a terminal)
 owvy-ship init                                    add ship.config.ts and changelog/
 owvy-ship deploy <env> [--yes | --confirm <env>]  check, deploy, record, verify and post
 owvy-ship deploy <env> --dry-run                  show what deploy would do

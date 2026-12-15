@@ -1,8 +1,13 @@
 // The terminal ship runs in: questions, and shell commands that share it.
 
+import { isCancel, select } from '@clack/prompts';
 import { spawn } from 'node:child_process';
 import { constants } from 'node:os';
 import { createInterface } from 'node:readline/promises';
+
+import type { Choice } from './context.js';
+
+import { CommandError } from '../lib/errors.js';
 
 /** Asks for a typed answer; null when there is no terminal to ask in (CI, test workers). */
 export async function askInTerminal(question: string): Promise<string | null> {
@@ -16,6 +21,29 @@ export async function askInTerminal(question: string): Promise<string | null> {
 	} finally {
 		readline.close();
 	}
+}
+
+/**
+ * Asks to pick one of `choices` with the arrow keys (clack's select); null
+ * when there is no terminal to ask in. Ctrl-C or Esc stops the command.
+ */
+export async function chooseInTerminal<Value extends string>(
+	question: string,
+	choices: readonly Choice<Value>[],
+): Promise<Value | null> {
+	if (!process.stdin.isTTY) {
+		return null;
+	}
+
+	const picked = await select<string>({
+		message: question,
+		options: choices.map(({ hint, label, value }) => ({ label, value, ...(hint !== undefined && { hint }) })),
+	});
+	if (isCancel(picked)) {
+		throw new CommandError('Stopped. Nothing was run.');
+	}
+
+	return choices.find(({ value }) => value === picked)?.value ?? null;
 }
 
 /** Asks a yes/no question; no when there is no terminal to ask in. */
