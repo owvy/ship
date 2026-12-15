@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.4.0](https://github.com/owvy/ship/compare/ship-v0.3.0...ship-v0.4.0) (2026-12-15)
+
+
+### Features
+
+* the Slack token can be a shared key, from any vault ([#17](https://github.com/owvy/ship/issues/17)) ([293cd7b](https://github.com/owvy/ship/commit/293cd7bc0d185791744ec7861e44cd7a03ddcf8c))
+
+
+### Bug Fixes
+
+* a refused deploy tag no longer stops a live deploy; env pull refuses $ ([#19](https://github.com/owvy/ship/issues/19)) ([73aed51](https://github.com/owvy/ship/commit/73aed5156420d72976e62ec89e6247da1e426873))
+* the deploy question names the branch, with the commit on its own line ([#16](https://github.com/owvy/ship/issues/16)) ([674f2ce](https://github.com/owvy/ship/commit/674f2ce0c9075bc60a55a4e62af98d3148a38a13))
+
 ## [0.3.0](https://github.com/owvy/ship/compare/ship-v0.2.0...ship-v0.3.0) (2026-12-15)
 
 
