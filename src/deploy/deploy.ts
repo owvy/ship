@@ -21,7 +21,15 @@ import { formatDeployPlan } from './plan.js';
 import { recordDeploy } from './record.js';
 import { signInChecks } from './sign-ins.js';
 import { readSinceLastDeploy } from './since.js';
-import { howItEnded, type ReadyStep, readySteps, runSteps, type StepReaders, uniqueSteps } from './steps.js';
+import {
+	type EnvironmentStep,
+	howItEnded,
+	type ReadyStep,
+	readySteps,
+	runSteps,
+	type StepReaders,
+	uniqueSteps,
+} from './steps.js';
 import { vercelIgnoreProblem } from './vercel-ignore.js';
 
 /** The Slack client, or null (after a warning) when the environment doesn't post or the token can't be read. */
@@ -66,6 +74,10 @@ async function postFailure(
 		context.error(`!! Could not tell ${channelName(options.config)} the deploy failed: ${errorText(error)}`);
 	}
 }
+
+/** Every `beforeDeploy` step of `chain`, each once, with the environment whose keys it reads. */
+const beforeDeploySteps = (chain: Chain): EnvironmentStep[] =>
+	uniqueSteps(chain.flatMap(([environment, each]) => each.beforeDeploy.map((step) => ({ environment, step }))));
 
 /** The environments a deploy of `key` ships, in order: its `dependsOn`, then itself. */
 function deployChain(config: ShipConfig, key: string, site: Environment): Chain {
@@ -252,7 +264,7 @@ async function dryRun(
 	context.print(
 		formatPendingReport(await readSinceLastDeploy(context.git, config, { head: 'HEAD', site: key }), site.name),
 	);
-	const beforeDeploy = uniqueSteps(chain.flatMap(([, each]) => each.beforeDeploy));
+	const beforeDeploy = beforeDeploySteps(chain).map(({ step }) => step);
 	context.print(
 		`\n${formatDeployPlan({
 			beforeDeploy,
@@ -301,8 +313,14 @@ export async function deploy(context: Context, commandArguments: readonly string
 	);
 	const head = await context.git('rev-parse', 'HEAD');
 	const prepared = await automaticChecks(context, config, chain);
-	const before = uniqueSteps(chain.flatMap(([, each]) => each.beforeDeploy));
-	const checks = beforeDeploySkipped ? [] : await readySteps(before, stepReaders(context, undefined));
+	const before = beforeDeploySteps(chain);
+	const checks = beforeDeploySkipped
+		? []
+		: (
+				await inOrder(before, async ({ environment, step }) =>
+					readySteps([step], stepReaders(context, prepared.get(environment))),
+				)
+			).flat();
 	const ready = await inOrder(chain, async ([name, each]): Promise<ReadyEnvironment> => {
 		const read = stepReaders(context, prepared.get(name));
 		return {
@@ -325,7 +343,7 @@ export async function deploy(context: Context, commandArguments: readonly string
 			branch: await context.git('branch', '--show-current'),
 			commit: `${hash} ${await context.git('log', '-1', '--format=%s')}`,
 			names,
-			skipped: beforeDeploySkipped ? before.map(({ run }) => run) : [],
+			skipped: beforeDeploySkipped ? before.map(({ step }) => step.run) : [],
 		}),
 		typed: values.get('--confirm'),
 	});

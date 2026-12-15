@@ -72,8 +72,22 @@ export async function runSteps(
 	return null;
 }
 
-/** `steps` with each command (and its env) once, in order: environments may share their checks. */
-export const uniqueSteps = (steps: readonly Step[]): Step[] => unique(steps, (step) => JSON.stringify(step));
+/** A step and the environment it belongs to, whose keys it reads. */
+export interface EnvironmentStep {
+	readonly environment: string;
+	readonly step: Step;
+}
+
+const readsKeys = (step: Step): boolean => Object.values(step.env).some((value) => isKeyReference(value));
+
+/**
+ * `steps` with each command (and its env) once, in order: environments may
+ * share their checks, such as `npm test`. A step that reads keys reads its
+ * own environment's, so it is only ever merged with the same step of the
+ * same environment.
+ */
+export const uniqueSteps = (steps: readonly EnvironmentStep[]): EnvironmentStep[] =>
+	unique(steps, ({ environment, step }) => `${readsKeys(step) ? environment : ''}\n${JSON.stringify(step)}`);
 
 /** How a failed step ended, in words: stopped by hand, stopped, or its exit code. */
 export function howItEnded(step: FailedStep): string {

@@ -119,18 +119,9 @@ function keyProblem(keys: KeyPlace | null, step: { readonly env: Readonly<Record
 	return foreign === undefined ? null : `reads keys.${foreign.key} from other keys than this environment's`;
 }
 
-/** Checks every key a step reads: only `deploy` and `afterDeploy` may, and only this environment's keys. */
+/** Checks every key a step reads: only this environment's keys. */
 function checkStepKeys(key: string, each: CheckedEnvironment): void {
-	for (const [index, step] of each.beforeDeploy.entries()) {
-		if (Object.values(step.env).some((value) => isKeyReference(value))) {
-			throw configProblem(
-				['environments', key, 'beforeDeploy', index, 'env'],
-				"can't use keys: beforeDeploy runs once for the whole deploy. Use op://, env: or cmd: there",
-			);
-		}
-	}
-
-	for (const field of ['deploy', 'afterDeploy'] as const) {
+	for (const field of ['beforeDeploy', 'deploy', 'afterDeploy'] as const) {
 		const fieldSteps = each[field];
 		for (const [index, step] of fieldSteps.entries()) {
 			const problem = keyProblem(each.keys, step);

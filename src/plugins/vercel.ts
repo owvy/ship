@@ -9,11 +9,21 @@ import { request } from '../lib/http.js';
 import { isRecord, type Json, nonEmpty } from '../lib/json.js';
 import { once } from '../lib/once.js';
 
+/**
+ * Variables Vercel writes to a project itself when a Blob store is
+ * connected. They aren't the app's keys, nor leftovers, so sync never lists
+ * them as unknown.
+ */
+const vercelManagedKeys = ['BLOB_READ_WRITE_TOKEN', 'BLOB_STORE_ID', 'BLOB_WEBHOOK_PUBLIC_KEY'] as const;
+
 /** Which Vercel project and environment. */
 export interface VercelOptions {
 	/** The Vercel environment: `production`, `preview` or `development`. */
 	readonly environment: string;
-	/** Variables Vercel adds itself, which sync doesn't list as unknown. */
+	/**
+	 * More variables Vercel adds itself, which sync doesn't list as unknown.
+	 * The Blob store's (`vercelManagedKeys`) are always left out.
+	 */
 	readonly ignore?: readonly string[];
 	/** Default: `VERCEL_PROJECT_ID`, else the project `vercel link` saved in `.vercel/`. */
 	readonly projectId?: string;
@@ -262,7 +272,7 @@ export function vercel(options: VercelOptions): EnvTarget {
 					writtenAt: entry.updatedAt,
 				}));
 		},
-		ignore: options.ignore ?? [],
+		ignore: [...vercelManagedKeys, ...(options.ignore ?? [])],
 		name: 'Vercel',
 		update: async (context, values) => {
 			for (const value of values) {
