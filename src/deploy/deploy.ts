@@ -121,6 +121,26 @@ async function requireSameCheckout(context: Context, head: string): Promise<void
 	}
 }
 
+/**
+ * What the question shows: where it goes, then the branch and the commit
+ * on lines of their own, so a commit subject never reads as part of the
+ * question, and the beforeDeploy commands a `--skip-before-deploy` skips.
+ */
+function deploySummary(options: {
+	readonly branch: string;
+	readonly commit: string;
+	readonly names: string;
+	readonly skipped: readonly string[];
+}): string {
+	const { branch, commit, names, skipped } = options;
+	return [
+		`Deploy to ${names}`,
+		`  branch  ${branch === '' ? 'none (detached HEAD)' : branch}`,
+		`  commit  ${commit}`,
+		...(skipped.length === 0 ? [] : [`  WITHOUT beforeDeploy (${skipped.join(', ')})`]),
+	].join('\n');
+}
+
 /** Asks to go on: a yes, or the environment's key typed out when one says `confirmByTyping`. */
 async function confirmDeploy(
 	context: Context,
@@ -142,7 +162,7 @@ async function confirmDeploy(
 		return;
 	}
 
-	if (!flags.has('--yes') && !(await context.confirm(`\n${summary}`))) {
+	if (!flags.has('--yes') && !(await context.confirm(`\n${summary}\nGo on?`))) {
 		throw new CommandError('Stopped. Nothing was changed.');
 	}
 }
@@ -295,17 +315,18 @@ export async function deploy(context: Context, commandArguments: readonly string
 	});
 
 	const slack = await readySlack(context, config, site);
-	const commit = await context.git('log', '-1', '--format=%h %s');
+	const hash = await context.git('log', '-1', '--format=%h');
 	const names = chain.map(([, each]) => each.name).join(', then ');
-	const without =
-		beforeDeploySkipped && before.length > 0
-			? ` WITHOUT beforeDeploy (${before.map(({ run }) => run).join(', ')})`
-			: '';
 	await confirmDeploy(context, {
 		chain,
 		flags,
 		key,
-		summary: `Deploy ${commit} to ${names}${without}?`,
+		summary: deploySummary({
+			branch: await context.git('branch', '--show-current'),
+			commit: `${hash} ${await context.git('log', '-1', '--format=%s')}`,
+			names,
+			skipped: beforeDeploySkipped ? before.map(({ run }) => run) : [],
+		}),
 		typed: values.get('--confirm'),
 	});
 	await runBefore(context, 'Before deploy', checks);
@@ -324,5 +345,5 @@ export async function deploy(context: Context, commandArguments: readonly string
 		}
 	}
 
-	context.print(`\nDone: ${commit} is on ${names}.`);
+	context.print(`\nDone: ${hash} is on ${names}.`);
 }
