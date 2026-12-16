@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.6.0](https://github.com/owvy/ship/compare/ship-v0.5.0...ship-v0.6.0) (2026-12-16)
+
+
+### Features
+
+* beforeDeploy reads its own environment's keys; Vercel's Blob variables are never unknown ([#26](https://github.com/owvy/ship/issues/26)) ([9dec3f1](https://github.com/owvy/ship/commit/9dec3f191b845e4e298a77102545567f25363ccb))
+
 ## [0.5.0](https://github.com/owvy/ship/compare/ship-v0.4.1...ship-v0.5.0) (2026-12-15)
 
 
