@@ -260,9 +260,10 @@ describe('parseConfig', () => {
 		expect(problem({ app: { deploy: [migrate] } })).toThrow(
 			'"environments.app.deploy[0].env" reads keys.A, but this environment has no keys.',
 		);
-		expect(problem({ app: { beforeDeploy: [migrate], keys: keys.Live } })).toThrow(
-			'"environments.app.beforeDeploy[0].env" can\'t use keys: beforeDeploy runs once for the whole deploy.',
+		expect(problem({ app: { beforeDeploy: [migrate] } })).toThrow(
+			'"environments.app.beforeDeploy[0].env" reads keys.A, but this environment has no keys.',
 		);
+		expect(problem({ app: { beforeDeploy: [migrate], keys: keys.Live } })).not.toThrow();
 		const otherKeys = onePasswordKeys({ items, keys: { A: {} }, vault: 'Other' });
 		expect(problem({ app: { afterDeploy: [migrate], keys: otherKeys.Live } })).toThrow(
 			'"environments.app.afterDeploy[0].env" reads keys.A from other keys than this environment\'s.',

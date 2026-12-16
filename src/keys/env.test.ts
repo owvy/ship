@@ -180,6 +180,39 @@ describe('env check, sync and pull', () => {
 		expect(repo.sh('tag', '--list')).toBe('deploy/app/2026-12-13-102030');
 	});
 
+	it("gives each environment's beforeDeploy its own keys, before anything changes", async () => {
+		const keys = makeKeys({
+			describe: (place) => `vault/${place}`,
+			keys: { DATABASE_URL_UNPOOLED: { copy: false } },
+			name: 'Vault',
+			places: ['Preview', 'Live'],
+			problem: () => null,
+			read: async (_context, place) => new Map([['DATABASE_URL_UNPOOLED', `owner of ${place}`]]),
+		});
+		const check = { env: { DATABASE_URL: keys.DATABASE_URL_UNPOOLED }, run: 'echo check' };
+		const config = parseConfig(
+			{
+				environments: {
+					app: { beforeDeploy: [check, 'echo tests'], dependsOn: ['demo'], deploy: 'echo app', keys: keys.Live },
+					demo: { beforeDeploy: [check, 'echo tests'], deploy: 'echo demo', keys: keys.Preview },
+				},
+			},
+			'acme/app',
+		);
+		const run = { ...repo.context(), loadConfig: async () => config };
+		expect(await main(['deploy', 'app', '--dry-run'], run)).toBe(0);
+		expect(run.output.at(-1)).toContain('Before deploy:\n  1. echo check\n  2. echo tests\n  3. echo check\n\n');
+
+		expect(await main(['deploy', 'app', '--yes'], run)).toBe(0);
+		expect(repo.commands).toStrictEqual(['echo check', 'echo tests', 'echo check', 'echo demo', 'echo app']);
+		expect(repo.environments.slice(0, 3)).toStrictEqual([
+			{ DATABASE_URL: 'owner of Preview' },
+			{},
+			{ DATABASE_URL: 'owner of Live' },
+		]);
+		expect(run.output.join('\n')).not.toContain('owner of');
+	});
+
 	it('masks what it reads, shows one short line per note, and says how to call it', async () => {
 		const masked: string[] = [];
 		const questions: string[] = [];

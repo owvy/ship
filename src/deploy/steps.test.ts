@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
+import type { Step } from '../config/config.js';
+
+import { vaultKeys } from '../test/repo.js';
 import { howItEnded, readySteps, uniqueSteps } from './steps.js';
 
 describe('howItEnded', () => {
@@ -13,9 +16,27 @@ describe('howItEnded', () => {
 describe('steps', () => {
 	it('keeps each command with its env once, in order', () => {
 		const check = { env: {}, run: 'npm test' };
+		const steps = (environment: string, ...list: Step[]) => list.map((step) => ({ environment, step }));
 		expect(
-			uniqueSteps([check, { env: { CI: '1' }, run: 'npm test' }, { ...check }, { env: {}, run: 'npm run lint' }]),
-		).toStrictEqual([check, { env: { CI: '1' }, run: 'npm test' }, { env: {}, run: 'npm run lint' }]);
+			uniqueSteps([
+				...steps('demo', check, { env: { CI: '1' }, run: 'npm test' }),
+				...steps('app', { ...check }, { env: {}, run: 'npm run lint' }),
+			]),
+		).toStrictEqual([
+			...steps('demo', check, { env: { CI: '1' }, run: 'npm test' }),
+			...steps('app', { env: {}, run: 'npm run lint' }),
+		]);
+	});
+
+	it('keeps a step that reads keys once for each environment', () => {
+		const { DATABASE_URL } = vaultKeys({ DATABASE_URL: {} }, new Map());
+		const migrateCheck = { env: { DATABASE_URL }, run: 'npm run db:check' };
+		const both = [
+			{ environment: 'demo', step: migrateCheck },
+			{ environment: 'demo', step: { ...migrateCheck } },
+			{ environment: 'app', step: migrateCheck },
+		];
+		expect(uniqueSteps(both).map(({ environment }) => environment)).toStrictEqual(['demo', 'app']);
 	});
 
 	it('reads every value before a step runs, and names the one that could not be read', async () => {

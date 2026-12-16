@@ -306,11 +306,16 @@ describe('vercel', () => {
 		});
 		const target = vercel({
 			environment: 'production',
-			ignore: ['BLOB_STORE_ID'],
+			ignore: ['EDGE_CONFIG'],
 			readable: ['NEXT_PUBLIC_*', 'APP_ID'],
 			token: 'op://Acme/Vercel/token',
 		});
-		expect(target.ignore).toStrictEqual(['BLOB_STORE_ID']);
+		expect(target.ignore).toStrictEqual([
+			'BLOB_READ_WRITE_TOKEN',
+			'BLOB_STORE_ID',
+			'BLOB_WEBHOOK_PUBLIC_KEY',
+			'EDGE_CONFIG',
+		]);
 		expect(await target.list(context)).toStrictEqual([
 			{ id: 'e1', key: 'A', lockedBecause: null, writtenAt: new Date('2025-12-15T12:00:00.000Z') },
 			{ id: 'e2', key: 'B', lockedBecause: 'shared by production, preview', writtenAt: null },
@@ -486,7 +491,7 @@ describe('vercel', () => {
 		expect(sent.at(-1)?.url).toBe('https://api.vercel.com/v10/projects/prj_root/env?teamId=team_r');
 		expect(sent.at(-1)?.headers.get('content-type')).toBe('application/json');
 		expect(target.name).toBe('Vercel');
-		expect(target.ignore).toStrictEqual([]);
+		expect(target.ignore).toStrictEqual(['BLOB_READ_WRITE_TOKEN', 'BLOB_STORE_ID', 'BLOB_WEBHOOK_PUBLIC_KEY']);
 
 		writeFileSync(path.join(root, '.vercel', 'project.json'), JSON.stringify({ orgId: 'user_1', projectId: 'prj_1' }));
 		await target.list(context);
