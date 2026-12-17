@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.8.0](https://github.com/owvy/ship/compare/ship-v0.7.0...ship-v0.8.0) (2026-12-17)
+
+
+### Features
+
+* code steps in ship.config.ts, and a Prisma migrations step plugin ([#32](https://github.com/owvy/ship/issues/32)) ([8be6f22](https://github.com/owvy/ship/commit/8be6f22dce93374f7cfc42a8c747cd22deccf365))
+* onBranch runs a deploy command on another branch at the shipped commit ([#33](https://github.com/owvy/ship/issues/33)) ([65fdc89](https://github.com/owvy/ship/commit/65fdc895d5ec51143a48a7b457a46fe1fb92986e))
+
 ## [0.7.0](https://github.com/owvy/ship/compare/ship-v0.6.0...ship-v0.7.0) (2026-12-17)
 
 

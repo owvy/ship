@@ -1,7 +1,7 @@
 {
   "name": "@owvy/ship",
   "description": "Ship apps from a checkout: changelog fragments, release notes and media, deploys with tags, 1Password keys synced to Vercel, and Slack release posts",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "license": "MIT",
   "author": "owvy (https://github.com/owvy)",
   "repository": {
