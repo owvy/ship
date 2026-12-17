@@ -6,6 +6,7 @@ import type { Context } from './context.js';
 import { buildChangelog } from '../changelog/build.js';
 import { checkChangelog } from '../changelog/check.js';
 import { deploy } from '../deploy/deploy.js';
+import { fromBranch } from '../deploy/from-branch.js';
 import { pending } from '../deploy/pending.js';
 import { record } from '../deploy/record.js';
 import { envCommand } from '../keys/env.js';
@@ -27,6 +28,7 @@ Usage:
   owvy-ship deploy <env> --dry-run                 print what deploy would do, and do none of it
   owvy-ship deploy <env> --skip-before-deploy      for an emergency fix: deploy without beforeDeploy
   owvy-ship record <env> [commit]                  tag a deploy as deploy/<env>/<time> and push it
+  owvy-ship from-branch <branch> -- <command>      a deploy step: run the command with <branch> moved to this commit
   owvy-ship notify <env> [--yes]                   post what the last deploy shipped to Slack
   owvy-ship env check|sync|pull <env> [--yes]     check, sync to the host, or write .env.local from the source
   owvy-ship --version                              the installed version
@@ -41,6 +43,7 @@ const commands: Readonly<Record<string, Command>> = {
 	'changelog check': checkChangelog,
 	deploy,
 	env: envCommand,
+	'from-branch': fromBranch,
 	init: async (context) => init(context),
 	notify,
 	pending,

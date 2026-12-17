@@ -97,7 +97,15 @@ npx owvy-ship record production <commit that is live>
 
 **An emergency fix** can skip `beforeDeploy` with `--skip-before-deploy`. The question says so, so nobody skips the tests by accident.
 
-**Something specific to one app,** such as wiping a demo database or pushing a deploy branch, is just another command in `deploy`.
+**Something specific to one app,** such as seeding a demo database, is just another command in `deploy`.
+
+**Deploying from another branch.** Some hosts tell deployments apart by their Git branch, such as a Vercel preview deployment of a `preview` branch. Wrap the deploy command in `from-branch`:
+
+```ts
+demo: { deploy: 'npx owvy-ship from-branch preview -- vercel deploy' },
+```
+
+It fast-forwards `preview` to the commit you are shipping, pushes it, runs `vercel deploy` with `preview` checked out, and always switches back. It never rewrites the branch: if `preview` has commits of its own, the deploy stops and you sort them out by hand. Create the branch once with `git push origin HEAD:preview`.
 
 ## Keys
 
@@ -404,6 +412,7 @@ owvy-ship deploy <env> --dry-run                  show what deploy would do
 owvy-ship deploy <env> --skip-before-deploy       an emergency fix, without beforeDeploy
 owvy-ship pending [env] [--preview]               what merged since the last deploy
 owvy-ship record <env> [commit]                   tag a deploy made some other way
+owvy-ship from-branch <branch> -- <command>       in deploy: run the command with <branch> moved to this commit
 owvy-ship notify <env> [--yes]                    post what the last deploy shipped to Slack
 owvy-ship env check|sync|pull <env>               check keys, copy them to the host, or write .env.local
 owvy-ship changelog check <pr>                    check a pull request's note and media (CI)
