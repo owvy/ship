@@ -384,7 +384,7 @@ In GitHub Actions, every secret and key ship reads is masked, so a command that 
 | `defaultBranch`                              | The branch deploys come from.                                                                                                                  | `main`                            |
 | `changelog.directory`                        | The changelog folder.                                                                                                                          | `changelog`                       |
 
-The GitHub repository is read from the `origin` remote, or `GITHUB_REPOSITORY` in Actions. A pull request is found from its squash-merge subject, `Title (#123)`.
+The GitHub repository is read from the `origin` remote, or `GITHUB_REPOSITORY` in Actions. A pull request is found from the commit that merged it: a squash merge (`Title (#123)`) or a merge commit (`Merge pull request #123 from …`, with the title in its body). Rebase merges leave no number in Git, so those commits are listed without a pull request.
 
 ### Key options
 
