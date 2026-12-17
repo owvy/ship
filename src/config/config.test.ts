@@ -43,7 +43,7 @@ describe('parseConfig', () => {
 			beforeDeploy: [],
 			confirmByTyping: false,
 			dependsOn: [],
-			deploy: [{ code: null, env: {}, run: 'vercel deploy' }],
+			deploy: [{ action: null, commands: ['vercel deploy'], env: {}, run: 'vercel deploy' }],
 			disabled: null,
 			keys: null,
 			name: 'demo',
@@ -54,13 +54,18 @@ describe('parseConfig', () => {
 			url: null,
 		});
 		expect(environments['production']).toMatchObject({
-			afterDeploy: [{ code: null, env: {}, run: 'npm run smoke' }],
-			beforeDeploy: [{ code: null, env: {}, run: 'npm test' }],
+			afterDeploy: [{ action: null, commands: ['npm run smoke'], env: {}, run: 'npm run smoke' }],
+			beforeDeploy: [{ action: null, commands: ['npm test'], env: {}, run: 'npm test' }],
 			confirmByTyping: true,
 			dependsOn: ['demo'],
 			deploy: [
-				{ code: null, env: {}, run: 'vercel env pull' },
-				{ code: null, env: { DATABASE_URL: 'op://Acme/Live/url' }, run: 'prisma migrate deploy' },
+				{ action: null, commands: ['vercel env pull'], env: {}, run: 'vercel env pull' },
+				{
+					action: null,
+					commands: ['prisma migrate deploy'],
+					env: { DATABASE_URL: 'op://Acme/Live/url' },
+					run: 'prisma migrate deploy',
+				},
 			],
 			disabled: 'Neon migration',
 			name: 'acme.app',
@@ -91,7 +96,10 @@ describe('parseConfig', () => {
 		const steps = parseConfig({ environments: { app: { afterDeploy: null, deploy: 'one' } } }, 'a/b').environments[
 			'app'
 		];
-		expect([steps?.afterDeploy, steps?.deploy]).toStrictEqual([[], [{ code: null, env: {}, run: 'one' }]]);
+		expect([steps?.afterDeploy, steps?.deploy]).toStrictEqual([
+			[],
+			[{ action: null, commands: ['one'], env: {}, run: 'one' }],
+		]);
 	});
 
 	it('reads overrides', () => {
@@ -291,14 +299,25 @@ describe('parseConfig', () => {
 		const code = async (): Promise<void> => {};
 		const deploy = (step: unknown) =>
 			parseConfig({ environments: { app: { deploy: step } } }, 'a/b').environments['app']?.deploy;
-		expect(deploy([{ name: 'Check', run: code }, 'echo after'])).toStrictEqual([
-			{ code, env: {}, run: 'Check' },
-			{ code: null, env: {}, run: 'echo after' },
+		expect(
+			deploy([{ name: 'Check', run: code }, 'echo after', { commands: ['vercel deploy'], name: 'Ship', run: code }]),
+		).toStrictEqual([
+			{ action: code, commands: [], env: {}, run: 'Check' },
+			{ action: null, commands: ['echo after'], env: {}, run: 'echo after' },
+			{ action: code, commands: ['vercel deploy'], env: {}, run: 'Ship' },
 		]);
 		const cases: [unknown, string][] = [
 			[{ run: code }, '"environments.app.deploy[0].name" is needed when run is code, to show the step.'],
 			[{ name: 'Tests', run: 'npm test' }, '"environments.app.deploy[0].name" is only for a step whose run is code.'],
 			[{ name: '', run: code }, '"environments.app.deploy[0].name" must be a non-empty string.'],
+			[
+				{ commands: ['vercel deploy'], run: 'npm test' },
+				'"environments.app.deploy[0].commands" is only for a step whose run is code.',
+			],
+			[
+				{ commands: 'vercel deploy', name: 'Ship', run: code },
+				'"environments.app.deploy[0].commands" must be a list of shell commands.',
+			],
 			[{ run: 3 }, '"environments.app.deploy[0].run" must be a command or an async function.'],
 		];
 		for (const [step, message] of cases) {

@@ -1,6 +1,13 @@
 import { createHash } from 'node:crypto';
 
-import { type AppliedMigration, historyProblem, matchesChecksum, urlProblem } from './prisma-history.js';
+import {
+	type AppliedMigration,
+	historyProblem,
+	historyTable,
+	matchesChecksum,
+	pgUrl,
+	urlProblem,
+} from './prisma-history.js';
 
 const sha = (text: string): string => createHash('sha256').update(text).digest('hex');
 const script = (name: string): string => `CREATE TABLE "${name}" ();\n`;
@@ -57,6 +64,9 @@ describe('urlProblem', () => {
 	it('takes a direct Postgres URL', () => {
 		expect(urlProblem('postgresql://owner:pw@ep-cool-1.eu.aws.neon.tech/db', ['app'])).toBeNull();
 		expect(urlProblem('postgres://postgres:pw@db.abc.supabase.co:5432/postgres', [])).toBeNull();
+		// A session pooler holds the lock, and a port alone says nothing about another host.
+		expect(urlProblem('postgres://u:pw@aws-0-eu.pooler.supabase.com:5432/postgres', [])).toBeNull();
+		expect(urlProblem('postgres://u:pw@db.internal.example.com:6543/app?pgbouncer=false', [])).toBeNull();
 	});
 
 	it('says what is wrong, never the URL', () => {
@@ -69,10 +79,16 @@ describe('urlProblem', () => {
 				"the migration URL is Neon's pooled connection",
 			],
 			[
-				'postgres://u:secret@aws-0-eu.pooler.supabase.com:5432/postgres',
-				"the migration URL is Supabase's pooled connection",
+				'postgres://u:secret@aws-0-eu.pooler.supabase.com:6543/postgres',
+				"the migration URL is Supabase's transaction pooler",
 			],
-			['postgres://u:secret@db.abc.supabase.co:6543/postgres', "the migration URL is Supabase's pooled connection"],
+			['postgres://u:secret@db.abc.supabase.co:6543/postgres', "the migration URL is Supabase's transaction pooler"],
+			['postgres://u:secret@db.example.com/app?pgbouncer=true', 'the migration URL is marked pgbouncer=true'],
+			['postgresql://%E0%A4%A:secret@db.example.com/app', "the migration URL isn't a valid URL."],
+			[
+				'postgresql://owner:secret@db.example.com/app?user=app_user',
+				'the migration URL connects as app_user, which this app keeps from changing tables.',
+			],
 			[
 				'postgresql://app%5Fuser:secret@ep-cool-1.neon.tech/db',
 				'the migration URL connects as app_user, which this app keeps from changing tables.',
@@ -88,5 +104,35 @@ describe('urlProblem', () => {
 	it('only refuses the users it is given', () => {
 		expect(urlProblem('postgresql://owner:pw@h/db', ['app_user'])).toBeNull();
 		expect(urlProblem('postgresql://app_user:pw@h:6544/db', [])).toBeNull();
+	});
+});
+
+describe('historyTable', () => {
+	it("is in the URL's schema, or public, quoted for SQL", () => {
+		expect(historyTable('postgresql://o:pw@h/db')).toStrictEqual({
+			schema: 'public',
+			table: '"public"."_prisma_migrations"',
+		});
+		expect(historyTable('postgresql://o:pw@h/db?schema=sho%22p')).toStrictEqual({
+			schema: 'sho"p',
+			table: '"sho""p"."_prisma_migrations"',
+		});
+	});
+});
+
+describe('pgUrl', () => {
+	it('says verify-full where pg reads it so, and changes nothing else', () => {
+		const cases: [string, string][] = [
+			['postgresql://o:pw@h/db?sslmode=require', 'postgresql://o:pw@h/db?sslmode=verify-full'],
+			['postgresql://o:pw@h/db?a=1&sslmode=prefer&b=2', 'postgresql://o:pw@h/db?a=1&sslmode=verify-full&b=2'],
+			['postgresql://o:pw@h/db?sslmode=verify-ca', 'postgresql://o:pw@h/db?sslmode=verify-full'],
+			['postgresql://o:pw@h/db?sslmode=disable', 'postgresql://o:pw@h/db?sslmode=disable'],
+			['postgresql://o:pw@h/db?sslmode=required', 'postgresql://o:pw@h/db?sslmode=required'],
+			['postgresql://o:pw@h/db?nosslmode=require', 'postgresql://o:pw@h/db?nosslmode=require'],
+			['postgresql://sslmode=require:pw@h/db', 'postgresql://sslmode=require:pw@h/db'],
+		];
+		for (const [url, expected] of cases) {
+			expect(pgUrl(url)).toBe(expected);
+		}
 	});
 });

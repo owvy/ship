@@ -10,16 +10,16 @@ import { errorText } from '../lib/text.js';
 
 /** A step whose secret references were read, ready to run. */
 export interface ReadyStep {
-	readonly code: null | StepCode;
+	readonly action: null | StepCode;
 	readonly env: Readonly<Record<string, string>>;
 	readonly run: string;
 	/** How the step is shown when it runs, when not by its command alone (see `shownStep`). */
 	readonly shown?: string;
 }
 
-/** A step that failed: a command that exited with something other than 0, or code that threw (null). */
+/** A step that failed: its exit code, or null for code that threw. */
 export interface FailedStep {
-	readonly code: null | number;
+	readonly exitCode: null | number;
 	readonly run: string;
 }
 
@@ -44,7 +44,7 @@ async function readValue(value: StepValue, readers: StepReaders): Promise<string
  */
 export const readySteps = async (steps: readonly Step[], readers: StepReaders): Promise<ReadyStep[]> =>
 	inOrder(steps, async (step) => ({
-		code: step.code,
+		action: step.action,
 		env: Object.fromEntries(
 			await inOrder(Object.entries(step.env), async ([name, value]) => {
 				try {
@@ -59,17 +59,17 @@ export const readySteps = async (steps: readonly Step[], readers: StepReaders): 
 		run: step.run,
 	}));
 
-/** Runs a code step: 0 when it finished, null when it threw, whose message it prints. */
-async function runCode(context: Context, code: StepCode, env: ReadyStep['env']): Promise<0 | null> {
+/** Runs a code step: the exit code it resolved to (0 for none), or null when it threw, whose message it prints. */
+async function runCode(context: Context, action: StepCode, env: ReadyStep['env']): Promise<null | number> {
 	try {
-		await code({
+		const exitCode = await action({
 			env,
 			print: context.print,
 			rootDirectory: context.rootDirectory,
 			runCommand: context.runCommand,
 			waitFor: context.waitFor,
 		});
-		return 0;
+		return exitCode ?? 0;
 	} catch (error) {
 		context.error(errorText(error));
 		return null;
@@ -84,10 +84,12 @@ export async function runSteps(
 ): Promise<FailedStep | null> {
 	for (const [index, step] of steps.entries()) {
 		context.print(`\n==> ${label} ${index + 1}/${steps.length}: ${step.shown ?? step.run}`);
-		const code =
-			step.code === null ? await context.runCommand(step.run, step.env) : await runCode(context, step.code, step.env);
-		if (code !== 0) {
-			return { code, run: step.run };
+		const exitCode =
+			step.action === null
+				? await context.runCommand(step.run, step.env)
+				: await runCode(context, step.action, step.env);
+		if (exitCode !== 0) {
+			return { exitCode, run: step.run };
 		}
 	}
 
@@ -113,7 +115,7 @@ export const shownStep = ({ site, step }: EnvironmentStep): string =>
 
 /** Whether two steps are the same: the same command or code, and env; from the same environment when they read keys. */
 const sameStep = (a: EnvironmentStep, b: EnvironmentStep): boolean =>
-	a.step.code === b.step.code &&
+	a.step.action === b.step.action &&
 	JSON.stringify(a.step) === JSON.stringify(b.step) &&
 	(!readsKeys(a.step) || a.environment === b.environment);
 
@@ -128,17 +130,17 @@ export const uniqueSteps = (steps: readonly EnvironmentStep[]): EnvironmentStep[
 
 /** How a failed step ended, in words: code that failed, stopped by hand, stopped, or its exit code. */
 export function howItEnded(step: FailedStep): string {
-	if (step.code === null) {
+	if (step.exitCode === null) {
 		return `\`${step.run}\` failed`;
 	}
 
-	if (step.code === signalExitCode('SIGINT')) {
+	if (step.exitCode === signalExitCode('SIGINT')) {
 		return `\`${step.run}\` was stopped with Ctrl-C`;
 	}
 
-	if (step.code === signalExitCode('SIGTERM')) {
+	if (step.exitCode === signalExitCode('SIGTERM')) {
 		return `\`${step.run}\` was stopped (SIGTERM)`;
 	}
 
-	return `\`${step.run}\` exited with ${step.code}`;
+	return `\`${step.run}\` exited with ${step.exitCode}`;
 }

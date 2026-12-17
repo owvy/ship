@@ -334,6 +334,21 @@ describe('where a deploy stops', () => {
 		expect(repo.sh('tag', '--list')).toBe('');
 	});
 
+	it('checks the commands a code step says it runs, and reads the number it resolves to as an exit code', async () => {
+		useEnvironments(
+			"{ app: { deploy: { commands: ['vercel deploy'], name: 'ship it', run: async (step) => step.runCommand('vercel deploy') }, afterDeploy: { name: 'smoke', run: async (step) => step.runCommand('fail smoke') } } }",
+		);
+		const dry = repo.context();
+		expect(await main(['deploy', 'app', '--dry-run'], dry)).toBe(0);
+		expect(dry.output.at(-1)).toContain('  check the Vercel CLI sign-in: vercel whoami');
+		expect(dry.output.at(-1)).toContain('Deploy app:\n  1. ship it\n');
+
+		const run = repo.context();
+		expect(await main(['deploy', 'app', '--yes'], run)).toBe(1);
+		expect(repo.commands).toStrictEqual(['vercel whoami', 'vercel deploy', 'fail smoke']);
+		expect(run.errors.at(-1)).toBe('!! app is LIVE, but `smoke` exited with 3.');
+	});
+
 	it('ships only the commit that was checked', async () => {
 		useEnvironments("{ app: { beforeDeploy: 'echo check', deploy: 'echo deploy' } }");
 		const dirtying = {

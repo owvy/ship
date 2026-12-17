@@ -11,9 +11,10 @@ const repo = useTestRepo();
 const ownerUrl = 'postgresql://owner:secret@ep-cool-1.eu.aws.neon.tech/db';
 
 /**
- * A stand-in for the app's `pg`. Its one table is fake-db.json: rows, null
- * for no table yet, or { "error": ... } for a query that fails. Each call
- * goes on fake-db.log, so tests see the connection end.
+ * A stand-in for the app's `pg`. Its database is fake-db.json: the history's
+ * rows, null for a new database, { "tables": true } for one with tables but
+ * no history, or { "error": ... } for a query that fails. Each call goes on
+ * fake-db.log, so tests see what was asked and the connection end.
  */
 const fakePg = `
 const { appendFileSync, readFileSync } = require('node:fs');
@@ -21,15 +22,21 @@ const path = require('node:path');
 const root = path.join(__dirname, '../..');
 const log = (line) => appendFileSync(path.join(root, 'fake-db.log'), line + '\\n');
 class Client {
-	constructor({ connectionString }) { this.url = connectionString; }
-	async connect() { log('connect'); if (this.url.includes('down')) throw new Error('connect ECONNREFUSED 127.0.0.1:5432'); }
-	async query(sql) {
-		log('query ' + sql);
-		const table = JSON.parse(readFileSync(path.join(root, 'fake-db.json'), 'utf8'));
-		if (!/^SELECT .+ FROM _prisma_migrations$/.test(sql)) { throw new Error('syntax error'); }
-		if (table === null) { throw Object.assign(new Error('relation "_prisma_migrations" does not exist'), { code: '42P01' }); }
-		if (!Array.isArray(table)) { throw typeof table.error === 'string' ? table.error : Object.assign(new Error(table.error.message), table.error); }
-		return { rows: table };
+	constructor(options) { this.options = options; }
+	async connect() {
+		log('connect ' + JSON.stringify(this.options));
+		if (this.options.connectionString.includes('down')) throw new Error('connect ECONNREFUSED 127.0.0.1:5432');
+	}
+	async query(sql, values = []) {
+		log('query ' + sql + ' ' + JSON.stringify(values));
+		const database = JSON.parse(readFileSync(path.join(root, 'fake-db.json'), 'utf8'));
+		const failure = Array.isArray(database) ? undefined : database?.error;
+		if (failure !== undefined) { throw typeof failure === 'string' ? failure : Object.assign(new Error(failure.message), failure); }
+		if (sql.startsWith('SELECT to_regclass($1)')) {
+			return { rows: [{ history: Array.isArray(database), tables: database !== null }] };
+		}
+		if (!/^SELECT .+ FROM "(?:[^"]|"")+"\\."_prisma_migrations"$/.test(sql)) { throw new Error('syntax error'); }
+		return { rows: database };
 	}
 	async end() { log('end'); }
 }
@@ -43,16 +50,16 @@ function setUp(table: unknown, folder = 'prisma/migrations'): void {
 	repo.write(`${folder}/migration_lock.toml`, 'provider = "postgresql"\n');
 	repo.write('node_modules/pg/package.json', '{ "name": "pg", "main": "index.js" }\n');
 	repo.write('node_modules/pg/index.js', fakePg);
+	repo.write('node_modules/prisma/package.json', '{ "name": "prisma" }\n');
 	repo.write('fake-db.json', JSON.stringify(table));
 	rmSync(path.join(repo.root(), 'fake-db.log'), { force: true });
 }
 
-/** What the fake database was asked, in order, with the query shortened. */
-const calls = (): string[] =>
-	readFileSync(path.join(repo.root(), 'fake-db.log'), 'utf8')
-		.trim()
-		.split('\n')
-		.map((line) => (line.startsWith('query SELECT ') ? 'query' : line));
+/** What the fake database was asked, in order, in full. */
+const asked = (): string[] => readFileSync(path.join(repo.root(), 'fake-db.log'), 'utf8').trim().split('\n');
+
+/** What the fake database was asked, in order, by the first word of each call. */
+const calls = (): string[] => asked().map((line) => line.split(' ', 1).join(''));
 
 /** Prisma's checksum of a migration.sql. */
 const sha = async (text: string): Promise<string> =>
@@ -62,6 +69,8 @@ const sha = async (text: string): Promise<string> =>
 interface Ran {
 	readonly commands: (readonly [string, Readonly<Record<string, string>> | undefined])[];
 	readonly error: string | null;
+	/** What the step resolved to: the exit code of its command, or null for nothing. */
+	readonly exitCode: null | number;
 	readonly output: string[];
 	readonly waits: string[];
 }
@@ -80,9 +89,9 @@ async function runStep(
 		throw new TypeError('expected a code step');
 	}
 
-	const ran: Ran = { commands: [], error: null, output: [], waits: [] };
+	const ran: Ran = { commands: [], error: null, exitCode: null, output: [], waits: [] };
 	try {
-		await step.run({
+		const ended = await step.run({
 			env: url === null ? {} : { DATABASE_URL: url },
 			print: (text) => {
 				ran.output.push(text);
@@ -97,7 +106,7 @@ async function runStep(
 				return work();
 			},
 		});
-		return ran;
+		return { ...ran, exitCode: ended ?? null };
 	} catch (error) {
 		return { ...ran, error: error instanceof Error ? error.message : String(error) };
 	}
@@ -127,12 +136,13 @@ describe('prismaMigrations', () => {
 		expect(check).toStrictEqual({
 			commands: [],
 			error: null,
+			exitCode: null,
 			output: ["The database's migration history matches the repo: 1 migration applied, 1 to apply."],
 			waits: ["Reading the database's migration history"],
 		});
-		expect(calls()).toStrictEqual(['connect', 'query', 'end']);
+		expect(calls()).toStrictEqual(['connect', 'query', 'query', 'end']);
 
-		const migrate = await runStep('migrate', { notUsers: ['app_user', 'other'] });
+		const migrate = await runStep('migrate', { refuseUsers: ['app_user', 'other'] });
 		expect([migrate.error, migrate.commands]).toStrictEqual([
 			null,
 			[['npx --no-install prisma migrate deploy', { DATABASE_URL: ownerUrl }]],
@@ -143,7 +153,7 @@ describe('prismaMigrations', () => {
 		setUp(null, 'db/migrations');
 		const check = await runStep('check', {
 			migrations: 'db/migrations',
-			notUsers: ['app_user'],
+			refuseUsers: ['app_user'],
 			url: 'postgresql://ep-cool-1.eu.aws.neon.tech/db',
 		});
 		expect([check.error, ...check.output]).toStrictEqual([
@@ -159,11 +169,14 @@ describe('prismaMigrations', () => {
 				{},
 				"Stopped before migrating: the database's migration history doesn't match the repo: 1_init changed since it was applied. Nothing was changed; fix the database by hand.",
 			],
-			[{ notUsers: ['app_user', 'owner'] }, 'Stopped before migrating: the migration URL connects as owner'],
+			[{ refuseUsers: ['app_user', 'owner'] }, 'Stopped before migrating: the migration URL connects as owner'],
 			[{ url: '' }, 'Stopped before migrating: the migration URL is empty.'],
 			[{ url: null }, 'Stopped before migrating: the migration URL is empty.'],
 			[{ migrations: 'nowhere' }, 'There is no migrations folder at'],
-			[{ url: 'postgresql://owner:secret@down.example/db' }, 'connect ECONNREFUSED'],
+			[
+				{ url: 'postgresql://owner:secret@down.example/db' },
+				"Stopped before migrating: couldn't read the database's migration history: connect ECONNREFUSED",
+			],
 		];
 		for (const [options, message] of cases) {
 			const ran = await runStep('migrate', options);
@@ -173,20 +186,69 @@ describe('prismaMigrations', () => {
 		}
 	});
 
-	it('passes on a failed query, after closing the connection', async () => {
-		const cases: [unknown, string][] = [
+	it('stops on a failed query, a database Prisma never migrated or rows that are not its own, after closing the connection', async () => {
+		const stopped = "Stopped before migrating: couldn't read the database's migration history: ";
+		const cases: [unknown, string, string[]][] = [
 			[
 				{ error: { code: '42501', message: 'permission denied for table _prisma_migrations' } },
 				'permission denied for table _prisma_migrations',
+				['connect', 'query', 'end'],
 			],
-			[{ error: 'Connection terminated unexpectedly' }, 'Connection terminated unexpectedly'],
+			[
+				{ error: 'Connection terminated unexpectedly' },
+				'Connection terminated unexpectedly',
+				['connect', 'query', 'end'],
+			],
+			[
+				{ tables: true },
+				'the schema "public" has tables but no _prisma_migrations, so Prisma never migrated it. Is it the right database, and the right schema (the URL\'s schema parameter, or public)?',
+				['connect', 'query', 'end'],
+			],
+			[
+				[{ checksum: 1, finished: true, name: '1_init', rolledBack: false }],
+				'"public"."_prisma_migrations" holds rows that aren\'t Prisma\'s',
+				['connect', 'query', 'query', 'end'],
+			],
 		];
-		for (const [table, message] of cases) {
-			setUp(table);
+		for (const [database, message, expected] of cases) {
+			setUp(database);
 			const ran = await runStep('migrate');
-			expect([ran.error, ran.commands]).toStrictEqual([message, []]);
-			expect(calls()).toStrictEqual(['connect', 'query', 'end']);
+			expect([ran.error, ran.commands]).toStrictEqual([stopped + message, []]);
+			expect(calls()).toStrictEqual(expected);
 		}
+	});
+
+	it("reads the history where Prisma keeps it: the URL's schema, with a time limit and the certificate checked", async () => {
+		setUp([]);
+		const url = 'postgresql://owner:secret@ep-cool-1.eu.aws.neon.tech/db?schema=sho"p&sslmode=require';
+		expect((await runStep('check', { url })).error).toBeNull();
+		expect(asked()).toStrictEqual([
+			`connect ${JSON.stringify({
+				connectionString: 'postgresql://owner:secret@ep-cool-1.eu.aws.neon.tech/db?schema=sho"p&sslmode=verify-full',
+				connectionTimeoutMillis: 15_000,
+				query_timeout: 15_000,
+			})}`,
+			`query SELECT to_regclass($1) IS NOT NULL AS history, EXISTS (SELECT FROM information_schema.tables WHERE table_schema = $2) AS tables ${JSON.stringify(['"sho""p"."_prisma_migrations"', 'sho"p'])}`,
+			'query SELECT migration_name AS name, checksum, finished_at IS NOT NULL AS finished, rolled_back_at IS NOT NULL AS "rolledBack" FROM "sho""p"."_prisma_migrations" []',
+			'end',
+		]);
+	});
+
+	it('stops before anything changes when the app has no Prisma CLI, or a migration has no SQL', async () => {
+		setUp([]);
+		// Before anything finds prisma here: Node keeps where it found a package.
+		rmSync(path.join(repo.root(), 'node_modules/prisma'), { recursive: true });
+		const ran = await runStep('migrate');
+		expect([ran.error, ran.commands]).toStrictEqual([
+			"The `prisma` package isn't installed in this app. Add it: npm install --save-dev prisma",
+			[],
+		]);
+
+		setUp([]);
+		repo.write('prisma/migrations/3_empty/notes.txt', 'no sql here\n');
+		expect((await runStep('check')).error).toBe(
+			`The migration 3_empty has no migration.sql in ${path.join(repo.root(), 'prisma/migrations')}.`,
+		);
 	});
 
 	it('says so when pg has no Client', async () => {
@@ -200,14 +262,12 @@ describe('prismaMigrations', () => {
 	it('says when the app has no pg, or the migrate command fails', async () => {
 		setUp([]);
 		// Before anything loads pg: Node keeps a module it loaded.
-		rmSync(path.join(repo.root(), 'node_modules'), { force: true, recursive: true });
+		rmSync(path.join(repo.root(), 'node_modules/pg'), { force: true, recursive: true });
 		expect((await runStep('check')).error).toContain(
 			"read the database with your app's `pg` package, which isn't installed.",
 		);
 
 		setUp([]);
-		expect((await runStep('migrate', { exitCode: 1 })).error).toBe(
-			'`npx --no-install prisma migrate deploy` failed (exit code 1).',
-		);
+		expect(await runStep('migrate', { exitCode: 130 })).toMatchObject({ error: null, exitCode: 130 });
 	});
 });

@@ -14,15 +14,22 @@ import path from 'node:path';
 import type { StepContext, StepOption, StepValue } from '../config/config.js';
 
 import { isRecord } from '../lib/json.js';
-import { plural } from '../lib/text.js';
-import { type AppliedMigration, historyProblem, type LocalMigration, urlProblem } from './prisma-history.js';
+import { errorText, plural } from '../lib/text.js';
+import {
+	type AppliedMigration,
+	historyProblem,
+	historyTable,
+	type LocalMigration,
+	pgUrl,
+	urlProblem,
+} from './prisma-history.js';
 
 /** Where the database is and what may migrate it. */
 export interface PrismaOptions {
 	/** Where the migrations are, from the repository root. Default: `prisma/migrations`. */
 	readonly migrations?: string;
-	/** Roles that must never run migrations, such as the app's own, which can't change tables. */
-	readonly notUsers?: readonly string[];
+	/** Database users that must never run migrations, such as the app's own, which can't change tables. */
+	readonly refuseUsers?: readonly string[];
 	/**
 	 * The owner's direct URL, read before anything changes and never printed:
 	 * one of the environment's keys, such as `keys.DATABASE_URL_UNPOOLED`, or
@@ -39,18 +46,25 @@ export interface PrismaSteps {
 	readonly migrate: StepOption;
 }
 
-/** What ship uses of `pg`: a client that connects, runs one query and ends. */
+/** What ship uses of `pg`: a client that connects, runs queries and ends. */
 interface PgClient {
 	readonly connect: () => Promise<unknown>;
 	readonly end: () => Promise<unknown>;
-	readonly query: (sql: string) => Promise<{ readonly rows: readonly AppliedMigration[] }>;
+	readonly query: (sql: string, values?: readonly string[]) => Promise<{ readonly rows: readonly unknown[] }>;
 }
 
 interface PgModule {
-	readonly Client: new (options: { readonly connectionString: string }) => PgClient;
+	readonly Client: new (options: {
+		readonly connectionString: string;
+		readonly connectionTimeoutMillis: number;
+		readonly query_timeout: number;
+	}) => PgClient;
 }
 
 const isPgModule = (value: unknown): value is PgModule => isRecord(value) && typeof value['Client'] === 'function';
+
+/** How long connecting, and each query, may take: a database that doesn't answer stops the step. */
+const databaseTimeout = 15_000;
 
 /** The app's own `pg`, so ship adds no database driver of its own. */
 function appPg(rootDirectory: string): PgModule {
@@ -68,24 +82,69 @@ function appPg(rootDirectory: string): PgModule {
 	);
 }
 
-/** Postgres's code for a missing table: no `_prisma_migrations` yet, so nothing was applied. */
-const undefinedTable = '42P01';
-
-/** The database's `_prisma_migrations` rows. Only reads. */
-async function readApplied(rootDirectory: string, url: string): Promise<readonly AppliedMigration[]> {
-	const client = new (appPg(rootDirectory).Client)({ connectionString: url });
-	await client.connect();
+/** Stops unless the app has the Prisma CLI, which `migrate` runs: better known before anything changes. */
+function needPrismaCli(rootDirectory: string): void {
 	try {
-		const { rows } = await client.query(
-			`SELECT migration_name AS name, checksum, finished_at IS NOT NULL AS finished, rolled_back_at IS NOT NULL AS "rolledBack" FROM _prisma_migrations`,
-		);
-		return rows;
-	} catch (error) {
-		if (isRecord(error) && error['code'] === undefinedTable) {
+		createRequire(path.join(rootDirectory, 'package.json')).resolve('prisma/package.json');
+	} catch {
+		throw new Error("The `prisma` package isn't installed in this app. Add it: npm install --save-dev prisma");
+	}
+}
+
+const isApplied = (row: unknown): row is AppliedMigration =>
+	isRecord(row) &&
+	typeof row['name'] === 'string' &&
+	typeof row['checksum'] === 'string' &&
+	typeof row['finished'] === 'boolean' &&
+	typeof row['rolledBack'] === 'boolean';
+
+/**
+ * The history's rows, read with `client`. Without the table, a schema with
+ * no tables is a new database, and nothing was applied; one with tables
+ * isn't the database Prisma migrated, or not its schema.
+ */
+async function readHistory(client: PgClient, url: string): Promise<readonly AppliedMigration[]> {
+	const { schema, table } = historyTable(url);
+	const found = await client.query(
+		'SELECT to_regclass($1) IS NOT NULL AS history, EXISTS (SELECT FROM information_schema.tables WHERE table_schema = $2) AS tables',
+		[table, schema],
+	);
+	const [state] = found.rows;
+	if (!isRecord(state) || state['history'] !== true) {
+		if (isRecord(state) && state['tables'] === false) {
 			return [];
 		}
 
-		throw error;
+		throw new Error(
+			`the schema "${schema}" has tables but no _prisma_migrations, so Prisma never migrated it. Is it the right database, and the right schema (the URL's schema parameter, or public)?`,
+		);
+	}
+
+	const { rows } = await client.query(
+		`SELECT migration_name AS name, checksum, finished_at IS NOT NULL AS finished, rolled_back_at IS NOT NULL AS "rolledBack" FROM ${table}`,
+	);
+	const applied = rows.filter((row) => isApplied(row));
+	if (applied.length !== rows.length) {
+		throw new Error(`${table} holds rows that aren't Prisma's`);
+	}
+
+	return applied;
+}
+
+/** The database's `_prisma_migrations` rows. Only reads. */
+async function readApplied(rootDirectory: string, url: string): Promise<readonly AppliedMigration[]> {
+	const client = new (appPg(rootDirectory).Client)({
+		connectionString: pgUrl(url),
+		connectionTimeoutMillis: databaseTimeout,
+		query_timeout: databaseTimeout,
+	});
+	try {
+		await client.connect();
+		return await readHistory(client, url);
+	} catch (error) {
+		throw new Error(`Stopped before migrating: couldn't read the database's migration history: ${errorText(error)}`, {
+			cause: error,
+		});
 	} finally {
 		await client.end();
 	}
@@ -99,29 +158,39 @@ async function readFolder(folder: string): Promise<Dirent[]> {
 	}
 }
 
+/** A migration's `migration.sql`, each byte as one character (see `LocalMigration`). */
+async function readSql(folder: string, name: string): Promise<string> {
+	try {
+		return await readFile(path.join(folder, name, 'migration.sql'), 'latin1');
+	} catch {
+		throw new Error(`The migration ${name} has no migration.sql in ${folder}.`);
+	}
+}
+
 /** The repo's migrations, each with its `migration.sql`. */
 async function readLocal(folder: string): Promise<LocalMigration[]> {
 	const entries = await readFolder(folder);
 	return Promise.all(
 		entries
 			.filter((entry) => entry.isDirectory())
-			.map(async ({ name }) => ({ name, sql: await readFile(path.join(folder, name, 'migration.sql'), 'utf8') })),
+			.map(async ({ name }) => ({ name, sql: await readSql(folder, name) })),
 	);
 }
 
 interface Settings {
 	readonly folder: string;
-	readonly notUsers: readonly string[];
+	readonly refuseUsers: readonly string[];
 }
 
 /** Stops with the reason the database can't take `prisma migrate deploy` now; says how far behind it is otherwise. */
 async function checkDatabase(step: StepContext, settings: Settings): Promise<string> {
 	const url = step.env['DATABASE_URL'] ?? '';
-	const problem = urlProblem(url, settings.notUsers);
+	const problem = urlProblem(url, settings.refuseUsers);
 	if (problem !== null) {
 		throw new Error(`Stopped before migrating: ${problem}`);
 	}
 
+	needPrismaCli(step.rootDirectory);
 	const local = await readLocal(path.resolve(step.rootDirectory, settings.folder));
 	const applied = await step.waitFor("Reading the database's migration history", async () =>
 		readApplied(step.rootDirectory, url),
@@ -147,12 +216,12 @@ const migrateCommand = 'npx --no-install prisma migrate deploy';
  * The Prisma Migrate steps for one database URL, the same for every
  * environment: each reads its own value of `url` when it is a key.
  *
- *     const database = prismaMigrations({ url: keys.DATABASE_URL_UNPOOLED, notUsers: ['app_user'] });
+ *     const database = prismaMigrations({ url: keys.DATABASE_URL_UNPOOLED, refuseUsers: ['app_user'] });
  *     beforeDeploy: [database.check, 'npm test'],
  *     deploy: [database.migrate, 'vercel deploy --prod'],
  */
 export function prismaMigrations(options: PrismaOptions): PrismaSteps {
-	const settings = { folder: options.migrations ?? 'prisma/migrations', notUsers: options.notUsers ?? [] };
+	const settings = { folder: options.migrations ?? 'prisma/migrations', refuseUsers: options.refuseUsers ?? [] };
 	const env = { DATABASE_URL: options.url };
 	return {
 		check: {
@@ -163,14 +232,12 @@ export function prismaMigrations(options: PrismaOptions): PrismaSteps {
 			},
 		},
 		migrate: {
+			commands: [migrateCommand],
 			env,
 			name: `prisma: check again, then ${migrateCommand}`,
 			run: async (step: StepContext) => {
 				const url = await checkDatabase(step, settings);
-				const code = await step.runCommand(migrateCommand, { DATABASE_URL: url });
-				if (code !== 0) {
-					throw new Error(`\`${migrateCommand}\` failed (exit code ${code}).`);
-				}
+				return step.runCommand(migrateCommand, { DATABASE_URL: url });
 			},
 		},
 	};

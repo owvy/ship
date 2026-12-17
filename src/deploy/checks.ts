@@ -35,12 +35,10 @@ export async function checkoutProblems(context: Context, config: ShipConfig, cha
 	];
 }
 
-/** Every shell command a deploy of `chain` runs; code steps run none of their own. */
+/** Every shell command a deploy of `chain` runs: each command step, and what each code step says it runs. */
 export const chainCommands = (chain: Chain): string[] =>
 	chain.flatMap(([, each]) =>
-		[...each.beforeDeploy, ...each.deploy, ...each.afterDeploy]
-			.filter(({ code }) => code === null)
-			.map(({ run }) => run),
+		[...each.beforeDeploy, ...each.deploy, ...each.afterDeploy].flatMap(({ commands }) => commands),
 	);
 
 /** The key checks a deploy of `chain` makes: one for each environment with keys. */
