@@ -11,7 +11,6 @@ import { record } from '../deploy/record.js';
 import { envCommand } from '../keys/env.js';
 import { CommandError } from '../lib/errors.js';
 import { errorText } from '../lib/text.js';
-import { prisma } from '../prisma/prisma.js';
 import { notify } from '../release/notify.js';
 import { init } from './init.js';
 import { pickCommand } from './menu.js';
@@ -30,7 +29,6 @@ Usage:
   owvy-ship record <env> [commit]                  tag a deploy as deploy/<env>/<time> and push it
   owvy-ship notify <env> [--yes]                   post what the last deploy shipped to Slack
   owvy-ship env check|sync|pull <env> [--yes]     check, sync to the host, or write .env.local from the source
-  owvy-ship prisma check|migrate                   a deploy step: check DATABASE_URL's migration history, then migrate
   owvy-ship --version                              the installed version
 
 Run it without a command in a terminal to pick one from a menu.
@@ -46,7 +44,6 @@ const commands: Readonly<Record<string, Command>> = {
 	init: async (context) => init(context),
 	notify,
 	pending,
-	prisma,
 	record,
 };
 

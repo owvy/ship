@@ -90,27 +90,27 @@ function parseUrl(url: string): null | URL {
  */
 export function urlProblem(url: string, notUsers: readonly string[]): string | null {
 	if (url === '') {
-		return 'DATABASE_URL is empty. Give the step the owner URL, such as env: { DATABASE_URL: keys.DATABASE_URL_UNPOOLED }.';
+		return "the migration URL is empty. Give prismaMigrations({ url }) the owner's URL, such as keys.DATABASE_URL_UNPOOLED.";
 	}
 
 	const parsed = parseUrl(url);
 	if (parsed === null) {
-		return "DATABASE_URL isn't a valid URL.";
+		return "the migration URL isn't a valid URL.";
 	}
 
 	if (!['postgres:', 'postgresql:'].includes(parsed.protocol)) {
-		return "DATABASE_URL isn't a postgresql:// URL.";
+		return "the migration URL isn't a postgresql:// URL.";
 	}
 
 	const pooler = poolers.find(
 		({ host, port }) => host.test(parsed.hostname) && (port === undefined || parsed.port === port),
 	);
 	if (pooler !== undefined) {
-		return `DATABASE_URL is ${pooler.name}'s pooled connection, which can't hold Prisma's migration lock. Use the direct one.`;
+		return `the migration URL is ${pooler.name}'s pooled connection, which can't hold Prisma's migration lock. Use the direct one.`;
 	}
 
 	const user = decodeURIComponent(parsed.username);
 	return notUsers.includes(user)
-		? `DATABASE_URL connects as ${user}, which this app keeps from changing tables. Use the owner's URL.`
+		? `the migration URL connects as ${user}, which this app keeps from changing tables. Use the owner's URL.`
 		: null;
 }

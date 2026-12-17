@@ -1,24 +1,25 @@
 import type { Context } from '../cli/context.js';
-import type { Step, StepValue } from '../config/config.js';
+import type { Step, StepCode, StepValue } from '../config/config.js';
 
 import { signalExitCode } from '../cli/terminal.js';
 import { isKeyReference, type KeyReference } from '../keys/keys.js';
 import { CommandError } from '../lib/errors.js';
 import { inOrder } from '../lib/in-order.js';
 import { isSecretReference } from '../lib/secrets.js';
-import { errorText, unique } from '../lib/text.js';
+import { errorText } from '../lib/text.js';
 
 /** A step whose secret references were read, ready to run. */
 export interface ReadyStep {
+	readonly code: null | StepCode;
 	readonly env: Readonly<Record<string, string>>;
 	readonly run: string;
 	/** How the step is shown when it runs, when not by its command alone (see `shownStep`). */
 	readonly shown?: string;
 }
 
-/** A command that exited with something other than 0. */
+/** A step that failed: a command that exited with something other than 0, or code that threw (null). */
 export interface FailedStep {
-	readonly code: number;
+	readonly code: null | number;
 	readonly run: string;
 }
 
@@ -43,6 +44,7 @@ async function readValue(value: StepValue, readers: StepReaders): Promise<string
  */
 export const readySteps = async (steps: readonly Step[], readers: StepReaders): Promise<ReadyStep[]> =>
 	inOrder(steps, async (step) => ({
+		code: step.code,
 		env: Object.fromEntries(
 			await inOrder(Object.entries(step.env), async ([name, value]) => {
 				try {
@@ -57,6 +59,23 @@ export const readySteps = async (steps: readonly Step[], readers: StepReaders): 
 		run: step.run,
 	}));
 
+/** Runs a code step: 0 when it finished, null when it threw, whose message it prints. */
+async function runCode(context: Context, code: StepCode, env: ReadyStep['env']): Promise<0 | null> {
+	try {
+		await code({
+			env,
+			print: context.print,
+			rootDirectory: context.rootDirectory,
+			runCommand: context.runCommand,
+			waitFor: context.waitFor,
+		});
+		return 0;
+	} catch (error) {
+		context.error(errorText(error));
+		return null;
+	}
+}
+
 /** Runs `steps` in order and stops at the first that fails, which it returns; null when all passed. */
 export async function runSteps(
 	context: Context,
@@ -65,7 +84,8 @@ export async function runSteps(
 ): Promise<FailedStep | null> {
 	for (const [index, step] of steps.entries()) {
 		context.print(`\n==> ${label} ${index + 1}/${steps.length}: ${step.shown ?? step.run}`);
-		const code = await context.runCommand(step.run, step.env);
+		const code =
+			step.code === null ? await context.runCommand(step.run, step.env) : await runCode(context, step.code, step.env);
 		if (code !== 0) {
 			return { code, run: step.run };
 		}
@@ -91,6 +111,12 @@ const readsKeys = (step: Step): boolean => Object.values(step.env).some((value) 
 export const shownStep = ({ site, step }: EnvironmentStep): string =>
 	readsKeys(step) ? `${step.run} (for ${site})` : step.run;
 
+/** Whether two steps are the same: the same command or code, and env; from the same environment when they read keys. */
+const sameStep = (a: EnvironmentStep, b: EnvironmentStep): boolean =>
+	a.step.code === b.step.code &&
+	JSON.stringify(a.step) === JSON.stringify(b.step) &&
+	(!readsKeys(a.step) || a.environment === b.environment);
+
 /**
  * `steps` with each command (and its env) once, in order: environments may
  * share their checks, such as `npm test`. A step that reads keys reads its
@@ -98,10 +124,14 @@ export const shownStep = ({ site, step }: EnvironmentStep): string =>
  * same environment.
  */
 export const uniqueSteps = (steps: readonly EnvironmentStep[]): EnvironmentStep[] =>
-	unique(steps, ({ environment, step }) => `${readsKeys(step) ? environment : ''}\n${JSON.stringify(step)}`);
+	steps.filter((each, index) => steps.findIndex((other) => sameStep(other, each)) === index);
 
-/** How a failed step ended, in words: stopped by hand, stopped, or its exit code. */
+/** How a failed step ended, in words: code that failed, stopped by hand, stopped, or its exit code. */
 export function howItEnded(step: FailedStep): string {
+	if (step.code === null) {
+		return `\`${step.run}\` failed`;
+	}
+
 	if (step.code === signalExitCode('SIGINT')) {
 		return `\`${step.run}\` was stopped with Ctrl-C`;
 	}

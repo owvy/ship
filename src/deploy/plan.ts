@@ -70,7 +70,7 @@ function syncStep({ keys, syncKeysOnDeploy, syncKeysTo }: Environment): Step[] {
 		syncKeysOnDeploy === 'all' || keys.source.editedAt === undefined
 			? ''
 			: ` (only those changed since ${syncKeysTo.name} got them)`;
-	return [{ env: {}, run: from + only }];
+	return [{ code: null, env: {}, run: from + only }];
 }
 
 /** What deploying one environment does: its keys to `syncKeysTo`, its commands, then the tag. */

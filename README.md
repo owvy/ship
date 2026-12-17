@@ -99,17 +99,35 @@ npx owvy-ship record production <commit that is live>
 
 **Something specific to one app,** such as wiping a demo database or pushing a deploy branch, is just another command in `deploy`.
 
-**Prisma migrations** take two commands, both given the owner's direct URL as `DATABASE_URL`. `owvy-ship prisma check` in `beforeDeploy` stops the deploy before anything changes when the database's migration history doesn't match the repo: a migration the repo doesn't have, one that failed halfway, or one whose SQL changed since it ran. Migrations the database doesn't have yet are fine. `owvy-ship prisma migrate` in `deploy` checks again, then runs `prisma migrate deploy`. Both refuse a pooled URL (Neon's and Supabase's), which can't hold Prisma's migration lock, and `--not-user` refuses your app's own role. They read the database with your app's `pg` package, only read it, and never print the URL.
+**A step can be code** when a command isn't enough: `{ name, run: async (step) => {}, env }`. `step.env` holds the step's `env` with each secret and key read, and `step.print`, `step.runCommand`, `step.waitFor` and `step.rootDirectory` do what they say. Throwing stops the deploy with the error's message; in `beforeDeploy`, that is before anything changes. The `name` is what the plan and the log show. A step plugin is just a function that returns such steps.
 
 ```ts
-const owner = { DATABASE_URL: keys.DATABASE_URL_UNPOOLED };
+import type { StepOption } from '@owvy/ship';
 
-// in each environment:
-beforeDeploy: [{ run: 'npx owvy-ship prisma check --not-user app_user', env: owner }, 'npm test'],
-deploy: [{ run: 'npx owvy-ship prisma migrate --not-user app_user', env: owner }, 'vercel deploy --prod'],
+const seedCheck: StepOption = {
+  name: 'check the seed data',
+  env: { DATABASE_URL: keys.DATABASE_URL_UNPOOLED },
+  run: async (step) => {
+    if ((await step.runCommand('npm run seed:check', step.env)) !== 0) {
+      throw new Error('The seed data is out of date: run npm run seed:update.');
+    }
+  },
+};
 ```
 
-Migrations run before the new code goes live, while the old code still serves, so a migration should only add. Drop a column in a later deploy, once no code reads it. Use `--migrations <folder>` when they aren't in `prisma/migrations`.
+**Prisma migrations** come as a step plugin, `prismaMigrations`, with two steps. `check`, in `beforeDeploy`, stops the deploy before anything changes when the database's migration history doesn't match the repo: a migration the repo doesn't have, one that failed halfway, or one whose SQL changed since it ran. Migrations the database doesn't have yet are fine. `migrate`, in `deploy`, checks again, then runs `prisma migrate deploy` with `DATABASE_URL` set to `url`. Both refuse a pooled URL (Neon's and Supabase's), which can't hold Prisma's migration lock, and any role in `notUsers`, such as your app's own. They read the database with your app's `pg` package, only read it, and never print the URL.
+
+```ts
+import { prismaMigrations } from '@owvy/ship/plugins';
+
+const database = prismaMigrations({ url: keys.DATABASE_URL_UNPOOLED, notUsers: ['app_user'] });
+
+// in each environment, which reads its own DATABASE_URL_UNPOOLED:
+beforeDeploy: [database.check, 'npm test'],
+deploy: [database.migrate, 'vercel deploy --prod'],
+```
+
+Migrations run before the new code goes live, while the old code still serves, so a migration should only add. Drop a column in a later deploy, once no code reads it. Pass `migrations: 'db/migrations'` when they aren't in `prisma/migrations`.
 
 ## Keys
 
@@ -342,7 +360,7 @@ Not part of ship, and all optional. These are what we use with it; pick what fit
 | `syncKeysOnDeploy` | Which keys a deploy copies to `syncKeysTo`: `'changed'` (since it got them), `'all'` (the source always wins) or `'never'` (only `env sync` copies them). | `'changed'`             |
 | `notify`           | Post each deploy to Slack.                                                                                                                                | `false`                 |
 
-A command is a string, or `{ run, env }` to give it its own environment variables. An `env` value can be a secret reference, read before anything changes and never printed: `op://vault/item/field` (1Password), `env:NAME` (an environment variable) or `cmd:<command>` (what a command prints). It can also be one of the environment's keys, such as `keys.DATABASE_URL_UNPOOLED`, in `beforeDeploy` too: each environment's `beforeDeploy` reads its own keys, so a check such as `{ run: 'npm run db:check', env: { DATABASE_URL: keys.DATABASE_URL_UNPOOLED } }` can stop a deploy before anything changes. No other command gets the keys' values.
+A step is a command, `{ run, env }` to give a command its own environment variables, or code: `{ name, run: async (step) => {}, env }` ([Deploy](#deploy)). An `env` value can be a secret reference, read before anything changes and never printed: `op://vault/item/field` (1Password), `env:NAME` (an environment variable) or `cmd:<command>` (what a command prints). It can also be one of the environment's keys, such as `keys.DATABASE_URL_UNPOOLED`, in `beforeDeploy` too: each environment's `beforeDeploy` reads its own keys, so a check such as `{ run: 'npm run db:check', env: { DATABASE_URL: keys.DATABASE_URL_UNPOOLED } }` can stop a deploy before anything changes. No other command gets the keys' values.
 
 In GitHub Actions, every secret and key ship reads is masked, so a command that prints one by mistake shows `***` in the log.
 
@@ -370,6 +388,7 @@ The GitHub repository is read from the `origin` remote, or `GITHUB_REPOSITORY` i
 | Plugin                                                       | What it does                                                                                                                                                                                                                                                                                                                                                                                               |
 | ------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `onePasswordKeys({ vault, items, keys, shared?, account? })` | Reads the item an environment picks with the `op` CLI. A key is the field with its name. Never writes to 1Password.                                                                                                                                                                                                                                                                                        |
+| `prismaMigrations({ url, notUsers?, migrations? })`          | Two deploy steps, `check` and `migrate`, for an app on Prisma Migrate and Postgres ([Deploy](#deploy)). Reads the database with the app's own `pg`.                                                                                                                                                                                                                                                        |
 | `vercel({ environment, readable?, ignore?, token? })`        | Writes to one environment of the Vercel project `vercel link` saved (or `VERCEL_PROJECT_ID`), signed in with `vercel login`, `VERCEL_TOKEN` or `token: 'op://…'`. `readable` changes which keys stay readable (default `NEXT_PUBLIC_*`). The variables a connected Blob store adds (`BLOB_READ_WRITE_TOKEN`, `BLOB_STORE_ID`, `BLOB_WEBHOOK_PUBLIC_KEY`) are never listed as unknown; `ignore` names more. |
 
 ### Your own vault or host
@@ -420,7 +439,6 @@ owvy-ship notify <env> [--yes]                    post what the last deploy ship
 owvy-ship env check|sync|pull <env>               check keys, copy them to the host, or write .env.local
 owvy-ship changelog check <pr>                    check a pull request's note and media (CI)
 owvy-ship changelog build                         move merged notes into HISTORY.md (CI)
-owvy-ship prisma check|migrate [--not-user <name>] check the migration history, then migrate
 owvy-ship --version                               the installed version
 ```
 

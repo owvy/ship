@@ -26,7 +26,16 @@ import {
 	textOr,
 } from './schema.js';
 
-export type { Environment, EnvironmentKeys, EnvironmentOptions, Step, StepOption, StepValue } from './environments.js';
+export type {
+	Environment,
+	EnvironmentKeys,
+	EnvironmentOptions,
+	Step,
+	StepCode,
+	StepContext,
+	StepOption,
+	StepValue,
+} from './environments.js';
 export { configFileName } from './schema.js';
 
 /** The settings of `ship.config.ts`, with defaults filled in. */

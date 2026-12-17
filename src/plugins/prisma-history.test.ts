@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 
-import { type AppliedMigration, historyProblem, matchesChecksum, urlProblem } from './history.js';
+import { type AppliedMigration, historyProblem, matchesChecksum, urlProblem } from './prisma-history.js';
 
 const sha = (text: string): string => createHash('sha256').update(text).digest('hex');
 const script = (name: string): string => `CREATE TABLE "${name}" ();\n`;
@@ -61,18 +61,21 @@ describe('urlProblem', () => {
 
 	it('says what is wrong, never the URL', () => {
 		const cases: [string, string][] = [
-			['', 'DATABASE_URL is empty.'],
-			['not a url', "DATABASE_URL isn't a valid URL."],
-			['mysql://u:secret@h/db', "DATABASE_URL isn't a postgresql:// URL."],
-			['postgresql://owner:secret@ep-cool-1-pooler.eu.aws.neon.tech/db', "DATABASE_URL is Neon's pooled connection"],
+			['', 'the migration URL is empty.'],
+			['not a url', "the migration URL isn't a valid URL."],
+			['mysql://u:secret@h/db', "the migration URL isn't a postgresql:// URL."],
+			[
+				'postgresql://owner:secret@ep-cool-1-pooler.eu.aws.neon.tech/db',
+				"the migration URL is Neon's pooled connection",
+			],
 			[
 				'postgres://u:secret@aws-0-eu.pooler.supabase.com:5432/postgres',
-				"DATABASE_URL is Supabase's pooled connection",
+				"the migration URL is Supabase's pooled connection",
 			],
-			['postgres://u:secret@db.abc.supabase.co:6543/postgres', "DATABASE_URL is Supabase's pooled connection"],
+			['postgres://u:secret@db.abc.supabase.co:6543/postgres', "the migration URL is Supabase's pooled connection"],
 			[
 				'postgresql://app%5Fuser:secret@ep-cool-1.neon.tech/db',
-				'DATABASE_URL connects as app_user, which this app keeps from changing tables.',
+				'the migration URL connects as app_user, which this app keeps from changing tables.',
 			],
 		];
 		for (const [url, message] of cases) {

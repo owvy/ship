@@ -22,19 +22,43 @@ import { configProblem, flag, namedRecord, optionalText, options, text, textList
  */
 export type StepValue = KeyReference | string;
 
-/** One shell command of a deploy, with the environment variables it gets. */
+/** What a code step gets: its `env` with every value read, and ways to print and run commands. */
+export interface StepContext {
+	/** The step's `env`, each secret and key read. Never print a value. */
+	readonly env: Readonly<Record<string, string>>;
+	readonly print: (text: string) => void;
+	/** The repository root, where commands run. */
+	readonly rootDirectory: string;
+	/** Runs a shell command at the repository root, adding `env` to its environment; resolves to its exit code. */
+	readonly runCommand: (command: string, env?: Readonly<Record<string, string>>) => Promise<number>;
+	/** Runs `work` while a spinner shows `label` in a terminal; elsewhere it only runs it. */
+	readonly waitFor: <Result>(label: string, work: () => Promise<Result>) => Promise<Result>;
+}
+
+/** A code step's work: throwing stops the deploy, with the error's message. */
+export type StepCode = (step: StepContext) => Promise<void>;
+
+/** One step of a deploy: a shell command, or code, with the environment variables it gets. */
 export interface Step {
+	/** For a code step, what runs in place of a command; null for a shell command. */
+	readonly code: null | StepCode;
 	/**
-	 * Extra environment variables for this command only. A secret reference
+	 * Extra environment variables for this step only. A secret reference
 	 * or a key is read before anything changes and never printed.
 	 */
 	readonly env: Readonly<Record<string, StepValue>>;
-	/** The shell command, run at the repository root. */
+	/** The shell command, run at the repository root; for a code step, its name. */
 	readonly run: string;
 }
 
-/** A step as written in `ship.config.ts`: a command, or a command with its environment. */
-export type StepOption = string | { readonly env?: Readonly<Record<string, StepValue>>; readonly run: string };
+/**
+ * A step as written in `ship.config.ts`: a command, a command with its
+ * environment, or code with a name, such as a plugin's step.
+ */
+export type StepOption =
+	| string
+	| { readonly env?: Readonly<Record<string, StepValue>>; readonly name: string; readonly run: StepCode }
+	| { readonly env?: Readonly<Record<string, StepValue>>; readonly run: string };
 
 /**
  * What `deploy` writes to `syncKeysTo` before the deploy commands: the keys
@@ -155,11 +179,36 @@ const stepEnv = namedRecord(
 	{ example: "{ DATABASE_URL: 'op://Acme/Live/DATABASE_URL' }", keyRule: 'is not a valid variable name' },
 	stepValue,
 );
-const stepObject = options({ env: stepEnv, run: text() }, { notObject: 'must be a command or { run, env }' });
+const stepCode = z.custom<StepCode>((value) => typeof value === 'function');
+const stepObject = options(
+	{
+		env: stepEnv,
+		name: optionalText(),
+		run: z.union([text(), stepCode], { error: 'must be a command or an async function' }),
+	},
+	{ notObject: 'must be a command, { run, env } or { name, run: async (step) => {}, env }' },
+).check(
+	z.superRefine(({ name, run }, context) => {
+		if ((typeof run === 'string') !== (name === null)) {
+			context.addIssue({
+				code: 'custom',
+				input: name,
+				message:
+					name === null ? 'is needed when run is code, to show the step' : 'is only for a step whose run is code',
+				path: ['name'],
+			});
+		}
+	}),
+);
 const stringAsRun = z.transform((value: unknown) => (typeof value === 'string' ? { run: value } : value));
 
-/** A command, or `{ run, env }`; a plain string becomes `{ run }`. */
-const step = z.pipe(stringAsRun, stepObject);
+/** A command, `{ run, env }`, or code: `{ name, run: async (step) => {}, env }`. A code step needs a name to show. */
+const step = z.pipe(
+	z.pipe(stringAsRun, stepObject),
+	z.transform(({ env, name, run }): Step =>
+		typeof run === 'string' ? { code: null, env, run } : { code: run, env, run: name ?? 'code step' },
+	),
+);
 
 /** One step or a list of them; left out (or null) is none. */
 const steps = z.pipe(
