@@ -3,6 +3,7 @@ import type { Environment, ShipConfig } from '../config/config.js';
 
 import { type PreparedEnvironment, prepareForDeploy } from '../keys/env.js';
 import { CommandError } from '../lib/errors.js';
+import { gitSaysYes } from '../lib/git.js';
 import { inOrder } from '../lib/in-order.js';
 import { signInChecks } from './sign-ins.js';
 import { vercelIgnoreProblem } from './vercel-ignore.js';
@@ -16,16 +17,27 @@ const commandNotFound = 127;
 /**
  * Why the checkout can't be deployed: it must be clean and, unless every
  * environment of `chain` has `anyBranch`, the default branch matching origin.
+ * Where those that don't have `upToDateBranch`, any commit with everything on
+ * origin's default branch will do, so a deploy never takes merged work back.
  */
 export async function checkoutProblems(context: Context, config: ShipConfig, chain: Chain): Promise<string[]> {
 	const clean = (await context.git('status', '--porcelain')) === '';
 	const cleanProblems = clean ? [] : ['Commit or stash your changes first.'];
-	if (chain.every(([, each]) => each.anyBranch)) {
+	const pinned = chain.filter(([, each]) => !each.anyBranch);
+	if (pinned.length === 0) {
 		return cleanProblems;
 	}
 
 	const main = config.defaultBranch;
 	await context.git('fetch', '--quiet', 'origin', main);
+	if (pinned.every(([, each]) => each.upToDateBranch)) {
+		const upToDate = await gitSaysYes(context.git, 'merge-base', '--is-ancestor', `origin/${main}`, 'HEAD');
+		return [
+			...cleanProblems,
+			...(upToDate ? [] : [`This commit doesn't have everything on origin/${main}: merge or rebase onto it first.`]),
+		];
+	}
+
 	const branch = await context.git('rev-parse', '--abbrev-ref', 'HEAD');
 	const matches = (await context.git('rev-parse', 'HEAD')) === (await context.git('rev-parse', `origin/${main}`));
 	return [

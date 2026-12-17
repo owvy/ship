@@ -51,6 +51,7 @@ describe('parseConfig', () => {
 			rollbackHint: null,
 			syncKeysOnDeploy: 'changed',
 			syncKeysTo: null,
+			upToDateBranch: false,
 			url: null,
 		});
 		expect(environments['production']).toMatchObject({
@@ -176,6 +177,9 @@ describe('parseConfig', () => {
 		).toThrow('"environments.a.dependsOn" names "b"');
 		expect(() => parseConfig({ environments: { app: { dependsOn: ['demo'] } } }, 'a/b')).toThrow(
 			'"environments.app.dependsOn" names "demo", which must be another environment that depends on nothing.',
+		);
+		expect(() => parseConfig({ environments: { app: { anyBranch: true, upToDateBranch: true } } }, 'a/b')).toThrow(
+			'"environments.app.upToDateBranch" has no effect with anyBranch, which deploys any commit: set only one of them.',
 		);
 		expect(() => parseConfig({ environments: { app: { dependsOn: 'demo' } } }, 'a/b')).toThrow(
 			'must be a list of environment keys',

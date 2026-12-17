@@ -53,6 +53,36 @@ describe('deploy', () => {
 		expect(repo.sh('tag', '--list', 'deploy/bad/*')).toBe('');
 	});
 
+	it('deploys an upToDateBranch environment before the merge, but never without what has merged', async () => {
+		const deployed = `{ environments: { early: { upToDateBranch: true, deploy: 'echo early' }, strict: { dependsOn: ['early'], deploy: 'echo strict' }, loose: { anyBranch: true, deploy: 'echo loose' }, both: { dependsOn: ['loose'], upToDateBranch: true, deploy: 'echo both' } } }`;
+		repo.write('ship.config.ts', `const config: Record<string, unknown> = ${deployed};\nexport default config;\n`);
+		repo.commit('Configure');
+		repo.sh('push', '--quiet', 'origin', 'main');
+		repo.sh('switch', '--quiet', '--detach');
+		repo.write('page.txt', 'new');
+		repo.commit('Try a page');
+
+		const run = repo.context();
+		expect(await main(['deploy', 'early', '--yes'], run)).toBe(0);
+		expect(await main(['deploy', 'both', '--yes'], run)).toBe(0);
+		expect(repo.commands).toStrictEqual(['echo early', 'echo loose', 'echo both']);
+		expect(await main(['deploy', 'strict', '--yes'], run)).toBe(1);
+		expect(run.errors.at(-1)).toContain('Switch to main first.');
+
+		const early = repo.sh('rev-parse', 'HEAD');
+		repo.sh('switch', '--quiet', 'main');
+		repo.write('other.txt', 'merged meanwhile');
+		repo.commit('Add another page (#13)');
+		repo.sh('push', '--quiet', 'origin', 'main');
+		repo.sh('switch', '--quiet', '--detach', early);
+		repo.write('dirty.txt', 'x');
+		expect(await main(['deploy', 'early', '--yes'], run)).toBe(1);
+		expect(run.errors.at(-1)).toBe(
+			"Commit or stash your changes first.\nThis commit doesn't have everything on origin/main: merge or rebase onto it first.",
+		);
+		expect(repo.commands).toHaveLength(3);
+	});
+
 	it('deploys an anyBranch environment from another branch, and nothing that depends on main', async () => {
 		const run = repo.context();
 		repo.sh('switch', '--quiet', '-c', 'try-it');

@@ -5,12 +5,12 @@ import { pickEnvironment, repositoryUrl } from '../config/config.js';
 import { plural } from '../lib/text.js';
 import { formatReleasePreview, releasePost } from '../release/post.js';
 import { readShipped } from '../release/shipped.js';
-import { readSinceLastDeploy, type SinceLastDeploy, sortCommitsSinceDeploy } from './since.js';
+import { readSinceLastDeploy, type SinceLastDeploy, sortCommitsSinceDeploy, treeOf } from './since.js';
 import { deployTagTime } from './tags.js';
 
 /** The report `owvy-ship pending` (and `deploy`) prints for the environment named `siteName`. */
 export function formatPendingReport(since: SinceLastDeploy, siteName: string): string {
-	const { commits, deployed, onMain, tag, watchedChanges } = since;
+	const { commits, deployed, landed, onMain, tag, watchedChanges } = since;
 	if (tag === null || deployed === null) {
 		return `No deploy of ${siteName} is recorded yet. \`owvy-ship record\` records one as a git tag.`;
 	}
@@ -18,11 +18,12 @@ export function formatPendingReport(since: SinceLastDeploy, siteName: string): s
 	const header = [
 		`Last deploy of ${siteName}: ${deployTagTime(tag)} (tag ${tag})`,
 		`It shipped ${deployed.sha} ${deployed.subject}`,
+		...(landed === null ? [] : [`It merged after that, with the same files, as ${landed.sha} ${landed.subject}`]),
 		'',
 		...(onMain
 			? []
 			: [
-					'!! That commit is no longer on the default branch (its history was rewritten), so the list below counts from where the two split.',
+					'!! That commit is not on the default branch (it has not merged, merged with other changes, or the history was rewritten), so the list below counts from where the two split.',
 					'',
 				]),
 	];
@@ -52,9 +53,9 @@ export function formatPendingReport(since: SinceLastDeploy, siteName: string): s
 	].join('\n');
 }
 
-/** Warns when this checkout isn't at `commit`, since media and release notes are read from the checkout. */
+/** Warns when this checkout doesn't have `commit`'s files, since media and release notes are read from the checkout. */
 export async function warnIfCheckoutDiffers(context: Context, commit: string): Promise<void> {
-	if ((await context.git('rev-parse', 'HEAD')) !== (await context.git('rev-parse', `${commit}^0`))) {
+	if ((await treeOf(context.git, 'HEAD')) !== (await treeOf(context.git, commit))) {
 		context.error(
 			`!! This checkout isn't at ${commit}, so pictures and release notes are read from a different commit than the one deployed.`,
 		);
@@ -80,7 +81,7 @@ export async function pending(context: Context, commandArguments: readonly strin
 	const post = releasePost({
 		...(await readShipped(context.rootDirectory, config, since, context.error)),
 		commit: await context.git('rev-parse', '--short', head),
-		deployed: since.deployed?.sha ?? null,
+		deployed: (since.landed ?? since.deployed)?.sha ?? null,
 		repositoryUrl: repositoryUrl(config),
 		siteName: site.name,
 		siteUrl: site.url,

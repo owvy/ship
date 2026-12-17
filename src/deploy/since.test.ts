@@ -121,6 +121,7 @@ describe('readSinceLastDeploy', () => {
 				{ date: '2026-12-02', sha: 'fed8765', subject: 'Hotfix' },
 			],
 			deployed: { date: '2026-12-01', sha: 'abc1234', subject: 'Ship it' },
+			landed: null,
 			onMain: false,
 			tag: 'deploy/app/2026-12-01-000000',
 			watchedChanges: ['db/migrations/1.sql'],
@@ -129,6 +130,8 @@ describe('readSinceLastDeploy', () => {
 		expect(calls).toStrictEqual([
 			['fetch', '--quiet', 'origin', 'trunk', '+refs/tags/deploy/app/*:refs/tags/deploy/app/*'],
 			['tag', '--list', 'deploy/app/*'],
+			['log', '-1', '--format=%H %T', tag],
+			['log', '--first-parent', '--format=%H %T %P', `${tag}..origin/trunk`],
 			['log', '-1', '-z', '--format=%h%x09%cd%x09%s%n%b', '--date=short', `${tag}^0`],
 			['log', '--first-parent', '-z', '--format=%h%x09%cd%x09%s%n%b', '--date=short', `${tag}..origin/trunk`],
 			['merge-base', '--is-ancestor', tag, 'origin/trunk'],
@@ -137,7 +140,7 @@ describe('readSinceLastDeploy', () => {
 	});
 
 	it('reports nothing when no deploy is recorded, or none before the one given', async () => {
-		const empty = { commits: [], deployed: null, onMain: true, tag: null, watchedChanges: [] };
+		const empty = { commits: [], deployed: null, landed: null, onMain: true, tag: null, watchedChanges: [] };
 		const config = parseConfig({}, 'acme/app');
 		await expect(
 			readSinceLastDeploy(fakeGit([], { tags: '' }), config, { head: 'HEAD', site: 'app' }),

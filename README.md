@@ -77,7 +77,7 @@ Or run `npx owvy-ship` with no command (an app's `npm run ship`): in a terminal 
 
 A deploy goes like this:
 
-1. **It checks your checkout.** There must be no uncommitted changes, and you must be on an up-to-date default branch unless the environment has `anyBranch`. It shows what merged since the last deploy, and warns about files you asked it to watch (`warnWhenChanged`), such as migrations.
+1. **It checks your checkout.** There must be no uncommitted changes, and you must be on an up-to-date default branch unless the environment has `anyBranch` or `upToDateBranch`. It shows what merged since the last deploy, and warns about files you asked it to watch (`warnWhenChanged`), such as migrations.
 2. **It checks everything that needs you.** If a command calls `vercel`, it checks `vercel whoami`, and that `.vercelignore` covers your `.gitignore` (`vercel deploy` uploads the folder from disk). A folder covers everything in it. It checks that every required key has a value and shows what the key sync will change. It reads every secret the commands need.
 3. **It asks.** Answer yes, or type the environment's name when it has `confirmByTyping`.
 4. **It runs `beforeDeploy`,** such as your test suite, for this environment and the ones it depends on.
@@ -115,6 +115,14 @@ const seedCheck: StepOption = {
 ```
 
 Ship checks a command step before anything changes, such as that you are signed in to its tool. It can't read code, so a code step that runs commands names them: `commands: ['vercel deploy']`.
+
+**Deploying before the merge.** Some teams ship a tested pull request first and merge it once it is live. `upToDateBranch: true` allows that: it deploys from any branch, or a detached commit in CI, as long as the commit has everything on origin's default branch, so a deploy never takes back work that has merged.
+
+```ts
+production: { upToDateBranch: true, deploy: 'vercel deploy --prod' },
+```
+
+Once the pull request merges, the default branch has the same files under another commit. Ship finds that commit by its files, so `pending` counts from there instead of listing the pull request as waiting. The post that `deploy` sends can't name a pull request that hasn't merged, so it counts it as a smaller change. A pipeline that deploys some other way can run `npx owvy-ship record production` after the deploy and `npx owvy-ship notify production --yes` after the merge, and that post names it. In CI, check out the whole history (`fetch-depth: 0` with `actions/checkout`).
 
 **Deploying on another branch.** Some hosts tell deployments apart by their Git branch, such as a Vercel preview deployment of a `preview` branch. The `onBranch` step plugin runs a command with that branch checked out at the commit you are shipping:
 
@@ -365,6 +373,7 @@ Not part of ship, and all optional. These are what we use with it; pick what fit
 | `rollbackHint`     | The command shown (never run) when `afterDeploy` fails.                                                                                                   | none                    |
 | `confirmByTyping`  | Type the environment's name instead of answering yes.                                                                                                     | `false`                 |
 | `anyBranch`        | Deploy from whatever branch is checked out, such as a preview. Without it, deploy needs the default branch, up to date with origin.                       | `false`                 |
+| `upToDateBranch`   | Also deploy a commit that hasn't merged yet, from any branch, as long as it has everything on origin's default branch. Not together with `anyBranch`.     | `false`                 |
 | `disabled`         | Stop deploys for now: `true`, or better the reason, such as `'Neon migration until Friday'`. Environments that depend on it stop too.                     | `false`                 |
 | `keys`             | The keys it reads, such as `keys.Live` (see [Keys](#keys)).                                                                                               | none                    |
 | `syncKeysTo`       | Where its keys are copied before each deploy, such as `vercel({ environment: 'production' })`.                                                            | none                    |

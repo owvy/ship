@@ -27,7 +27,12 @@ export interface SinceLastDeploy {
 	readonly commits: readonly Commit[];
 	/** The deployed commit, or null when no deploy is recorded. */
 	readonly deployed: Commit | null;
-	/** False when the deployed commit is no longer on the main branch. */
+	/**
+	 * The default branch's commit with exactly the deployed files, when the
+	 * deploy was made before its pull request merged; null otherwise.
+	 */
+	readonly landed: Commit | null;
+	/** False when neither the deployed commit nor its files are on the default branch. */
 	readonly onMain: boolean;
 	/** The deploy tag, or null when no deploy is recorded. */
 	readonly tag: string | null;
@@ -86,6 +91,26 @@ const parseCommits = (output: string): Commit[] =>
 			return { date, sha, subject: subject.join('\t'), ...(body !== '' && { body }) };
 		});
 
+/** The id of all the files of `commit` together: two commits with the same one have exactly the same files. */
+export const treeOf = async (git: Git, commit: string): Promise<string> => git('log', '-1', '--format=%T', commit);
+
+/**
+ * The commit of `branch` that brought in `commit`'s files, when `commit`
+ * isn't one of the branch's own: it was deployed before its pull request
+ * merged, as a merge commit or as a new commit. It is found by its tree, so
+ * only a commit with exactly the deployed files counts. The oldest wins:
+ * files that came back later, as after a revert, never hide what came between.
+ */
+export async function landedCommit(git: Git, commit: string, branch: string): Promise<string | null> {
+	const [sha = '', tree = ''] = (await git('log', '-1', '--format=%H %T', commit)).split(' ', 2);
+	const newer = lines(await git('log', '--first-parent', '--format=%H %T %P', `${commit}..${branch}`)).map((line) => {
+		const [newerSha = '', newerTree = '', firstParent = ''] = line.split(' ', 3);
+		return { firstParent, sha: newerSha, tree: newerTree };
+	});
+	// The branch continues from the deployed commit itself.
+	return newer.at(-1)?.firstParent === sha ? null : (newer.findLast((each) => each.tree === tree)?.sha ?? null);
+}
+
 /**
  * What `site`'s next deploy ships up to `head`, after fetching the default
  * branch and that site's deploy tags. With `before` (a deploy tag), the last
@@ -103,15 +128,18 @@ export async function readSinceLastDeploy(
 		site,
 	);
 	if (tag === null) {
-		return { commits: [], deployed: null, onMain: true, tag, watchedChanges: [] };
+		return { commits: [], deployed: null, landed: null, onMain: true, tag, watchedChanges: [] };
 	}
 
-	const range = `${tag}..${head}`;
+	const landedSha = await landedCommit(git, tag, head);
+	const range = `${landedSha ?? tag}..${head}`;
 	const [deployed = null] = parseCommits(await git('log', '-1', ...commitFormat, `${tag}^0`));
+	const [landed = null] = landedSha === null ? [] : parseCommits(await git('log', '-1', ...commitFormat, landedSha));
 	return {
 		commits: parseCommits(await git('log', '--first-parent', ...commitFormat, range)),
 		deployed,
-		onMain: await gitSaysYes(git, 'merge-base', '--is-ancestor', tag, head),
+		landed,
+		onMain: landed !== null || (await gitSaysYes(git, 'merge-base', '--is-ancestor', tag, head)),
 		tag,
 		// With no paths, `git diff -- ` would list every changed file.
 		watchedChanges:

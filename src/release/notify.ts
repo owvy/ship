@@ -9,7 +9,7 @@ import {
 	type SlackSettings,
 } from '../config/config.js';
 import { warnIfCheckoutDiffers } from '../deploy/pending.js';
-import { readSinceLastDeploy } from '../deploy/since.js';
+import { landedCommit, readSinceLastDeploy } from '../deploy/since.js';
 import { fetchDeployTags, latestDeployTag } from '../deploy/tags.js';
 import { describeSharedKey, isKeyReference, readSharedKey } from '../keys/keys.js';
 import { CommandError } from '../lib/errors.js';
@@ -52,7 +52,7 @@ export async function lastDeployPost(
 	key: string,
 	site: Environment,
 ): Promise<ReleasePost> {
-	const last = latestDeployTag(await fetchDeployTags(context.git, key), key);
+	const last = latestDeployTag(await fetchDeployTags(context.git, key, config.defaultBranch), key);
 	if (last === null) {
 		throw new CommandError(
 			`No deploy of ${site.name} is recorded yet. Run \`owvy-ship record ${key}\` after deploying.`,
@@ -60,11 +60,13 @@ export async function lastDeployPost(
 	}
 
 	await warnIfCheckoutDiffers(context, last);
-	const since = await readSinceLastDeploy(context.git, config, { before: last, head: last, site: key });
+	// Deployed before it merged: the commit that merged it names the pull request, the deployed one may not.
+	const head = (await landedCommit(context.git, last, `origin/${config.defaultBranch}`)) ?? last;
+	const since = await readSinceLastDeploy(context.git, config, { before: last, head, site: key });
 	return releasePost({
 		...(await readShipped(context.rootDirectory, config, since, context.error)),
-		commit: await context.git('rev-parse', '--short', `${last}^0`),
-		deployed: since.deployed?.sha ?? null,
+		commit: await context.git('rev-parse', '--short', `${head}^0`),
+		deployed: (since.landed ?? since.deployed)?.sha ?? null,
 		repositoryUrl: repositoryUrl(config),
 		siteName: site.name,
 		siteUrl: site.url,

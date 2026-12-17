@@ -22,7 +22,7 @@ Show the person that list (and the post) before deploying, and point out anythin
 npx owvy-ship deploy <env>
 ```
 
-It refuses unless the checkout is clean and on the default branch, matching origin; an environment with `anyBranch: true` (such as a preview) deploys from any branch, still clean. Then, from the environment's config:
+It refuses unless the checkout is clean and on the default branch, matching origin; an environment with `anyBranch: true` (such as a preview) deploys from any branch, still clean, and one with `upToDateBranch: true` from any commit that has everything on origin's default branch. Then, from the environment's config:
 
 1. checks `.vercelignore` and the Vercel and 1Password sign-ins when its commands use `vercel` or `op`, checks that its `keys` have every required value, and reads every secret its commands need, and stops if one fails;
 2. asks;

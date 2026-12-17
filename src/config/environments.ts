@@ -125,6 +125,12 @@ export interface Environment {
 	readonly syncKeysOnDeploy: DeployKeySync;
 	/** Where `deploy` and `env sync` copy its keys, such as `vercel({ ... })`, or null. */
 	readonly syncKeysTo: EnvTarget | null;
+	/**
+	 * Whether it also deploys a commit that hasn't merged yet, as long as the
+	 * commit has everything on origin's default branch, such as a tested
+	 * pull request that goes live before it merges.
+	 */
+	readonly upToDateBranch: boolean;
 	/** Where it runs, such as `https://karamelo.app`; linked in the Slack post. Null when not set. */
 	readonly url: string | null;
 }
@@ -152,6 +158,11 @@ export interface EnvironmentOptions {
 	readonly syncKeysOnDeploy?: DeployKeySync;
 	/** Where `deploy` and `env sync` copy its keys, such as `vercel({ environment })`. */
 	readonly syncKeysTo?: EnvTarget;
+	/**
+	 * `true` to deploy a commit before it merges, from any branch or none, as
+	 * long as it has everything on origin's default branch.
+	 */
+	readonly upToDateBranch?: boolean;
 	/** Where it runs, such as `https://karamelo.app`. Messages name it by its host. */
 	readonly url?: string;
 }
@@ -303,6 +314,7 @@ const environment = options(
 			'changed',
 		),
 		syncKeysTo: plugin(isTarget, 'vercel({ ... })'),
+		upToDateBranch: flag(),
 		url: optionalUrl,
 	} satisfies Record<keyof EnvironmentOptions, z.core.SomeType>,
 	{ notObject: "must be an object, such as { deploy: 'npm run deploy' }" },
@@ -366,6 +378,13 @@ function checkEnvironment(
 		throw configProblem(
 			['environments', key, 'dependsOn'],
 			`names "${wrong}", which must be another environment that depends on nothing`,
+		);
+	}
+
+	if (each.anyBranch && each.upToDateBranch) {
+		throw configProblem(
+			['environments', key, 'upToDateBranch'],
+			'has no effect with anyBranch, which deploys any commit: set only one of them',
 		);
 	}
 
