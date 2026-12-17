@@ -15,6 +15,16 @@ describe('the owvy-ship command', () => {
 		}
 	});
 
+	it('prints the installed version', async () => {
+		const { version } = JSON.parse(readFileSync(path.join(import.meta.dirname, '../../package.json'), 'utf8')) as {
+			version: string;
+		};
+		for (const argv of [['--version'], ['-v'], ['version']]) {
+			const run = repo.context();
+			expect([await main(argv, run), run.output.join('').trim(), ...run.errors]).toStrictEqual([0, version]);
+		}
+	});
+
 	it('refuses an unknown command', async () => {
 		const run = repo.context();
 		expect(await main(['ship-it'], run)).toBe(1);

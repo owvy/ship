@@ -1,3 +1,6 @@
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
+
 import type { Context } from './context.js';
 
 import { buildChangelog } from '../changelog/build.js';
@@ -26,6 +29,7 @@ Usage:
   owvy-ship record <env> [commit]                  tag a deploy as deploy/<env>/<time> and push it
   owvy-ship notify <env> [--yes]                   post what the last deploy shipped to Slack
   owvy-ship env check|sync|pull <env> [--yes]     check, sync to the host, or write .env.local from the source
+  owvy-ship --version                              the installed version
 
 Run it without a command in a terminal to pick one from a menu.
 Settings are read from ship.config.ts in the current directory.`;
@@ -42,6 +46,18 @@ const commands: Readonly<Record<string, Command>> = {
 	pending,
 	record,
 };
+
+/** The installed version, from the package's own package.json. */
+async function installedVersion(context: Context): Promise<string> {
+	const manifest: unknown = JSON.parse(await readFile(path.join(context.packageRoot, 'package.json'), 'utf8'));
+	const version: unknown =
+		typeof manifest === 'object' && manifest !== null ? Reflect.get(manifest, 'version') : undefined;
+	if (typeof version !== 'string') {
+		throw new CommandError(`No version in ${path.join(context.packageRoot, 'package.json')}.`);
+	}
+
+	return version;
+}
 
 /** Prints why a command failed: its own words for a `CommandError`, else the error's text. */
 function report(context: Context, error: unknown): number {
@@ -78,6 +94,15 @@ export async function main(argv: readonly string[], context: Context): Promise<n
 	if (['--help', '-h', 'help'].includes(first)) {
 		context.print(usage);
 		return 0;
+	}
+
+	if (['--version', '-v', 'version'].includes(first)) {
+		try {
+			context.print(await installedVersion(context));
+			return 0;
+		} catch (error) {
+			return report(context, error);
+		}
 	}
 
 	const pair = `${first} ${second}`;

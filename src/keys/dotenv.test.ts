@@ -21,7 +21,8 @@ describe('dotenvText', () => {
 		expect(text).toBe(
 			`${header}URL=postgres://u@h:5432/db\nTEXT='a b "c" \\ d # e'\nQUOTE="it's"\nKEY="-----BEGIN KEY-----\\nabc\\n-----END KEY-----"\nEMPTY=\n`,
 		);
-		expect(parseEnv(text)).toStrictEqual(Object.fromEntries(values));
+		// Node 26's parseEnv returns an object without a prototype; only its entries matter.
+		expect({ ...parseEnv(text) }).toStrictEqual(Object.fromEntries(values));
 	});
 
 	it('refuses a value that no .env reader would give back, naming the key and not the value', () => {
