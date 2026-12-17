@@ -36,6 +36,13 @@ export interface Step {
 /** A step as written in `ship.config.ts`: a command, or a command with its environment. */
 export type StepOption = string | { readonly env?: Readonly<Record<string, StepValue>>; readonly run: string };
 
+/**
+ * What `deploy` writes to `syncKeysTo` before the deploy commands: the keys
+ * changed in the source since the target got them, every key, or none (keys
+ * are then synced only with `owvy-ship env sync`).
+ */
+export type DeployKeySync = 'all' | 'changed' | 'never';
+
 /** An environment's keys: where they are kept, the place it reads, and how each key behaves. */
 export interface EnvironmentKeys {
 	readonly keys: readonly CheckedKey[];
@@ -74,6 +81,8 @@ export interface Environment {
 	readonly notify: boolean;
 	/** How to undo a deploy, shown (never run) when `afterDeploy` fails, such as `vercel rollback`. */
 	readonly rollbackHint: string | null;
+	/** Which keys `deploy` writes to `syncKeysTo`; `env sync` always writes them all. */
+	readonly syncKeysOnDeploy: DeployKeySync;
 	/** Where `deploy` and `env sync` copy its keys, such as `vercel({ ... })`, or null. */
 	readonly syncKeysTo: EnvTarget | null;
 	/** Where it runs, such as `https://karamelo.app`; linked in the Slack post. Null when not set. */
@@ -95,6 +104,12 @@ export interface EnvironmentOptions {
 	readonly keys?: KeyPlace;
 	readonly notify?: boolean;
 	readonly rollbackHint?: string;
+	/**
+	 * Which keys `deploy` writes to `syncKeysTo`: `'changed'` (the default) the
+	 * ones changed since the target got them, `'all'` every key, so the source
+	 * always wins, `'never'` none, for keys synced only with `env sync`.
+	 */
+	readonly syncKeysOnDeploy?: DeployKeySync;
 	/** Where `deploy` and `env sync` copy its keys, such as `vercel({ environment })`. */
 	readonly syncKeysTo?: EnvTarget;
 	/** Where it runs, such as `https://karamelo.app`. Messages name it by its host. */
@@ -199,6 +214,10 @@ const environment = options(
 		keys: z._default(z.nullable(keyPlace), null),
 		notify: flag(),
 		rollbackHint: optionalText(),
+		syncKeysOnDeploy: z._default(
+			z.enum(['changed', 'all', 'never'], { error: "must be 'changed', 'all' or 'never'" }),
+			'changed',
+		),
 		syncKeysTo: plugin(isTarget, 'vercel({ ... })'),
 		url: optionalUrl,
 	} satisfies Record<keyof EnvironmentOptions, z.core.SomeType>,

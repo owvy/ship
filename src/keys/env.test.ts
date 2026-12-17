@@ -396,7 +396,7 @@ describe('env check, sync and pull', () => {
 		expect(await main(['deploy', 'app', '--yes'], deploy)).toBe(0);
 		expect(deploy.output).toContain('\nWrite again in Host (changed in Vault since Host got them):\n  A');
 		expect(deploy.output).toContain(
-			'\n2 keys unchanged in Vault since Host got them. `owvy-ship env sync app` writes every key again.',
+			"\n2 keys unchanged in Vault since Host got them. `owvy-ship env sync app` writes every key again (or every deploy, with syncKeysOnDeploy: 'all').",
 		);
 		expect(deploy.output.join('\n')).not.toContain("can't be read back");
 		expect(calls).toStrictEqual(['update A']);
@@ -419,13 +419,98 @@ describe('env check, sync and pull', () => {
 		expect(await main(['deploy', 'app', '--yes'], again)).toBe(0);
 		expect(again.output).toContain('\nWrite again in Host (changed in Vault since Host got them):\n  A\n  B');
 		expect(again.output).toContain(
-			'\n1 key unchanged in Vault since Host got them. `owvy-ship env sync app` writes every key again.',
+			"\n1 key unchanged in Vault since Host got them. `owvy-ship env sync app` writes every key again (or every deploy, with syncKeysOnDeploy: 'all').",
 		);
 		expect(calls).toStrictEqual(['update A B']);
 
 		const locked = run(true);
 		expect(await main(['deploy', 'app', '--yes'], locked)).toBe(1);
 		expect(locked.errors.at(-1)).toBe('Stopped before anything changed: The vault is locked.');
+	});
+
+	it('lets each environment choose which keys a deploy writes: changed ones, all or none', async () => {
+		const at = (day: number): Date => new Date(Date.UTC(2026, 11, day));
+		const keys = makeKeys({
+			describe: (place) => `vault/${place}`,
+			editedAt: async () =>
+				new Map([
+					['A', at(10)],
+					['B', at(10)],
+				]),
+			keys: { A: {}, B: {} },
+			name: 'Vault',
+			places: ['app'],
+			problem: () => null,
+			read: async () =>
+				new Map([
+					['A', 'a'],
+					['B', 'b'],
+				]),
+		});
+		const calls: string[] = [];
+		const target: EnvTarget = {
+			create: async () => {
+				calls.push('create');
+			},
+			// A changed in the vault after the host got it; B was edited in the host later.
+			list: async () => [
+				{ id: 'a1', key: 'A', lockedBecause: null, writtenAt: at(9) },
+				{ id: 'b1', key: 'B', lockedBecause: null, writtenAt: at(11) },
+			],
+			name: 'Host',
+			update: async (_context, values) => {
+				calls.push(`update ${values.map(({ variable }) => variable.key).join(' ')}`);
+			},
+		};
+		const run = (syncKeysOnDeploy?: string) => ({
+			...repo.context(),
+			loadConfig: async () =>
+				parseConfig(
+					{
+						environments: {
+							app: {
+								deploy: 'echo ship',
+								keys: keys.app,
+								syncKeysTo: target,
+								...(syncKeysOnDeploy !== undefined && { syncKeysOnDeploy }),
+							},
+						},
+					},
+					'acme/app',
+				),
+		});
+		const deployed = async (syncKeysOnDeploy?: string) => {
+			calls.length = 0;
+			const plan = run(syncKeysOnDeploy);
+			expect(await main(['deploy', 'app', '--dry-run'], plan)).toBe(0);
+			const deploy = run(syncKeysOnDeploy);
+			expect(await main(['deploy', 'app', '--yes'], deploy)).toBe(0);
+			return { calls: [...calls], output: deploy.output.join(''), plan: plan.output.join(''), waits: deploy.waits };
+		};
+
+		const changed = await deployed();
+		expect(changed.calls).toStrictEqual(['update A']);
+		expect(changed.plan).toContain('1. write its keys from vault/app to Host (only those changed since Host got them)');
+		expect(changed.output).toContain("(or every deploy, with syncKeysOnDeploy: 'all')");
+
+		const all = await deployed('all');
+		expect(all.calls).toStrictEqual(['update A B']);
+		expect(all.waits).toStrictEqual(['Reading vault/app', 'Reading what Host holds', 'Writing 2 to Host']);
+		expect(all.plan).toContain('1. write its keys from vault/app to Host\n');
+		expect(all.plan).toContain('check every required key of app in vault/app, and list what changes in Host');
+
+		const never = await deployed('never');
+		expect(never.calls).toStrictEqual([]);
+		expect(never.plan).not.toContain('write its keys');
+		expect(never.plan).toContain('check every required key of app in vault/app\n');
+		expect(never.output).toContain(
+			"app: every required key is in vault/app. Its keys aren't written to Host on deploy: `owvy-ship env sync app` does that.",
+		);
+		expect(never.waits).toStrictEqual(['Reading vault/app']);
+
+		expect(() =>
+			parseConfig({ environments: { app: { keys: keys.app, syncKeysOnDeploy: 'some' } } }, 'acme/app'),
+		).toThrow(/syncKeysOnDeploy.*must be 'changed', 'all' or 'never'/);
 	});
 
 	it('says in words what it checks, plans and writes', async () => {
