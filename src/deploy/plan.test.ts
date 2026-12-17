@@ -40,7 +40,7 @@ describe('formatDeployPlan', () => {
 				'',
 				'Before anything changes:',
 				...envChecks(chain).map((check) => `  ${check}`),
-				'  read DATABASE_URL for `npm run migrate` from keys.DATABASE_URL',
+				'  read DATABASE_URL for `npm run migrate` from keys.DATABASE_URL of app',
 				'  ask you to confirm (or pass --yes)',
 				'',
 				'Deploy app:',

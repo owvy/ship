@@ -1,22 +1,25 @@
 import type { Context } from '../cli/context.js';
-import type { Step, StepValue } from '../config/config.js';
+import type { Step, StepCode, StepValue } from '../config/config.js';
 
 import { signalExitCode } from '../cli/terminal.js';
 import { isKeyReference, type KeyReference } from '../keys/keys.js';
 import { CommandError } from '../lib/errors.js';
 import { inOrder } from '../lib/in-order.js';
 import { isSecretReference } from '../lib/secrets.js';
-import { errorText, unique } from '../lib/text.js';
+import { errorText } from '../lib/text.js';
 
 /** A step whose secret references were read, ready to run. */
 export interface ReadyStep {
+	readonly action: null | StepCode;
 	readonly env: Readonly<Record<string, string>>;
 	readonly run: string;
+	/** How the step is shown when it runs, when not by its command alone (see `shownStep`). */
+	readonly shown?: string;
 }
 
-/** A command that exited with something other than 0. */
+/** A step that failed: its exit code, or null for code that threw. */
 export interface FailedStep {
-	readonly code: number;
+	readonly exitCode: null | number;
 	readonly run: string;
 }
 
@@ -41,6 +44,7 @@ async function readValue(value: StepValue, readers: StepReaders): Promise<string
  */
 export const readySteps = async (steps: readonly Step[], readers: StepReaders): Promise<ReadyStep[]> =>
 	inOrder(steps, async (step) => ({
+		action: step.action,
 		env: Object.fromEntries(
 			await inOrder(Object.entries(step.env), async ([name, value]) => {
 				try {
@@ -55,6 +59,23 @@ export const readySteps = async (steps: readonly Step[], readers: StepReaders): 
 		run: step.run,
 	}));
 
+/** Runs a code step: the exit code it resolved to (0 for none), or null when it threw, whose message it prints. */
+async function runCode(context: Context, action: StepCode, env: ReadyStep['env']): Promise<null | number> {
+	try {
+		const exitCode = await action({
+			env,
+			print: context.print,
+			rootDirectory: context.rootDirectory,
+			runCommand: context.runCommand,
+			waitFor: context.waitFor,
+		});
+		return exitCode ?? 0;
+	} catch (error) {
+		context.error(errorText(error));
+		return null;
+	}
+}
+
 /** Runs `steps` in order and stops at the first that fails, which it returns; null when all passed. */
 export async function runSteps(
 	context: Context,
@@ -62,10 +83,13 @@ export async function runSteps(
 	steps: readonly ReadyStep[],
 ): Promise<FailedStep | null> {
 	for (const [index, step] of steps.entries()) {
-		context.print(`\n==> ${label} ${index + 1}/${steps.length}: ${step.run}`);
-		const code = await context.runCommand(step.run, step.env);
-		if (code !== 0) {
-			return { code, run: step.run };
+		context.print(`\n==> ${label} ${index + 1}/${steps.length}: ${step.shown ?? step.run}`);
+		const exitCode =
+			step.action === null
+				? await context.runCommand(step.run, step.env)
+				: await runCode(context, step.action, step.env);
+		if (exitCode !== 0) {
+			return { exitCode, run: step.run };
 		}
 	}
 
@@ -75,10 +99,25 @@ export async function runSteps(
 /** A step and the environment it belongs to, whose keys it reads. */
 export interface EnvironmentStep {
 	readonly environment: string;
+	/** The environment's name as people read it, such as its site. */
+	readonly site: string;
 	readonly step: Step;
 }
 
 const readsKeys = (step: Step): boolean => Object.values(step.env).some((value) => isKeyReference(value));
+
+/**
+ * A `beforeDeploy` step as it is shown: its command, and the site whose keys
+ * it reads, since two sites often run the same command with their own keys.
+ */
+export const shownStep = ({ site, step }: EnvironmentStep): string =>
+	readsKeys(step) ? `${step.run} (for ${site})` : step.run;
+
+/** Whether two steps are the same: the same command or code, and env; from the same environment when they read keys. */
+const sameStep = (a: EnvironmentStep, b: EnvironmentStep): boolean =>
+	a.step.action === b.step.action &&
+	JSON.stringify(a.step) === JSON.stringify(b.step) &&
+	(!readsKeys(a.step) || a.environment === b.environment);
 
 /**
  * `steps` with each command (and its env) once, in order: environments may
@@ -87,17 +126,21 @@ const readsKeys = (step: Step): boolean => Object.values(step.env).some((value) 
  * same environment.
  */
 export const uniqueSteps = (steps: readonly EnvironmentStep[]): EnvironmentStep[] =>
-	unique(steps, ({ environment, step }) => `${readsKeys(step) ? environment : ''}\n${JSON.stringify(step)}`);
+	steps.filter((each, index) => steps.findIndex((other) => sameStep(other, each)) === index);
 
-/** How a failed step ended, in words: stopped by hand, stopped, or its exit code. */
+/** How a failed step ended, in words: code that failed, stopped by hand, stopped, or its exit code. */
 export function howItEnded(step: FailedStep): string {
-	if (step.code === signalExitCode('SIGINT')) {
+	if (step.exitCode === null) {
+		return `\`${step.run}\` failed`;
+	}
+
+	if (step.exitCode === signalExitCode('SIGINT')) {
 		return `\`${step.run}\` was stopped with Ctrl-C`;
 	}
 
-	if (step.code === signalExitCode('SIGTERM')) {
+	if (step.exitCode === signalExitCode('SIGTERM')) {
 		return `\`${step.run}\` was stopped (SIGTERM)`;
 	}
 
-	return `\`${step.run}\` exited with ${step.code}`;
+	return `\`${step.run}\` exited with ${step.exitCode}`;
 }

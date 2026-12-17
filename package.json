@@ -17,7 +17,8 @@
     "deploy",
     "vercel",
     "1password",
-    "slack"
+    "slack",
+    "prisma"
   ],
   "type": "module",
   "sideEffects": false,

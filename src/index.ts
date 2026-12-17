@@ -4,9 +4,12 @@
  */
 export {
 	defineConfig,
+	type Environment,
 	type EnvironmentOptions,
 	type ShipOptions,
 	type SlackSettings,
+	type StepCode,
+	type StepContext,
 	type StepOption,
 	type StepValue,
 } from './config/config.js';

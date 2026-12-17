@@ -157,7 +157,9 @@ describe('env check, sync and pull', () => {
 		expect(run.output.join('\n')).not.toContain('not among the keys');
 
 		expect(await main(['deploy', 'app', '--dry-run'], run)).toBe(0);
-		expect(run.output.at(-1)).toContain('  read DATABASE_URL for `echo migrate` from keys.DATABASE_URL_UNPOOLED\n');
+		expect(run.output.at(-1)).toContain(
+			'  read DATABASE_URL for `echo migrate` from keys.DATABASE_URL_UNPOOLED of app\n',
+		);
 		expect(await main(['deploy', 'app', '--yes'], run)).toBe(0);
 		expect(repo.commands).toStrictEqual(['echo migrate', 'echo ship']);
 		expect(repo.environments[0]).toStrictEqual({ DATABASE_URL: 'direct' });
@@ -201,7 +203,12 @@ describe('env check, sync and pull', () => {
 		);
 		const run = { ...repo.context(), loadConfig: async () => config };
 		expect(await main(['deploy', 'app', '--dry-run'], run)).toBe(0);
-		expect(run.output.at(-1)).toContain('Before deploy:\n  1. echo check\n  2. echo tests\n  3. echo check\n\n');
+		expect(run.output.at(-1)).toContain(
+			'Before deploy:\n  1. echo check (for demo)\n  2. echo tests\n  3. echo check (for app)\n\n',
+		);
+		expect(run.output.at(-1)).toContain(
+			'  read DATABASE_URL for `echo check` from keys.DATABASE_URL_UNPOOLED of demo\n  read DATABASE_URL for `echo check` from keys.DATABASE_URL_UNPOOLED of app\n',
+		);
 
 		expect(await main(['deploy', 'app', '--yes'], run)).toBe(0);
 		expect(repo.commands).toStrictEqual(['echo check', 'echo tests', 'echo check', 'echo demo', 'echo app']);
@@ -211,6 +218,11 @@ describe('env check, sync and pull', () => {
 			{ DATABASE_URL: 'owner of Live' },
 		]);
 		expect(run.output.join('\n')).not.toContain('owner of');
+		expect(run.output.filter((line) => line.startsWith('\n==> Before deploy'))).toStrictEqual([
+			'\n==> Before deploy 1/3: echo check (for demo)',
+			'\n==> Before deploy 2/3: echo tests',
+			'\n==> Before deploy 3/3: echo check (for app)',
+		]);
 	});
 
 	it('masks what it reads, shows one short line per note, and says how to call it', async () => {

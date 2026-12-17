@@ -314,6 +314,41 @@ describe('where a deploy stops', () => {
 		expect(run.errors.at(-1)).toBe('empty has no deploy commands. Set environments.empty.deploy in ship.config.ts.');
 	});
 
+	it('runs code steps with their env, and stops where one throws', async () => {
+		useEnvironments(
+			"{ app: { beforeDeploy: { env: { MODE: 'live' }, name: 'vercel check in code', run: async (step) => { step.print('mode ' + step.env.MODE + (step.rootDirectory === process.cwd() ? ' in cwd' : ' in repo')); await step.waitFor('Counting', async () => step.runCommand('echo inside', { A: '1' })); } }, deploy: [{ name: 'refuse', run: async () => { throw new Error('the database said no'); } }, 'echo never'] } }",
+		);
+		const dry = repo.context();
+		expect(await main(['deploy', 'app', '--dry-run'], dry)).toBe(0);
+		expect(dry.output.at(-1)).toContain('Before deploy:\n  1. vercel check in code\n');
+		expect(dry.output.at(-1)).not.toContain('vercel whoami');
+
+		const run = repo.context();
+		expect(await main(['deploy', 'app', '--yes'], run)).toBe(1);
+		expect(run.output).toContain('\n==> Before deploy 1/1: vercel check in code');
+		expect(run.output).toContain('mode live in repo');
+		expect(run.waits).toContain('Counting');
+		expect(repo.commands).toStrictEqual(['echo inside']);
+		expect(repo.environments).toStrictEqual([{ A: '1' }]);
+		expect(run.errors).toStrictEqual(['the database said no', '`refuse` failed. app may be half deployed; check it.']);
+		expect(repo.sh('tag', '--list')).toBe('');
+	});
+
+	it('checks the commands a code step says it runs, and reads the number it resolves to as an exit code', async () => {
+		useEnvironments(
+			"{ app: { deploy: { commands: ['vercel deploy'], name: 'ship it', run: async (step) => step.runCommand('vercel deploy') }, afterDeploy: { name: 'smoke', run: async (step) => step.runCommand('fail smoke') } } }",
+		);
+		const dry = repo.context();
+		expect(await main(['deploy', 'app', '--dry-run'], dry)).toBe(0);
+		expect(dry.output.at(-1)).toContain('  check the Vercel CLI sign-in: vercel whoami');
+		expect(dry.output.at(-1)).toContain('Deploy app:\n  1. ship it\n');
+
+		const run = repo.context();
+		expect(await main(['deploy', 'app', '--yes'], run)).toBe(1);
+		expect(repo.commands).toStrictEqual(['vercel whoami', 'vercel deploy', 'fail smoke']);
+		expect(run.errors.at(-1)).toBe('!! app is LIVE, but `smoke` exited with 3.');
+	});
+
 	it('ships only the commit that was checked', async () => {
 		useEnvironments("{ app: { beforeDeploy: 'echo check', deploy: 'echo deploy' } }");
 		const dirtying = {
