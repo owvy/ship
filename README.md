@@ -408,6 +408,7 @@ owvy-ship notify <env> [--yes]                    post what the last deploy ship
 owvy-ship env check|sync|pull <env>               check keys, copy them to the host, or write .env.local
 owvy-ship changelog check <pr>                    check a pull request's note and media (CI)
 owvy-ship changelog build                         move merged notes into HISTORY.md (CI)
+owvy-ship --version                               the installed version
 ```
 
 ## Working on ship
