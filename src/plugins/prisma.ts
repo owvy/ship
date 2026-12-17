@@ -179,7 +179,7 @@ async function readLocal(folder: string): Promise<LocalMigration[]> {
 
 interface Settings {
 	readonly folder: string;
-	readonly refuseUsers: readonly string[];
+	readonly refuseUsers: readonly string[] | undefined;
 }
 
 /** Stops with the reason the database can't take `prisma migrate deploy` now; says how far behind it is otherwise. */
@@ -221,7 +221,7 @@ const migrateCommand = 'npx --no-install prisma migrate deploy';
  *     deploy: [database.migrate, 'vercel deploy --prod'],
  */
 export function prismaMigrations(options: PrismaOptions): PrismaSteps {
-	const settings = { folder: options.migrations ?? 'prisma/migrations', refuseUsers: options.refuseUsers ?? [] };
+	const settings = { folder: options.migrations ?? 'prisma/migrations', refuseUsers: options.refuseUsers };
 	const env = { DATABASE_URL: options.url };
 	return {
 		check: {

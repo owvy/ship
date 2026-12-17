@@ -51,6 +51,11 @@ describe('matchesChecksum', () => {
 		expect(matchesChecksum(`${sql}-- more\n`, sha(sql))).toBe(false);
 	});
 
+	it('hashes the file byte for byte, also where it is not UTF-8', () => {
+		const bytes = Buffer.from([45, 45, 233, 10]);
+		expect(matchesChecksum(bytes.toString('latin1'), createHash('sha256').update(bytes).digest('hex'))).toBe(true);
+	});
+
 	it('matches a checksum Prisma wrote without leading zeros', () => {
 		const bytes = createHash('sha256').update(sql).digest();
 		const old = [...bytes].map((byte) => byte.toString(16)).join('');
@@ -67,6 +72,8 @@ describe('urlProblem', () => {
 		// A session pooler holds the lock, and a port alone says nothing about another host.
 		expect(urlProblem('postgres://u:pw@aws-0-eu.pooler.supabase.com:5432/postgres', [])).toBeNull();
 		expect(urlProblem('postgres://u:pw@db.internal.example.com:6543/app?pgbouncer=false', [])).toBeNull();
+		expect(urlProblem('postgres://u:pw@db.my-pooler.example.com/app')).toBeNull();
+		expect(urlProblem('postgres://u:pw@db.supabase.com.example.org:6543/app')).toBeNull();
 	});
 
 	it('says what is wrong, never the URL', () => {

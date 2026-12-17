@@ -67,6 +67,8 @@ const sha = async (text: string): Promise<string> =>
 
 /** What one run of a step did: its output, waits, commands and what it threw. */
 interface Ran {
+	/** What the error it threw came from, when it says. */
+	readonly cause?: unknown;
 	readonly commands: (readonly [string, Readonly<Record<string, string>> | undefined])[];
 	readonly error: string | null;
 	/** What the step resolved to: the exit code of its command, or null for nothing. */
@@ -108,7 +110,9 @@ async function runStep(
 		});
 		return { ...ran, exitCode: ended ?? null };
 	} catch (error) {
-		return { ...ran, error: error instanceof Error ? error.message : String(error) };
+		return error instanceof Error
+			? { ...ran, cause: error.cause, error: error.message }
+			: { ...ran, error: String(error) };
 	}
 }
 
@@ -118,6 +122,9 @@ describe('prismaMigrations', () => {
 		for (const step of [check, migrate]) {
 			expect(step).toMatchObject({ env: { DATABASE_URL: 'op://Acme/Live/DATABASE_URL_UNPOOLED' } });
 		}
+
+		expect(migrate).toMatchObject({ commands: ['npx --no-install prisma migrate deploy'] });
+		expect(check).not.toHaveProperty('commands');
 
 		expect([check, migrate].map((step) => (typeof step === 'string' ? step : Reflect.get(step, 'name')))).toStrictEqual(
 			[
@@ -204,16 +211,23 @@ describe('prismaMigrations', () => {
 				'the schema "public" has tables but no _prisma_migrations, so Prisma never migrated it. Is it the right database, and the right schema (the URL\'s schema parameter, or public)?',
 				['connect', 'query', 'end'],
 			],
-			[
-				[{ checksum: 1, finished: true, name: '1_init', rolledBack: false }],
+			...[
+				null,
+				{ checksum: 1, finished: true, name: '1_init', rolledBack: false },
+				{ checksum: 'a', finished: true, name: 1, rolledBack: false },
+				{ checksum: 'a', finished: 't', name: '1_init', rolledBack: false },
+				{ checksum: 'a', finished: true, name: '1_init', rolledBack: 0 },
+			].map((row): [unknown, string, string[]] => [
+				[row],
 				'"public"."_prisma_migrations" holds rows that aren\'t Prisma\'s',
 				['connect', 'query', 'query', 'end'],
-			],
+			]),
 		];
 		for (const [database, message, expected] of cases) {
 			setUp(database);
 			const ran = await runStep('migrate');
 			expect([ran.error, ran.commands]).toStrictEqual([stopped + message, []]);
+			expect(ran.cause).toBeDefined();
 			expect(calls()).toStrictEqual(expected);
 		}
 	});

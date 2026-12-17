@@ -100,7 +100,7 @@ function parseUrl(url: string): null | { readonly parsed: URL; readonly user: st
  * Postgres URL, not a transaction pooler, and not one of `refuseUsers`, such
  * as the app's own role that can't change tables. Never says the URL itself.
  */
-export function urlProblem(url: string, refuseUsers: readonly string[]): string | null {
+export function urlProblem(url: string, refuseUsers?: readonly string[]): string | null {
 	if (url === '') {
 		return "the migration URL is empty. Give prismaMigrations({ url }) the owner's URL, such as keys.DATABASE_URL_UNPOOLED.";
 	}
@@ -119,7 +119,7 @@ export function urlProblem(url: string, refuseUsers: readonly string[]): string 
 		return `the migration URL is ${pooler}, which can't hold Prisma's migration lock. Use the direct one.`;
 	}
 
-	return refuseUsers.includes(read.user)
+	return refuseUsers?.includes(read.user) === true
 		? `the migration URL connects as ${read.user}, which this app keeps from changing tables. Use the owner's URL.`
 		: null;
 }
