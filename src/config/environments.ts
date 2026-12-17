@@ -41,7 +41,7 @@ export type StepOption = string | { readonly env?: Readonly<Record<string, StepV
  * changed in the source since the target got them, every key, or none (keys
  * are then synced only with `owvy-ship env sync`).
  */
-export type DeployKeySync = 'all' | 'changed' | 'never';
+type DeployKeySync = 'all' | 'changed' | 'never';
 
 /** An environment's keys: where they are kept, the place it reads, and how each key behaves. */
 export interface EnvironmentKeys {
