@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.7.0](https://github.com/owvy/ship/compare/ship-v0.6.0...ship-v0.7.0) (2026-12-17)
+
+
+### Features
+
+* owvy-ship --version, and CI on Node 26 ([#28](https://github.com/owvy/ship/issues/28)) ([eca63e8](https://github.com/owvy/ship/commit/eca63e88f8f45ac419a9b1992b83682d5c4962bb))
+* syncKeysOnDeploy picks which keys a deploy writes ([#29](https://github.com/owvy/ship/issues/29)) ([3d6ed9f](https://github.com/owvy/ship/commit/3d6ed9f327f31fa253bb8a15304af5762b808c1c))
+
 ## [0.6.0](https://github.com/owvy/ship/compare/ship-v0.5.0...ship-v0.6.0) (2026-12-16)
 
 
