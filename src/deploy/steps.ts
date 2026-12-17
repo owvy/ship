@@ -12,6 +12,8 @@ import { errorText, unique } from '../lib/text.js';
 export interface ReadyStep {
 	readonly env: Readonly<Record<string, string>>;
 	readonly run: string;
+	/** How the step is shown when it runs, when not by its command alone (see `shownStep`). */
+	readonly shown?: string;
 }
 
 /** A command that exited with something other than 0. */
@@ -62,7 +64,7 @@ export async function runSteps(
 	steps: readonly ReadyStep[],
 ): Promise<FailedStep | null> {
 	for (const [index, step] of steps.entries()) {
-		context.print(`\n==> ${label} ${index + 1}/${steps.length}: ${step.run}`);
+		context.print(`\n==> ${label} ${index + 1}/${steps.length}: ${step.shown ?? step.run}`);
 		const code = await context.runCommand(step.run, step.env);
 		if (code !== 0) {
 			return { code, run: step.run };
@@ -75,10 +77,19 @@ export async function runSteps(
 /** A step and the environment it belongs to, whose keys it reads. */
 export interface EnvironmentStep {
 	readonly environment: string;
+	/** The environment's name as people read it, such as its site. */
+	readonly site: string;
 	readonly step: Step;
 }
 
 const readsKeys = (step: Step): boolean => Object.values(step.env).some((value) => isKeyReference(value));
+
+/**
+ * A `beforeDeploy` step as it is shown: its command, and the site whose keys
+ * it reads, since two sites often run the same command with their own keys.
+ */
+export const shownStep = ({ site, step }: EnvironmentStep): string =>
+	readsKeys(step) ? `${step.run} (for ${site})` : step.run;
 
 /**
  * `steps` with each command (and its env) once, in order: environments may

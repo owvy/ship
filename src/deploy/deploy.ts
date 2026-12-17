@@ -27,6 +27,7 @@ import {
 	type ReadyStep,
 	readySteps,
 	runSteps,
+	shownStep,
 	type StepReaders,
 	uniqueSteps,
 } from './steps.js';
@@ -77,7 +78,9 @@ async function postFailure(
 
 /** Every `beforeDeploy` step of `chain`, each once, with the environment whose keys it reads. */
 const beforeDeploySteps = (chain: Chain): EnvironmentStep[] =>
-	uniqueSteps(chain.flatMap(([environment, each]) => each.beforeDeploy.map((step) => ({ environment, step }))));
+	uniqueSteps(
+		chain.flatMap(([environment, each]) => each.beforeDeploy.map((step) => ({ environment, site: each.name, step }))),
+	);
 
 /** The environments a deploy of `key` ships, in order: its `dependsOn`, then itself. */
 function deployChain(config: ShipConfig, key: string, site: Environment): Chain {
@@ -264,7 +267,7 @@ async function dryRun(
 	context.print(
 		formatPendingReport(await readSinceLastDeploy(context.git, config, { head: 'HEAD', site: key }), site.name),
 	);
-	const beforeDeploy = beforeDeploySteps(chain).map(({ step }) => step);
+	const beforeDeploy = beforeDeploySteps(chain);
 	context.print(
 		`\n${formatDeployPlan({
 			beforeDeploy,
@@ -317,8 +320,11 @@ export async function deploy(context: Context, commandArguments: readonly string
 	const checks = beforeDeploySkipped
 		? []
 		: (
-				await inOrder(before, async ({ environment, step }) =>
-					readySteps([step], stepReaders(context, prepared.get(environment))),
+				await inOrder(before, async (each) =>
+					(await readySteps([each.step], stepReaders(context, prepared.get(each.environment)))).map((step) => ({
+						...step,
+						shown: shownStep(each),
+					})),
 				)
 			).flat();
 	const ready = await inOrder(chain, async ([name, each]): Promise<ReadyEnvironment> => {
@@ -343,7 +349,7 @@ export async function deploy(context: Context, commandArguments: readonly string
 			branch: await context.git('branch', '--show-current'),
 			commit: `${hash} ${await context.git('log', '-1', '--format=%s')}`,
 			names,
-			skipped: beforeDeploySkipped ? before.map(({ step }) => step.run) : [],
+			skipped: beforeDeploySkipped ? before.map((each) => shownStep(each)) : [],
 		}),
 		typed: values.get('--confirm'),
 	});

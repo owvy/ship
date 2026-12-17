@@ -4,11 +4,12 @@ import type { SignInCheck } from './sign-ins.js';
 
 import { isKeyReference } from '../keys/keys.js';
 import { isSecretReference } from '../lib/secrets.js';
+import { type EnvironmentStep, shownStep } from './steps.js';
 
 /** What `deploy --dry-run` knows without running, reading or changing anything. */
 export interface DeployPlan {
 	/** The `beforeDeploy` commands of every environment, each once. */
-	readonly beforeDeploy: readonly Step[];
+	readonly beforeDeploy: readonly EnvironmentStep[];
 	/** Whether `--skip-before-deploy` leaves them out. */
 	readonly beforeDeploySkipped: boolean;
 	/** The environments in order: `dependsOn` first, then the one asked for. */
@@ -26,33 +27,34 @@ export interface DeployPlan {
 	readonly slackToken: string | null;
 }
 
-const numbered = (steps: readonly Step[]): string[] =>
-	steps.map((step, index) => `  ${String(index + 1)}. ${step.run}`);
+const numbered = (lines: readonly string[]): string[] => lines.map((line, index) => `  ${String(index + 1)}. ${line}`);
 
 /** A titled list of steps after a blank line; nothing without steps. */
-const section = (title: string, steps: readonly Step[]): string[] =>
-	steps.length === 0 ? [] : ['', title, ...numbered(steps)];
+const section = (title: string, lines: readonly string[]): string[] =>
+	lines.length === 0 ? [] : ['', title, ...numbered(lines)];
+
+const commandsOf = (steps: readonly Step[]): string[] => steps.map(({ run }) => run);
 
 /** The `afterDeploy` section of one environment, with its `rollbackHint`. */
 const afterSection = (each: Environment): string[] => {
 	const undo = each.rollbackHint === null ? '' : ` (if one fails: ${each.rollbackHint})`;
-	return section(`After deploy of ${each.name}${undo}:`, each.afterDeploy);
+	return section(`After deploy of ${each.name}${undo}:`, commandsOf(each.afterDeploy));
 };
 
-/** Where a step's value comes from, when it is read rather than given: `keys.DATABASE_URL` or the reference. */
-function readFrom(value: Step['env'][string]): string | null {
+/** Where a step's value comes from, when it is read rather than given: a site's `keys.DATABASE_URL`, or the reference. */
+function readFrom(value: Step['env'][string], site: string): string | null {
 	if (isKeyReference(value)) {
-		return `keys.${value.key}`;
+		return `keys.${value.key} of ${site}`;
 	}
 
 	return isSecretReference(value) ? value : null;
 }
 
 /** Each secret a step reads, by variable, with where it comes from. */
-const secretsOf = (steps: readonly Step[]): string[] =>
-	steps.flatMap((step) =>
+const secretsOf = (steps: readonly EnvironmentStep[]): string[] =>
+	steps.flatMap(({ site, step }) =>
 		Object.entries(step.env).flatMap(([name, value]) => {
-			const from = readFrom(value);
+			const from = readFrom(value, site);
 			return from === null ? [] : `  read ${name} for \`${step.run}\` from ${from}`;
 		}),
 	);
@@ -76,7 +78,7 @@ function deploySection(name: string, each: Environment): string[] {
 	const sync = syncStep(each);
 	return [
 		`Deploy ${each.name}:`,
-		...numbered([...sync, ...each.deploy]),
+		...numbered(commandsOf([...sync, ...each.deploy])),
 		`  then tag the commit deploy/${name}/<time>`,
 	];
 }
@@ -85,7 +87,12 @@ function deploySection(name: string, each: Environment): string[] {
 export function formatDeployPlan(plan: DeployPlan): string {
 	const { beforeDeploySkipped, chain, checks, key, postsTo, problems, signIns, slackToken } = plan;
 	const beforeDeploy = beforeDeploySkipped ? [] : plan.beforeDeploy;
-	const everyStep = [...beforeDeploy, ...chain.flatMap(([, each]) => [...each.deploy, ...each.afterDeploy])];
+	const everyStep = [
+		...beforeDeploy,
+		...chain.flatMap(([environment, each]) =>
+			[...each.deploy, ...each.afterDeploy].map((step) => ({ environment, site: each.name, step })),
+		),
+	];
 	const typing = chain.some(([, each]) => each.confirmByTyping);
 	return [
 		'Dry run: what `deploy` would do. No command ran, no secret was read and nothing was deployed.',
@@ -99,7 +106,7 @@ export function formatDeployPlan(plan: DeployPlan): string {
 		typing ? `  ask you to type ${key} (or pass --confirm ${key})` : '  ask you to confirm (or pass --yes)',
 		...section(
 			beforeDeploySkipped ? 'Before deploy: skipped (--skip-before-deploy):' : 'Before deploy:',
-			plan.beforeDeploy,
+			plan.beforeDeploy.map((each) => shownStep(each)),
 		),
 		...chain.flatMap(([name, each]) => ['', ...deploySection(name, each)]),
 		...chain.flatMap(([, each]) => afterSection(each)),

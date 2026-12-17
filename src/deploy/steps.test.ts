@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { Step } from '../config/config.js';
 
 import { vaultKeys } from '../test/repo.js';
-import { howItEnded, readySteps, uniqueSteps } from './steps.js';
+import { howItEnded, readySteps, shownStep, uniqueSteps } from './steps.js';
 
 describe('howItEnded', () => {
 	it('says a command was stopped by hand or by a cancelled job, and gives other exit codes', () => {
@@ -16,7 +16,8 @@ describe('howItEnded', () => {
 describe('steps', () => {
 	it('keeps each command with its env once, in order', () => {
 		const check = { env: {}, run: 'npm test' };
-		const steps = (environment: string, ...list: Step[]) => list.map((step) => ({ environment, step }));
+		const steps = (environment: string, ...list: Step[]) =>
+			list.map((step) => ({ environment, site: `${environment}.site`, step }));
 		expect(
 			uniqueSteps([
 				...steps('demo', check, { env: { CI: '1' }, run: 'npm test' }),
@@ -32,11 +33,23 @@ describe('steps', () => {
 		const { DATABASE_URL } = vaultKeys({ DATABASE_URL: {} }, new Map());
 		const migrateCheck = { env: { DATABASE_URL }, run: 'npm run db:check' };
 		const both = [
-			{ environment: 'demo', step: migrateCheck },
-			{ environment: 'demo', step: { ...migrateCheck } },
-			{ environment: 'app', step: migrateCheck },
+			{ environment: 'demo', site: 'demo.site', step: migrateCheck },
+			{ environment: 'demo', site: 'demo.site', step: { ...migrateCheck } },
+			{ environment: 'app', site: 'app.site', step: migrateCheck },
 		];
 		expect(uniqueSteps(both).map(({ environment }) => environment)).toStrictEqual(['demo', 'app']);
+	});
+
+	it('shows the site beside a step that reads its keys', () => {
+		const { DATABASE_URL } = vaultKeys({ DATABASE_URL: {} }, new Map());
+		const shown = (env: Step['env']) =>
+			shownStep({ environment: 'demo', site: 'demo.site', step: { env, run: 'check' } });
+		expect([shown({ DATABASE_URL }), shown({ CI: '1', DATABASE_URL }), shown({ CI: '1' }), shown({})]).toStrictEqual([
+			'check (for demo.site)',
+			'check (for demo.site)',
+			'check',
+			'check',
+		]);
 	});
 
 	it('reads every value before a step runs, and names the one that could not be read', async () => {
