@@ -99,6 +99,18 @@ npx owvy-ship record production <commit that is live>
 
 **Something specific to one app,** such as wiping a demo database or pushing a deploy branch, is just another command in `deploy`.
 
+**Prisma migrations** take two commands, both given the owner's direct URL as `DATABASE_URL`. `owvy-ship prisma check` in `beforeDeploy` stops the deploy before anything changes when the database's migration history doesn't match the repo: a migration the repo doesn't have, one that failed halfway, or one whose SQL changed since it ran. Migrations the database doesn't have yet are fine. `owvy-ship prisma migrate` in `deploy` checks again, then runs `prisma migrate deploy`. Both refuse a pooled URL (Neon's and Supabase's), which can't hold Prisma's migration lock, and `--not-user` refuses your app's own role. They read the database with your app's `pg` package, only read it, and never print the URL.
+
+```ts
+const owner = { DATABASE_URL: keys.DATABASE_URL_UNPOOLED };
+
+// in each environment:
+beforeDeploy: [{ run: 'npx owvy-ship prisma check --not-user app_user', env: owner }, 'npm test'],
+deploy: [{ run: 'npx owvy-ship prisma migrate --not-user app_user', env: owner }, 'vercel deploy --prod'],
+```
+
+Migrations run before the new code goes live, while the old code still serves, so a migration should only add. Drop a column in a later deploy, once no code reads it. Use `--migrations <folder>` when they aren't in `prisma/migrations`.
+
 ## Keys
 
 List the keys your app uses once, say where they are kept, and let each environment pick its own set:
@@ -408,6 +420,7 @@ owvy-ship notify <env> [--yes]                    post what the last deploy ship
 owvy-ship env check|sync|pull <env>               check keys, copy them to the host, or write .env.local
 owvy-ship changelog check <pr>                    check a pull request's note and media (CI)
 owvy-ship changelog build                         move merged notes into HISTORY.md (CI)
+owvy-ship prisma check|migrate [--not-user <name>] check the migration history, then migrate
 owvy-ship --version                               the installed version
 ```
 
