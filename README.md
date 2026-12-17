@@ -151,6 +151,12 @@ npx owvy-ship env pull preview       # write .env.local for local work (it must 
 
 Vercel can't show a sensitive value to compare, so `deploy` compares dates instead: it writes a key again only when its 1Password item was edited after Vercel last got it. Editing one field of an item counts for every key in that item. A value someone changed by hand in Vercel stays until the item is edited again, or until `env sync`, which always writes every key.
 
+Each environment picks this with `syncKeysOnDeploy`:
+
+- `'changed'` (the default): only the keys changed since Vercel got them, as above.
+- `'all'`: every key on every deploy, like `env sync`, so 1Password always wins over a hand edit in Vercel. It takes a little longer.
+- `'never'`: a deploy copies nothing, and you sync with `env sync` when you choose. Deploy still checks that every required key has a value.
+
 `env pull` refuses a value with a `$`: Next.js reads `$NAME` in a `.env` file as another variable, even in single quotes, and Node doesn't, so no way of writing it works for both. Copy that one by hand.
 
 **1Password sign-in:** sign in to the `op` CLI (or unlock the 1Password app with CLI integration on), or set `OP_SERVICE_ACCOUNT_TOKEN`. If you have several 1Password accounts, add `account: 'my'` to `onePasswordKeys`, or set `OP_ACCOUNT`. `op://` secret references (a Slack or Vercel token, a command's `env`) don't use that `account`: set `OP_ACCOUNT`, or write them as `cmd:op read --account my op://vault/item/field`.
@@ -308,20 +314,21 @@ Not part of ship, and all optional. These are what we use with it; pick what fit
 
 ### Environment options
 
-| Option            | What it does                                                                                                                          | Default                 |
-| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------- | ----------------------- |
-| `url`             | Where it runs. Messages name it by its host (`acme.app`), and the Slack post links it.                                                | none (named by its key) |
-| `deploy`          | The commands that deploy it, in order.                                                                                                | none (can't deploy)     |
-| `dependsOn`       | Environments deployed first with the same commit, such as preview before production.                                                  | none                    |
-| `beforeDeploy`    | Commands that must pass before anything changes, such as the test suite. They run after the question.                                 | none                    |
-| `afterDeploy`     | Commands that check the live site, such as read-only smoke tests.                                                                     | none                    |
-| `rollbackHint`    | The command shown (never run) when `afterDeploy` fails.                                                                               | none                    |
-| `confirmByTyping` | Type the environment's name instead of answering yes.                                                                                 | `false`                 |
-| `anyBranch`       | Deploy from whatever branch is checked out, such as a preview. Without it, deploy needs the default branch, up to date with origin.   | `false`                 |
-| `disabled`        | Stop deploys for now: `true`, or better the reason, such as `'Neon migration until Friday'`. Environments that depend on it stop too. | `false`                 |
-| `keys`            | The keys it reads, such as `keys.Live` (see [Keys](#keys)).                                                                           | none                    |
-| `syncKeysTo`      | Where its keys are copied before each deploy (the ones changed since), such as `vercel({ environment: 'production' })`.               | none                    |
-| `notify`          | Post each deploy to Slack.                                                                                                            | `false`                 |
+| Option             | What it does                                                                                                                                              | Default                 |
+| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------- |
+| `url`              | Where it runs. Messages name it by its host (`acme.app`), and the Slack post links it.                                                                    | none (named by its key) |
+| `deploy`           | The commands that deploy it, in order.                                                                                                                    | none (can't deploy)     |
+| `dependsOn`        | Environments deployed first with the same commit, such as preview before production.                                                                      | none                    |
+| `beforeDeploy`     | Commands that must pass before anything changes, such as the test suite. They run after the question.                                                     | none                    |
+| `afterDeploy`      | Commands that check the live site, such as read-only smoke tests.                                                                                         | none                    |
+| `rollbackHint`     | The command shown (never run) when `afterDeploy` fails.                                                                                                   | none                    |
+| `confirmByTyping`  | Type the environment's name instead of answering yes.                                                                                                     | `false`                 |
+| `anyBranch`        | Deploy from whatever branch is checked out, such as a preview. Without it, deploy needs the default branch, up to date with origin.                       | `false`                 |
+| `disabled`         | Stop deploys for now: `true`, or better the reason, such as `'Neon migration until Friday'`. Environments that depend on it stop too.                     | `false`                 |
+| `keys`             | The keys it reads, such as `keys.Live` (see [Keys](#keys)).                                                                                               | none                    |
+| `syncKeysTo`       | Where its keys are copied before each deploy, such as `vercel({ environment: 'production' })`.                                                            | none                    |
+| `syncKeysOnDeploy` | Which keys a deploy copies to `syncKeysTo`: `'changed'` (since it got them), `'all'` (the source always wins) or `'never'` (only `env sync` copies them). | `'changed'`             |
+| `notify`           | Post each deploy to Slack.                                                                                                                                | `false`                 |
 
 A command is a string, or `{ run, env }` to give it its own environment variables. An `env` value can be a secret reference, read before anything changes and never printed: `op://vault/item/field` (1Password), `env:NAME` (an environment variable) or `cmd:<command>` (what a command prints). It can also be one of the environment's keys, such as `keys.DATABASE_URL_UNPOOLED`, in `beforeDeploy` too: each environment's `beforeDeploy` reads its own keys, so a check such as `{ run: 'npm run db:check', env: { DATABASE_URL: keys.DATABASE_URL_UNPOOLED } }` can stop a deploy before anything changes. No other command gets the keys' values.
 

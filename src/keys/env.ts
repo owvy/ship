@@ -150,7 +150,7 @@ async function planWrites(
 	);
 	if (plan.unchanged.length > 0) {
 		context.print(
-			`\n${plural(plan.unchanged.length, 'key', 'keys')} unchanged in ${source} since ${target.name} got them. \`owvy-ship env sync ${env.key}\` writes every key again.`,
+			`\n${plural(plan.unchanged.length, 'key', 'keys')} unchanged in ${source} since ${target.name} got them. \`owvy-ship env sync ${env.key}\` writes every key again (or every deploy, with syncKeysOnDeploy: 'all').`,
 		);
 	}
 
@@ -219,15 +219,21 @@ export async function prepareForDeploy(
 		values: new Map(read.values.map(({ value, variable }) => [variable.key, value])),
 	};
 	const { target } = env;
-	if (target === null) {
-		context.print(`${key}: every required key is in ${describe(env)}.`);
+	const { syncKeysOnDeploy } = findEnvironment(config, key);
+	if (target === null || syncKeysOnDeploy === 'never') {
+		const later =
+			target === null
+				? ''
+				: ` Its keys aren't written to ${target.name} on deploy: \`owvy-ship env sync ${key}\` does that.`;
+		context.print(`${key}: every required key is in ${describe(env)}.${later}`);
 		return { ...prepared, sync: null };
 	}
 
 	// When each key last changed in the source, so deploy doesn't write the ones the target already has.
+	// With syncKeysOnDeploy: 'all', every key is written, as `env sync` does.
 	const { editedAt } = env.keys.source;
 	const edited =
-		editedAt === undefined
+		editedAt === undefined || syncKeysOnDeploy === 'all'
 			? undefined
 			: await beforeAnythingChanges(
 					context.waitFor(`Reading when ${describe(env)} changed`, async () =>

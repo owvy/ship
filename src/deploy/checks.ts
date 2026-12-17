@@ -41,12 +41,13 @@ export const chainCommands = (chain: Chain): string[] =>
 
 /** The key checks a deploy of `chain` makes: one for each environment with keys. */
 export const envChecks = (chain: Chain): string[] =>
-	chain.flatMap(([key, { keys, syncKeysTo }]) => {
+	chain.flatMap(([key, { keys, syncKeysOnDeploy, syncKeysTo }]) => {
 		if (keys === null) {
 			return [];
 		}
 
-		const sync = syncKeysTo === null ? '' : `, and list what changes in ${syncKeysTo.name}`;
+		const sync =
+			syncKeysTo === null || syncKeysOnDeploy === 'never' ? '' : `, and list what changes in ${syncKeysTo.name}`;
 		return `check every required key of ${key} in ${keys.source.describe(keys.place)}${sync}`;
 	});
 

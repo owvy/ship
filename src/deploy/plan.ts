@@ -58,13 +58,16 @@ const secretsOf = (steps: readonly Step[]): string[] =>
 	);
 
 /** The step that writes an environment's keys to its `syncKeysTo`, or none. */
-function syncStep({ keys, syncKeysTo }: Environment): Step[] {
-	if (keys === null || syncKeysTo === null) {
+function syncStep({ keys, syncKeysOnDeploy, syncKeysTo }: Environment): Step[] {
+	if (keys === null || syncKeysTo === null || syncKeysOnDeploy === 'never') {
 		return [];
 	}
 
 	const from = `write its keys from ${keys.source.describe(keys.place)} to ${syncKeysTo.name}`;
-	const only = keys.source.editedAt === undefined ? '' : ` (only those changed since ${syncKeysTo.name} got them)`;
+	const only =
+		syncKeysOnDeploy === 'all' || keys.source.editedAt === undefined
+			? ''
+			: ` (only those changed since ${syncKeysTo.name} got them)`;
 	return [{ env: {}, run: from + only }];
 }
 

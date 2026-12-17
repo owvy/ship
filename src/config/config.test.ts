@@ -49,6 +49,7 @@ describe('parseConfig', () => {
 			name: 'demo',
 			notify: false,
 			rollbackHint: null,
+			syncKeysOnDeploy: 'changed',
 			syncKeysTo: null,
 			url: null,
 		});
