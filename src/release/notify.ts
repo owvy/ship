@@ -63,7 +63,7 @@ export async function lastDeployPost(
 	await warnIfCheckoutDiffers(context, last);
 	const since = await readSinceLastDeploy(context.git, config, { before: last, head: last, site: key });
 	return releasePost({
-		actions: await shippedActions(context, config, since, last),
+		actions: await shippedActions(context, config, since),
 		...(await readShipped(context.rootDirectory, config, since, context.error)),
 		commit: await context.git('rev-parse', '--short', `${last}^0`),
 		deployed: since.deployed?.sha ?? null,

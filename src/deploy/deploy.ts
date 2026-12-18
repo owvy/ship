@@ -249,7 +249,7 @@ async function verifySites(context: Context, ready: readonly ReadyEnvironment[],
 /** Prints what this deploy ships: what merged since the last one, the watched files and the actions needed. */
 async function printPending(context: Context, config: ShipConfig, key: string, site: Environment): Promise<void> {
 	const since = await readSinceLastDeploy(context.git, config, { head: 'HEAD', site: key });
-	context.print(formatPendingReport(since, site.name, await shippedActions(context, config, since, 'HEAD')));
+	context.print(formatPendingReport(since, site.name, await shippedActions(context, config, since)));
 }
 
 /** `deploy --dry-run`: prints the plan. It fetches origin to check the checkout, but runs no command, reads no secret and deploys nothing. */
