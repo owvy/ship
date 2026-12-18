@@ -15,6 +15,7 @@ It is the release process of [Karamelo](https://karamelo.app), made configurable
 - [Keys](#keys)
 - [Release notes on pull requests](#release-notes-on-pull-requests)
 - [Post releases to Slack](#post-releases-to-slack)
+- [Show deploys on GitHub](#show-deploys-on-github)
 - [Agent skills](#agent-skills)
 - [Recommended extras](#recommended-extras)
 - [Reference](#reference)
@@ -315,6 +316,29 @@ export default defineConfig({
 
 It must be a `shared` key: one token posts for every environment.
 
+## Show deploys on GitHub
+
+Two options on an environment, each useful without Slack:
+
+```ts
+production: {
+  githubDeployments: true, // a deployment on GitHub: in progress, then live or failed
+  commentOnPullRequests: true, // "Live on acme.app" on each pull request that shipped
+  /* ... */
+},
+```
+
+`githubDeployments` shows the deploy on the repository's page and in the pull request's timeline, with a link to the site and, in GitHub Actions, to the run. `commentOnPullRequests` writes one comment on each pull request merged since the last deploy; a deploy of more than 50 comments on none. `npx owvy-ship record` does both too, for a pipeline that deploys some other way.
+
+Ship signs in with `GITHUB_TOKEN`, or your `gh` sign-in. In GitHub Actions, pass the token and allow what it writes:
+
+```yaml
+permissions: { contents: write, deployments: write, pull-requests: write }
+env: { GITHUB_TOKEN: '${{ github.token }}' }
+```
+
+Like Slack, GitHub never fails a deploy: what it refuses is a warning.
+
 ## Agent skills
 
 The package includes [Agent Skills](https://agentskills.io) that teach coding agents (Claude Code, Cursor and others) this process:
@@ -355,21 +379,23 @@ Not part of ship, and all optional. These are what we use with it; pick what fit
 
 ### Environment options
 
-| Option             | What it does                                                                                                                                              | Default                 |
-| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------- |
-| `url`              | Where it runs. Messages name it by its host (`acme.app`), and the Slack post links it.                                                                    | none (named by its key) |
-| `deploy`           | The commands that deploy it, in order.                                                                                                                    | none (can't deploy)     |
-| `dependsOn`        | Environments deployed first with the same commit, such as preview before production.                                                                      | none                    |
-| `beforeDeploy`     | Commands that must pass before anything changes, such as the test suite. They run after the question.                                                     | none                    |
-| `afterDeploy`      | Commands that check the live site, such as read-only smoke tests.                                                                                         | none                    |
-| `rollbackHint`     | The command shown (never run) when `afterDeploy` fails.                                                                                                   | none                    |
-| `confirmByTyping`  | Type the environment's name instead of answering yes.                                                                                                     | `false`                 |
-| `anyBranch`        | Deploy from whatever branch is checked out, such as a preview. Without it, deploy needs the default branch, up to date with origin.                       | `false`                 |
-| `disabled`         | Stop deploys for now: `true`, or better the reason, such as `'Neon migration until Friday'`. Environments that depend on it stop too.                     | `false`                 |
-| `keys`             | The keys it reads, such as `keys.Live` (see [Keys](#keys)).                                                                                               | none                    |
-| `syncKeysTo`       | Where its keys are copied before each deploy, such as `vercel({ environment: 'production' })`.                                                            | none                    |
-| `syncKeysOnDeploy` | Which keys a deploy copies to `syncKeysTo`: `'changed'` (since it got them), `'all'` (the source always wins) or `'never'` (only `env sync` copies them). | `'changed'`             |
-| `notify`           | Post each deploy to Slack.                                                                                                                                | `false`                 |
+| Option                  | What it does                                                                                                                                              | Default                 |
+| ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------- |
+| `url`                   | Where it runs. Messages name it by its host (`acme.app`), and the Slack post links it.                                                                    | none (named by its key) |
+| `deploy`                | The commands that deploy it, in order.                                                                                                                    | none (can't deploy)     |
+| `dependsOn`             | Environments deployed first with the same commit, such as preview before production.                                                                      | none                    |
+| `beforeDeploy`          | Commands that must pass before anything changes, such as the test suite. They run after the question.                                                     | none                    |
+| `afterDeploy`           | Commands that check the live site, such as read-only smoke tests.                                                                                         | none                    |
+| `rollbackHint`          | The command shown (never run) when `afterDeploy` fails.                                                                                                   | none                    |
+| `confirmByTyping`       | Type the environment's name instead of answering yes.                                                                                                     | `false`                 |
+| `anyBranch`             | Deploy from whatever branch is checked out, such as a preview. Without it, deploy needs the default branch, up to date with origin.                       | `false`                 |
+| `disabled`              | Stop deploys for now: `true`, or better the reason, such as `'Neon migration until Friday'`. Environments that depend on it stop too.                     | `false`                 |
+| `keys`                  | The keys it reads, such as `keys.Live` (see [Keys](#keys)).                                                                                               | none                    |
+| `syncKeysTo`            | Where its keys are copied before each deploy, such as `vercel({ environment: 'production' })`.                                                            | none                    |
+| `syncKeysOnDeploy`      | Which keys a deploy copies to `syncKeysTo`: `'changed'` (since it got them), `'all'` (the source always wins) or `'never'` (only `env sync` copies them). | `'changed'`             |
+| `notify`                | Post each deploy to Slack.                                                                                                                                | `false`                 |
+| `githubDeployments`     | Show each deploy as a deployment on GitHub ([more](#show-deploys-on-github)).                                                                             | `false`                 |
+| `commentOnPullRequests` | Comment on each pull request a deploy brings live.                                                                                                        | `false`                 |
 
 A step is a command, `{ run, env }` to give a command its own environment variables, or code: `{ name, run: async (step) => {}, env }` ([Deploy](#deploy)). An `env` value can be a secret reference, read before anything changes and never printed: `op://vault/item/field` (1Password), `env:NAME` (an environment variable) or `cmd:<command>` (what a command prints). It can also be one of the environment's keys, such as `keys.DATABASE_URL_UNPOOLED`, in `beforeDeploy` too: each environment's `beforeDeploy` reads its own keys, so a check such as `{ run: 'npm run db:check', env: { DATABASE_URL: keys.DATABASE_URL_UNPOOLED } }` can stop a deploy before anything changes. No other command gets the keys' values.
 

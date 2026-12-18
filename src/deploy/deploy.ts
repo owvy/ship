@@ -12,6 +12,7 @@ import { type DeploySync, type PreparedEnvironment, syncForDeploy } from '../key
 import { CommandError } from '../lib/errors.js';
 import { inOrder } from '../lib/in-order.js';
 import { errorText } from '../lib/text.js';
+import { commentOnShipped, type DeploymentReport, githubReporter, startDeployment } from '../release/github.js';
 import { channelName, describeToken, lastDeployPost, slackClient } from '../release/notify.js';
 import { failureMessage } from '../release/post.js';
 import { postLine, postRelease, type SlackClient } from '../release/slack.js';
@@ -191,9 +192,18 @@ interface ReadyEnvironment {
 	readonly verify: readonly ReadyStep[];
 }
 
+/** A deployed environment, and how GitHub hears what its `afterDeploy` finds. */
+interface LiveEnvironment extends ReadyEnvironment {
+	readonly report: DeploymentReport;
+}
+
 type ReportFailure = (failedAt: Environment, reason: string) => Promise<void>;
 
-/** Deploys each environment in order and records it; a failed command reports and stops, a failed record only warns. */
+/**
+ * Deploys each environment in order and records it; a failed command reports
+ * and stops, a failed record only warns. Resolves to each environment's
+ * GitHub report, for what `afterDeploy` finds.
+ */
 async function shipSites(
 	context: Context,
 	options: {
@@ -201,16 +211,19 @@ async function shipSites(
 		readonly head: string;
 		readonly ready: readonly ReadyEnvironment[];
 		readonly site: Environment;
+		readonly start: (key: string, site: Environment) => Promise<DeploymentReport>;
 	},
-): Promise<void> {
-	const { failed, head, ready, site } = options;
-	for (const each of ready) {
+): Promise<readonly LiveEnvironment[]> {
+	const { failed, head, ready, site, start } = options;
+	return inOrder(ready, async (each) => {
+		const report = await start(each.name, each.site);
 		const untouched = each.site === site ? '' : ` ${site.name} wasn't changed.`;
 		if (each.sync !== null) {
 			try {
 				await syncForDeploy(context, each.sync);
 			} catch (error) {
 				const reason = `writing its keys to ${each.sync.target.name} failed: ${errorText(error)}`;
+				await report('failure', `Not deployed: ${reason}`);
 				await failed(each.site, reason);
 				throw new CommandError(`${each.site.name} wasn't deployed: ${reason}${untouched}`, { cause: error });
 			}
@@ -218,6 +231,7 @@ async function shipSites(
 
 		const step = await runSteps(context, each.name, each.deploy);
 		if (step !== null) {
+			await report('failure', `${howItEnded(step)}.`);
 			await failed(each.site, `${howItEnded(step)}.`);
 			throw new CommandError(`${howItEnded(step)}. ${each.site.name} may be half deployed; check it.${untouched}`);
 		}
@@ -230,14 +244,18 @@ async function shipSites(
 				`!! ${each.site.name} is live, but its deploy wasn't recorded: ${errorText(error).trim()}\nRecord it once origin takes the tag: owvy-ship record ${each.name} ${head}`,
 			);
 		}
-	}
+
+		await report('success', 'Live');
+		return { ...each, report };
+	});
 }
 
 /** Runs each environment's `afterDeploy`; a failure can't undo the deploy, so it says so loudly with `rollbackHint`. */
-async function verifySites(context: Context, ready: readonly ReadyEnvironment[], failed: ReportFailure): Promise<void> {
-	for (const each of ready) {
+async function verifySites(context: Context, live: readonly LiveEnvironment[], failed: ReportFailure): Promise<void> {
+	for (const each of live) {
 		const step = await runSteps(context, `${each.name} after deploy`, each.verify);
 		if (step !== null) {
+			await each.report('failure', `Live, but ${howItEnded(step)}.`);
 			await failed(each.site, `it is live, but \`${step.run}\` failed.`);
 			const undo = each.site.rollbackHint === null ? '' : ` To undo it: ${each.site.rollbackHint}`;
 			throw new CommandError(`!! ${each.site.name} is LIVE, but ${howItEnded(step)}.${undo}`);
@@ -339,6 +357,11 @@ export async function deploy(context: Context, commandArguments: readonly string
 	});
 
 	const slack = await readySlack(context, config, site);
+	const github = await githubReporter(
+		context,
+		config,
+		chain.map(([, each]) => each),
+	);
 	const hash = await context.git('log', '-1', '--format=%h');
 	const names = chain.map(([, each]) => each.name).join(', then ');
 	await confirmDeploy(context, {
@@ -358,8 +381,17 @@ export async function deploy(context: Context, commandArguments: readonly string
 
 	const failed = async (failedAt: Environment, reason: string): Promise<void> =>
 		postFailure(context, slack, { config, failedAt: failedAt.name, reason, site });
-	await shipSites(context, { failed, head, ready, site });
-	await verifySites(context, ready, failed);
+	const live = await shipSites(context, {
+		failed,
+		head,
+		ready,
+		site,
+		start: async (name, each) => startDeployment(context, config, github, { commit: head, key: name, site: each }),
+	});
+	await verifySites(context, live, failed);
+	await inOrder(chain, async ([name, each]) =>
+		commentOnShipped(context, config, github, { commit: head, key: name, site: each }),
+	);
 	if (slack !== null) {
 		try {
 			const post = await lastDeployPost(context, config, key, site);

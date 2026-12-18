@@ -29,7 +29,7 @@ It refuses unless the checkout is clean and on the default branch, matching orig
 3. runs its `beforeDeploy` (and that of its `dependsOn`), and stops if one fails or the checkout changed meanwhile;
 4. deploys each `dependsOn` environment, then this one: copies its keys to `syncKeysTo` when it has one (the changed ones, all, or none, as `syncKeysOnDeploy` says), runs each `deploy` command in order and tags the commit `deploy/<env>/<UTC time>`;
 5. runs `afterDeploy` against the live environment;
-6. posts the release to Slack when `notify: true`.
+6. comments on each pull request that went live when `commentOnPullRequests: true`, and posts the release to Slack when `notify: true`.
 
 Nothing changes before step 4. When a command fails it posts one line saying so and stops.
 
