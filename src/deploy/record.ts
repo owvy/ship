@@ -2,7 +2,7 @@ import type { Context } from '../cli/context.js';
 
 import { parseArguments, revision } from '../cli/arguments.js';
 import { type Environment, pickEnvironment } from '../config/config.js';
-import { commentOnShipped, githubReporter, startDeployment } from '../release/github.js';
+import { prepareReporting, releaseOf } from '../release/report.js';
 import { deployTagName } from './tags.js';
 
 /** Tags `sha` as deployed to the environment `key` and pushes the tag; resolves to the tag. */
@@ -14,7 +14,11 @@ export async function recordDeploy(context: Context, key: string, site: Environm
 	return tag;
 }
 
-/** `record <env> [commit]`: tags the deployed commit as `deploy/<env>/<time>` and pushes the tag, and shows it on GitHub when the environment says so. */
+/**
+ * `record <env> [commit]`: tags the deployed commit as `deploy/<env>/<time>`
+ * and pushes the tag, for a deploy made some other way. The environment's
+ * reporters hear it went live, and what shipped.
+ */
 export async function record(context: Context, commandArguments: readonly string[]): Promise<void> {
 	const { positional } = parseArguments(commandArguments);
 	const config = await context.loadConfig();
@@ -22,8 +26,10 @@ export async function record(context: Context, commandArguments: readonly string
 	const commit = revision(positional[1] ?? 'HEAD', 'The commit');
 	const sha = await context.git('rev-parse', `${commit}^0`);
 	await recordDeploy(context, key, site, sha);
-	const github = await githubReporter(context, config, [site]);
-	const report = await startDeployment(context, config, github, { commit: sha, key, site });
-	await report('success', 'Live');
-	await commentOnShipped(context, config, github, { commit: sha, key, site });
+	const reporting = await prepareReporting(context, config, { commit: sha, key, site });
+	await (await reporting.started()).live();
+	const release = await releaseOf(context, config, { commit: sha, key, site });
+	if (release !== null) {
+		await reporting.shipped(release);
+	}
 }

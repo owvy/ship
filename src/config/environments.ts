@@ -14,6 +14,7 @@ import {
 	referenceSource,
 } from '../keys/keys.js';
 import { unique } from '../lib/text.js';
+import { isReporter, type Reporter } from '../release/reporter.js';
 import { configProblem, flag, namedRecord, optionalText, options, text, textList } from './schema.js';
 
 /**
@@ -102,8 +103,6 @@ export interface Environment {
 	readonly anyBranch: boolean;
 	/** Commands that must pass before anything changes, such as the full test suite. Run after the question. */
 	readonly beforeDeploy: readonly Step[];
-	/** Whether each pull request a deploy brings live gets a comment saying so. */
-	readonly commentOnPullRequests: boolean;
 	/** Whether the person must type the environment's key to go on, instead of answering yes. */
 	readonly confirmByTyping: boolean;
 	/** Environments deployed first, with the same commit, such as a demo before production. */
@@ -115,14 +114,12 @@ export interface Environment {
 	 * it, and any environment that `dependsOn` it, and prints this reason.
 	 */
 	readonly disabled: string | null;
-	/** Whether its deploys show as deployments on GitHub. */
-	readonly githubDeployments: boolean;
 	/** Its keys, such as `onePasswordKeys({ ... }, { ... })`, or null. */
 	readonly keys: EnvironmentKeys | null;
 	/** How messages name it: the host of `url`, such as `karamelo.app`, else its key. */
 	readonly name: string;
-	/** Whether its deploys are posted to the channels in `notify`. */
-	readonly notify: boolean;
+	/** Where its deploys are reported, such as `[slack({ channel: '#release' })]`; empty for nowhere. */
+	readonly reportTo: readonly Reporter[];
 	/** How to undo a deploy, shown (never run) when `afterDeploy` fails, such as `vercel rollback`. */
 	readonly rollbackHint: string | null;
 	/** Which keys `deploy` writes to `syncKeysTo`; `env sync` always writes them all. */
@@ -139,18 +136,19 @@ export interface EnvironmentOptions {
 	/** `true` to deploy from whatever branch is checked out, such as a preview. Production should leave it out. */
 	readonly anyBranch?: boolean;
 	readonly beforeDeploy?: StepOption | readonly StepOption[];
-	/** `true` to comment on each pull request a deploy brings live. */
-	readonly commentOnPullRequests?: boolean;
 	readonly confirmByTyping?: boolean;
 	readonly dependsOn?: readonly string[];
 	readonly deploy?: StepOption | readonly StepOption[] | null;
 	/** `true`, or better the reason, to stop deploys for now: `disabled: 'Neon migration until Friday'`. */
 	readonly disabled?: boolean | string;
-	/** `true` to show its deploys as deployments on GitHub, in progress and then done or failed. */
-	readonly githubDeployments?: boolean;
 	/** The keys of the place it reads, such as `keys.Live` from `onePasswordKeys({ ... })`. */
 	readonly keys?: KeyPlace;
-	readonly notify?: boolean;
+	/**
+	 * Where its deploys are reported, such as
+	 * `[slack({ channel: '#release' }), githubDeployments(), pullRequestComments()]`
+	 * from `@owvy/ship/plugins`. A reporter never fails a deploy.
+	 */
+	readonly reportTo?: readonly Reporter[];
 	readonly rollbackHint?: string;
 	/**
 	 * Which keys `deploy` writes to `syncKeysTo`: `'changed'` (the default) the
@@ -288,6 +286,11 @@ const optionalUrl = z._default(z.nullable(httpUrl), null);
 
 const keyPlace = z.custom<KeyPlace>(isKeyPlace, { error: 'must be the keys of one place, such as keys.Live' });
 
+const reporter = z.custom<Reporter>(isReporter, {
+	error: "must be a reporter, such as slack({ channel: '#release' })",
+});
+const reporters = z.array(reporter, { error: "must be a list of reporters, such as [slack({ channel: '#release' })]" });
+
 /** A plugin object that `guard` recognizes, or null when left out. */
 function plugin<Plugin>(guard: (value: unknown) => value is Plugin, example: string): z.ZodMiniType<Plugin | null> {
 	const recognized = z.custom<Plugin>(guard, { error: `must be a plugin, such as ${example}` });
@@ -299,14 +302,12 @@ const environment = options(
 		afterDeploy: steps,
 		anyBranch: flag(),
 		beforeDeploy: steps,
-		commentOnPullRequests: flag(),
 		confirmByTyping: flag(),
 		dependsOn: textList('environment keys'),
 		deploy: steps,
 		disabled,
-		githubDeployments: flag(),
 		keys: z._default(z.nullable(keyPlace), null),
-		notify: flag(),
+		reportTo: z._default(reporters, []),
 		rollbackHint: optionalText(),
 		syncKeysOnDeploy: z._default(
 			z.enum(['changed', 'all', 'never'], { error: "must be 'changed', 'all' or 'never'" }),
@@ -389,7 +390,7 @@ function checkEnvironment(
 }
 
 /** The keys of `source`, checked; `path` is the first place it is used, for errors. */
-export function checkSource(source: KeySource, path: readonly PropertyKey[]): readonly CheckedKey[] {
+function checkSource(source: KeySource, path: readonly PropertyKey[]): readonly CheckedKey[] {
 	const problem = source.problem();
 	if (problem !== null) {
 		throw configProblem(path, `${source.name} ${problem}`);

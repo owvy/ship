@@ -21,6 +21,7 @@ async function writeNew(context: Context, relative: string, content: Buffer | st
 
 /** A starting `ship.config.ts`. */
 const configTemplate = `import { defineConfig } from '@owvy/ship';
+import { slack } from '@owvy/ship/plugins';
 
 export default defineConfig({
 	environments: {
@@ -29,11 +30,8 @@ export default defineConfig({
 			beforeDeploy: ['npm test'],
 			deploy: ['npm run deploy'],
 			afterDeploy: [],
-			notify: true,
+			reportTo: [slack({ channel: '#release', token: 'env:SLACK_BOT_TOKEN' })],
 		},
-	},
-	notify: {
-		slack: { channel: '#release', token: 'env:SLACK_BOT_TOKEN' },
 	},
 });
 `;

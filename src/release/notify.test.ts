@@ -1,9 +1,13 @@
 import { main } from '../cli/main.js';
-import { parseConfig } from '../config/config.js';
 import { groupedKeys } from '../keys/keys.js';
+import { githubDeployments } from '../plugins/github.js';
+import { slack } from '../plugins/slack.js';
 import { useTestRepo } from '../test/repo.js';
 
 const repo = useTestRepo();
+
+/** acme.app, posting to Slack; `record` reports to it too, so tests record without it. */
+const posting = { environments: { app: { reportTo: [slack()], url: 'https://acme.app' } } };
 
 /** A Slack that accepts every post and keeps each text and token. */
 function fakeSlack() {
@@ -20,11 +24,11 @@ function fakeSlack() {
 
 describe('notify', () => {
 	it('asks before posting, and needs a recorded deploy', async () => {
-		const run = repo.context();
+		const run = repo.context({ config: posting });
 		expect(await main(['notify', 'app'], run)).toBe(1);
 		expect(run.errors.at(-1)).toContain('No deploy of acme.app is recorded yet.');
 
-		await main(['record', 'app'], run);
+		await main(['record', 'app'], repo.context());
 		const questions: string[] = [];
 		const asked = {
 			...run,
@@ -34,15 +38,15 @@ describe('notify', () => {
 			},
 		};
 		expect(await main(['notify', 'app'], asked)).toBe(0);
-		expect(questions).toStrictEqual(['\nPost it to #release?']);
-		expect(run.output.at(-2)).toMatch(/^The post for #release:\n\n:rocket: \*acme\.app is updated\*/);
-		expect(run.output.at(-1)).toBe('Not posted. (Pass --yes to post without asking.)');
+		expect(questions).toStrictEqual(['\nSend it to Slack #release?']);
+		expect(run.output.at(-2)).toMatch(/^The post for Slack #release:\n\n:rocket: \*acme\.app is updated\*/);
+		expect(run.output.at(-1)).toBe('Not sent. (Pass --yes to send without asking.)');
 	});
 
 	it('posts what the last deploy shipped, with --yes or a yes, comparing with the deploy before', async () => {
 		const { fetchFake, posts } = fakeSlack();
-		const run = repo.context({ env: { SLACK_BOT_TOKEN: 'xoxb-test' }, fetch: fetchFake });
-		await main(['record', 'app'], run);
+		const run = repo.context({ config: posting, env: { SLACK_BOT_TOKEN: 'xoxb-test' }, fetch: fetchFake });
+		await main(['record', 'app'], repo.context());
 		const first = repo.sh('rev-parse', '--short', 'HEAD');
 		repo.write('page.txt', 'new');
 		repo.commit('Add a page (#12)');
@@ -50,7 +54,7 @@ describe('notify', () => {
 		await main(['record', 'app'], repo.context({ now: new Date('2026-12-14T10:00:00Z') }));
 
 		expect(await main(['notify', 'app', '--yes'], run)).toBe(0);
-		expect(run.output.at(-1)).toBe('Posted to #release.');
+		expect(run.output.at(-1)).toBe('Posted the release to #release.');
 		expect(run.waits).toStrictEqual(['Posting to #release']);
 		expect(posts).toHaveLength(1);
 		expect(posts[0]?.token).toBe('Bearer xoxb-test');
@@ -64,7 +68,7 @@ describe('notify', () => {
 
 	it('reads the token from a shared key, and hides it in Actions logs', async () => {
 		const { fetchFake, posts } = fakeSlack();
-		const slack = groupedKeys({
+		const vault = groupedKeys({
 			describe: (place) => `vault/${place}`,
 			keys: {},
 			name: 'Vault',
@@ -73,21 +77,18 @@ describe('notify', () => {
 			shared: { keys: { SLACK_BOT_TOKEN: {} }, place: 'Slack bot' },
 		});
 		const masked: string[] = [];
+		const config = {
+			environments: {
+				app: { deploy: 'echo deploy', reportTo: [slack({ token: vault.SLACK_BOT_TOKEN })], url: 'https://acme.app' },
+			},
+		};
 		const run = {
-			...repo.context({ fetch: fetchFake }),
-			loadConfig: async () =>
-				parseConfig(
-					{
-						environments: { app: { url: 'https://acme.app', notify: true, deploy: 'echo deploy' } },
-						notify: { slack: { token: slack.SLACK_BOT_TOKEN } },
-					},
-					'acme/app',
-				),
+			...repo.context({ config, fetch: fetchFake }),
 			mask: (value: string) => {
 				masked.push(value);
 			},
 		};
-		await main(['record', 'app'], run);
+		await main(['record', 'app'], repo.context());
 		expect(await main(['notify', 'app', '--yes'], run)).toBe(0);
 		expect(posts[0]?.token).toBe('Bearer xoxb-from-key');
 		expect(masked).toStrictEqual(['xoxb-from-key']);
@@ -96,9 +97,19 @@ describe('notify', () => {
 		expect(run.output.at(-1)).toContain('  read the Slack token from keys.SLACK_BOT_TOKEN (vault/Slack bot)\n');
 	});
 
-	it('refuses an environment that does not post', async () => {
-		const run = repo.context();
-		expect(await main(['notify', 'bad'], run)).toBe(1);
-		expect(run.errors.at(-1)).toBe("bad doesn't post to Slack. Set notify: true for it in ship.config.ts.");
+	it('refuses an environment that does not post releases, and fails when a post fails', async () => {
+		const run = repo.context({ config: { environments: { app: { reportTo: [githubDeployments()] } } } });
+		expect(await main(['notify', 'app'], run)).toBe(1);
+		expect(run.errors.at(-1)).toBe(
+			"app has no reporter that posts releases. Add one to its reportTo in ship.config.ts, such as slack({ channel: '#release' }).",
+		);
+
+		await main(['record', 'app'], repo.context());
+		const unread = repo.context({ config: posting });
+		expect(await main(['notify', 'app', '--yes'], unread)).toBe(1);
+		expect(unread.errors).toStrictEqual([
+			'!! Slack #release hears nothing of this deploy of acme.app: SLACK_BOT_TOKEN is not set.',
+			'Not every post went out (above).',
+		]);
 	});
 });
