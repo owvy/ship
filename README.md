@@ -166,6 +166,7 @@ When a deploy turns out bad, put the one before it back:
 ```sh
 npx owvy-ship rollback <env>                  # the deploy before the live one
 npx owvy-ship rollback <env> <tag or commit>  # or the one you name
+npx owvy-ship rollback <env> --open-revert    # also open a pull request that reverts what went offline
 npx owvy-ship rollback <env> --dry-run        # show what it would do, and do none of it
 ```
 
@@ -185,7 +186,9 @@ Ship shows which pull requests go offline and asks, as a deploy does. Then it ru
 Two things stay as they are:
 
 - **The database.** Migrations that ran stay. Ship warns when files from `warnWhenChanged` differ, so old code doesn't meet a new schema unnoticed. Environments in `dependsOn` aren't touched either.
-- **The default branch.** It still has the bad change, so revert or fix it there, or the next deploy brings it back.
+- **The default branch.** It still has the bad change, so the next deploy would bring it back. Fix it there, or add `--open-revert`.
+
+`--open-revert` also opens a pull request that takes what went offline out of the default branch. Nothing is pushed to the default branch itself: you review and merge it like any other, and what merged after the bad deploy stays. It lists reverted files from `warnWhenChanged`, because a migration that already ran should keep its file. The changelog stays too. When later commits changed the same lines, ship says which files, and you revert by hand; the rollback itself is done either way. It signs in with `GITHUB_TOKEN`, or your `gh` sign-in.
 
 ## Run it in GitHub Actions
 
@@ -227,6 +230,8 @@ jobs:
         env: { TO: '${{ inputs.to }}' }
         run: npx owvy-ship rollback production ${TO:+"$TO"} --yes
 ```
+
+For `rollback --open-revert`, add `pull-requests: write` to `permissions` and `GITHUB_TOKEN: ${{ github.token }}` to the step's `env`, and allow Actions to create pull requests in the repository's settings (**Actions**, then **General**). GitHub doesn't start your other workflows for a pull request opened with that token, so close and reopen it to run its checks. That token can't push a revert that changes files in `.github/workflows` either.
 
 Give it the tokens your commands need as `env`, such as your host's and `OP_SERVICE_ACCOUNT_TOKEN`. To deploy on every merge, add `push: { branches: [main] }` to `on` and run the deploy step when `inputs.action != 'rollback'`.
 

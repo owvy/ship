@@ -10,6 +10,7 @@ import { prepareReporting } from '../release/report.js';
 import { checkSignIns } from './checks.js';
 import { confirmDeploy, stepReaders } from './deploy.js';
 import { recordDeploy } from './record.js';
+import { openRevert, requireRevertable } from './revert.js';
 import { type Commit, commitsIn, sortCommitsSinceDeploy } from './since.js';
 import { howItEnded, readsKeys, readySteps, runSteps, type Saved } from './steps.js';
 import { deployTagTime, fetchDeployTags, latestDeployTag, savedInTag } from './tags.js';
@@ -202,17 +203,18 @@ function requireRollback(key: string, site: Environment): void {
 }
 
 /**
- * `rollback <env> [tag | commit] [--yes | --confirm <env>] [--dry-run]`:
+ * `rollback <env> [tag | commit] [--yes | --confirm <env>] [--open-revert] [--dry-run]`:
  * puts an earlier recorded deploy of one environment back with its
  * `rollback` commands, by default the one before the live one. It says what
  * goes offline and asks, then records the commit as live again, runs
  * `afterDeploy` and tells the reporters. It only runs when someone asks for
- * it: a deploy never rolls back by itself. The default branch, the
+ * it: a deploy never rolls back by itself. With `--open-revert` it also opens a
+ * pull request that reverts what went offline. The default branch, the
  * environment's `dependsOn` and its database stay as they are.
  */
 export async function rollback(context: Context, commandArguments: readonly string[]): Promise<void> {
 	const { flags, positional, values } = parseArguments(commandArguments, {
-		switches: ['--yes', '--dry-run'],
+		switches: ['--yes', '--dry-run', '--open-revert'],
 		values: ['--confirm'],
 	});
 	const config: ShipConfig = await context.loadConfig();
@@ -227,8 +229,17 @@ export async function rollback(context: Context, commandArguments: readonly stri
 			: lines(await context.git('diff', '--name-only', target.commit, live.commit, '--', ...config.warnWhenChanged));
 	const back = await commitsIn(context.git, `${live.commit}..${target.commit}`);
 	context.print(formatRollback({ back, gone, live, siteName: site.name, target, watched }));
+	const opensRevert = flags.has('--open-revert');
+	if (opensRevert) {
+		await requireRevertable(context.git, config, { gone, live: live.commit });
+	}
+
 	if (flags.has('--dry-run')) {
 		context.print(formatPlan(site, key));
+		if (opensRevert) {
+			context.print(`\nThen open a pull request that reverts what went offline on ${config.defaultBranch}.`);
+		}
+
 		return;
 	}
 
@@ -264,6 +275,10 @@ export async function rollback(context: Context, commandArguments: readonly stri
 	await recordRollback(context, key, site, { commit: target.commit, saved });
 	await outcome.live();
 	const { failed: check } = await runSteps(context, `${key} after rollback`, verify, kept);
+	if (opensRevert) {
+		await openRevert(context, config, { gone, key, live: live.commit, site, target: target.commit, watched });
+	}
+
 	if (check !== null) {
 		await outcome.failed({ failedAt: site.name, live: true, reason: `${howItEnded(check)}.` });
 		throw new CommandError(`!! ${site.name} is rolled back, but ${howItEnded(check)}. Check it.`);
@@ -275,7 +290,7 @@ export async function rollback(context: Context, commandArguments: readonly stri
 		pullRequests: sortCommitsSinceDeploy(gone).pullRequests.map(({ number, title }) => ({ number, title })),
 	});
 	const next =
-		gone.length === 0
+		opensRevert || gone.length === 0
 			? ''
 			: ` ${config.defaultBranch} still has what went offline: revert or fix it there, or the next deploy brings it back.`;
 	context.print(`\nDone: ${site.name} is back on ${target.commit.slice(0, 7)}.${next}`);

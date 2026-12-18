@@ -49,7 +49,7 @@ npx owvy-ship rollback <env> --dry-run   # which deploy comes back, and what goe
 npx owvy-ship rollback <env>             # put the deploy before back; add a deploy tag or commit to pick another
 ```
 
-Only when the person asks to roll back that environment. Show them the dry run first, with any `warnWhenChanged` files it lists: the database isn't rolled back, so old code may meet a newer schema. `--yes` and `--confirm <env>` follow the same rule as for a deploy. An environment without `rollback` commands can't be rolled back this way: quote its `rollbackHint`. Afterwards, say that the default branch still has the change, so it must be reverted or fixed there before the next deploy.
+Only when the person asks to roll back that environment. Show them the dry run first, with any `warnWhenChanged` files it lists: the database isn't rolled back, so old code may meet a newer schema. `--yes` and `--confirm <env>` follow the same rule as for a deploy. An environment without `rollback` commands can't be rolled back this way: quote its `rollbackHint`. Afterwards, say that the default branch still has the change, so it must be reverted or fixed there before the next deploy. `--open-revert` opens a pull request that reverts it: offer it, and pass it only when they want it. Never merge that pull request yourself. Point out any migration it lists, whose file should stay.
 
 ## Environment variables
 

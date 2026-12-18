@@ -28,6 +28,7 @@ Usage:
   owvy-ship deploy <env> --dry-run                 print what deploy would do, and do none of it
   owvy-ship deploy <env> --skip-before-deploy      for an emergency fix: deploy without beforeDeploy
   owvy-ship rollback <env> [tag | commit]          put an earlier deploy back: the one before, or the one named
+  owvy-ship rollback <env> --open-revert           also open a pull request that reverts what went offline
   owvy-ship rollback <env> --dry-run               print what rollback would do, and do none of it
   owvy-ship record <env> [commit]                  tag a deploy as deploy/<env>/<time>, push it and report it
   owvy-ship notify <env> [--yes]                   post what the last deploy shipped again (slack())
