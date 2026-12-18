@@ -19,6 +19,50 @@ describe('sortCommitsSinceDeploy', () => {
 			pullRequests: [{ date: '2026-11-17', number: 12, sha: 'c', title: 'Add a page' }],
 		});
 	});
+
+	it("reads a merge commit's pull request, with its title from the body", () => {
+		const date = '2026-11-17';
+		const branchMerge = { date, sha: 'd', subject: "Merge branch 'main' into feature" };
+		const quoted = { date, sha: 'e', subject: 'Revert "Merge pull request #15 from acme/page"' };
+		expect(
+			sortCommitsSinceDeploy([
+				{
+					body: 'Add a page\n\nWith a longer description.',
+					date,
+					sha: 'a',
+					subject: 'Merge pull request #12 from acme/page',
+				},
+				{
+					body: 'Fix a link (again)\r\n\r\nWindows line ends.',
+					date,
+					sha: 'b',
+					subject: 'Merge pull request #13 from fork/fix/link',
+				},
+				{ date, sha: 'c', subject: 'Merge pull request #14 from acme/untitled' },
+				branchMerge,
+				quoted,
+			]),
+		).toStrictEqual({
+			otherCommits: [branchMerge, quoted],
+			pullRequests: [
+				{ date, number: 12, sha: 'a', title: 'Add a page' },
+				{ date, number: 13, sha: 'b', title: 'Fix a link (again)' },
+				{ date, number: 14, sha: 'c', title: 'Merge pull request #14 from acme/untitled' },
+			],
+		});
+	});
+
+	it("keeps a squash merge's own title, whatever its body says", () => {
+		const commit = {
+			body: '* Merge pull request #3 from a/b',
+			date: '2026-11-17',
+			sha: 'a',
+			subject: 'Add a page (#12)',
+		};
+		expect(sortCommitsSinceDeploy([commit]).pullRequests).toStrictEqual([
+			{ date: '2026-11-17', number: 12, sha: 'a', title: 'Add a page' },
+		]);
+	});
 });
 
 /** A git with `tags`, answering from `replies` by command, and recording each call; `notAncestor` fails merge-base. */
@@ -60,7 +104,8 @@ describe('readSinceLastDeploy', () => {
 			replies: {
 				'diff --name-only': 'db/migrations/1.sql',
 				'log -1': 'abc1234\t2026-12-01\tShip it',
-				'log --first-parent': 'def5678\t2026-12-02\tA\ttabbed subject (#7)\nfed8765\t2026-12-02\tHotfix',
+				'log --first-parent':
+					'def5678\t2026-12-02\tA\ttabbed subject (#7)\nLine one\n\nLine two\n\0fed8765\t2026-12-02\tHotfix\n\0',
 			},
 			tags: 'deploy/app/2026-12-01-000000\ndeploy/app/2026-12-02-000000',
 		});
@@ -72,7 +117,7 @@ describe('readSinceLastDeploy', () => {
 		});
 		expect(since).toStrictEqual({
 			commits: [
-				{ date: '2026-12-02', sha: 'def5678', subject: 'A\ttabbed subject (#7)' },
+				{ body: 'Line one\n\nLine two', date: '2026-12-02', sha: 'def5678', subject: 'A\ttabbed subject (#7)' },
 				{ date: '2026-12-02', sha: 'fed8765', subject: 'Hotfix' },
 			],
 			deployed: { date: '2026-12-01', sha: 'abc1234', subject: 'Ship it' },
@@ -84,8 +129,8 @@ describe('readSinceLastDeploy', () => {
 		expect(calls).toStrictEqual([
 			['fetch', '--quiet', 'origin', 'trunk', '+refs/tags/deploy/app/*:refs/tags/deploy/app/*'],
 			['tag', '--list', 'deploy/app/*'],
-			['log', '-1', '--format=%h%x09%cd%x09%s', '--date=short', `${tag}^0`],
-			['log', '--first-parent', '--format=%h%x09%cd%x09%s', '--date=short', `${tag}..origin/trunk`],
+			['log', '-1', '-z', '--format=%h%x09%cd%x09%s%n%b', '--date=short', `${tag}^0`],
+			['log', '--first-parent', '-z', '--format=%h%x09%cd%x09%s%n%b', '--date=short', `${tag}..origin/trunk`],
 			['merge-base', '--is-ancestor', tag, 'origin/trunk'],
 			['diff', '--name-only', `${tag}..origin/trunk`, '--', 'db/migrations/**'],
 		]);
