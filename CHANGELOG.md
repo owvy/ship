@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.9.0](https://github.com/owvy/ship/compare/ship-v0.8.0...ship-v0.9.0) (2026-12-18)
+
+
+### ⚠ BREAKING CHANGES
+
+* deploys are reported by reportTo plugins (slack, githubDeployments, pullRequestComments) ([#46](https://github.com/owvy/ship/issues/46))
+
+### Features
+
+* action needed bullets show before a deploy and in the post ([#37](https://github.com/owvy/ship/issues/37)) ([9993aed](https://github.com/owvy/ship/commit/9993aed80b7c756e6f06a8e256a64ac75991a7cb))
+* check a deploy before it goes live with saveAs ([#47](https://github.com/owvy/ship/issues/47)) ([a65f319](https://github.com/owvy/ship/commit/a65f319cc885a6698ec9b3aaeeda9f56eaa54549))
+* deploys are reported by reportTo plugins (slack, githubDeployments, pullRequestComments) ([#46](https://github.com/owvy/ship/issues/46)) ([59833a4](https://github.com/owvy/ship/commit/59833a4feb09c942baa03c1c49455ef8a2032feb))
+* list pull requests merged with a merge commit ([#48](https://github.com/owvy/ship/issues/48)) ([b8191e1](https://github.com/owvy/ship/commit/b8191e19a6bd51a05beaea5bc332d02b2805d65c))
+
 ## [0.8.0](https://github.com/owvy/ship/compare/ship-v0.7.0...ship-v0.8.0) (2026-12-17)
 
 
