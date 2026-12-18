@@ -102,8 +102,6 @@ export interface Environment {
 	readonly anyBranch: boolean;
 	/** Commands that must pass before anything changes, such as the full test suite. Run after the question. */
 	readonly beforeDeploy: readonly Step[];
-	/** Whether each pull request a deploy brings live gets a comment saying so. */
-	readonly commentOnPullRequests: boolean;
 	/** Whether the person must type the environment's key to go on, instead of answering yes. */
 	readonly confirmByTyping: boolean;
 	/** Environments deployed first, with the same commit, such as a demo before production. */
@@ -115,13 +113,13 @@ export interface Environment {
 	 * it, and any environment that `dependsOn` it, and prints this reason.
 	 */
 	readonly disabled: string | null;
-	/** Whether its deploys show as deployments on GitHub. */
-	readonly githubDeployments: boolean;
 	/** Its keys, such as `onePasswordKeys({ ... }, { ... })`, or null. */
 	readonly keys: EnvironmentKeys | null;
 	/** How messages name it: the host of `url`, such as `karamelo.app`, else its key. */
 	readonly name: string;
-	/** Whether its deploys are posted to the channels in `notify`. */
+	/** What GitHub shows of its deploys, from the config's `github`. */
+	readonly github: GitHubActions;
+	/** Whether its deploys are posted to Slack (`notify.slack`). */
 	readonly notify: boolean;
 	/** How to undo a deploy, shown (never run) when `afterDeploy` fails, such as `vercel rollback`. */
 	readonly rollbackHint: string | null;
@@ -133,23 +131,28 @@ export interface Environment {
 	readonly url: string | null;
 }
 
+/** What GitHub shows of an environment's deploys. */
+export interface GitHubActions {
+	/** Whether each pull request a deploy brings live gets a comment. */
+	readonly comments: boolean;
+	/** Whether each deploy shows as a deployment: in progress, then live or failed. */
+	readonly deployments: boolean;
+}
+
 /** An environment as written in `ship.config.ts`; every key is optional. */
 export interface EnvironmentOptions {
 	readonly afterDeploy?: StepOption | readonly StepOption[];
 	/** `true` to deploy from whatever branch is checked out, such as a preview. Production should leave it out. */
 	readonly anyBranch?: boolean;
 	readonly beforeDeploy?: StepOption | readonly StepOption[];
-	/** `true` to comment on each pull request a deploy brings live. */
-	readonly commentOnPullRequests?: boolean;
 	readonly confirmByTyping?: boolean;
 	readonly dependsOn?: readonly string[];
 	readonly deploy?: StepOption | readonly StepOption[] | null;
 	/** `true`, or better the reason, to stop deploys for now: `disabled: 'Neon migration until Friday'`. */
 	readonly disabled?: boolean | string;
-	/** `true` to show its deploys as deployments on GitHub, in progress and then done or failed. */
-	readonly githubDeployments?: boolean;
 	/** The keys of the place it reads, such as `keys.Live` from `onePasswordKeys({ ... })`. */
 	readonly keys?: KeyPlace;
+	/** `true` to post its deploys to Slack (`notify.slack`). */
 	readonly notify?: boolean;
 	readonly rollbackHint?: string;
 	/**
@@ -299,12 +302,10 @@ const environment = options(
 		afterDeploy: steps,
 		anyBranch: flag(),
 		beforeDeploy: steps,
-		commentOnPullRequests: flag(),
 		confirmByTyping: flag(),
 		dependsOn: textList('environment keys'),
 		deploy: steps,
 		disabled,
-		githubDeployments: flag(),
 		keys: z._default(z.nullable(keyPlace), null),
 		notify: flag(),
 		rollbackHint: optionalText(),
@@ -319,7 +320,7 @@ const environment = options(
 );
 
 /** An environment as the schema checked it, before its keys' options are. */
-type CheckedEnvironment = Omit<Environment, 'keys' | 'name'> & { readonly keys: KeyPlace | null };
+type CheckedEnvironment = Omit<Environment, 'github' | 'keys' | 'name'> & { readonly keys: KeyPlace | null };
 
 /** The `environments` schema: keys are what the command line uses. */
 export const environmentsSchema: z.ZodMiniType<Record<string, CheckedEnvironment>> = namedRecord(
@@ -333,7 +334,10 @@ export const environmentsSchema: z.ZodMiniType<Record<string, CheckedEnvironment
  * environments that depend on nothing themselves. A keys source shared by
  * several environments is checked once.
  */
-export function readEnvironments(checked: Readonly<Record<string, CheckedEnvironment>>): Record<string, Environment> {
+export function readEnvironments(
+	checked: Readonly<Record<string, CheckedEnvironment>>,
+	github: (key: string) => GitHubActions,
+): Record<string, Environment> {
 	const entries = Object.entries(checked);
 	for (const [key, each] of entries) {
 		checkEnvironment(key, each, checked);
@@ -359,6 +363,7 @@ export function readEnvironments(checked: Readonly<Record<string, CheckedEnviron
 								source: placeSource(each.keys),
 							},
 				name: each.url === null ? key : new URL(each.url).host,
+				github: github(key),
 			},
 		]),
 	);

@@ -12,6 +12,7 @@ describe('parseConfig', () => {
 			changelog: { directory: 'changelog' },
 			defaultBranch: 'main',
 			environments: {},
+			github: null,
 			notify: { slack: null },
 			repository: 'acme/app',
 			warnWhenChanged: [],
@@ -41,12 +42,11 @@ describe('parseConfig', () => {
 			afterDeploy: [],
 			anyBranch: false,
 			beforeDeploy: [],
-			commentOnPullRequests: false,
 			confirmByTyping: false,
 			dependsOn: [],
 			deploy: [{ action: null, commands: ['vercel deploy'], env: {}, run: 'vercel deploy' }],
 			disabled: null,
-			githubDeployments: false,
+			github: { comments: false, deployments: false },
 			keys: null,
 			name: 'demo',
 			notify: false,
@@ -133,6 +133,20 @@ describe('parseConfig', () => {
 		expect(config.notify.slack?.token).toBe(slack.SLACK_BOT_TOKEN);
 	});
 
+	it('takes a shared key as the GitHub token, and refuses one that is not shared', () => {
+		const github = onePasswordKeys({
+			vault: 'Other',
+			items: ['Live'],
+			keys: { TOKEN: {} },
+			shared: { item: 'GitHub bot', keys: { GITHUB_TOKEN: { copy: false } } },
+		});
+		const config = parseConfig({ github: { token: github.GITHUB_TOKEN } }, 'a/b');
+		expect(config.github?.token).toBe(github.GITHUB_TOKEN);
+		expect(() => parseConfig({ github: { token: github.TOKEN } }, 'a/b')).toThrow(
+			'"github.token" reads keys.TOKEN, which is not a shared key.',
+		);
+	});
+
 	it('refuses a Slack token key that is not shared, or whose keys are wrong', () => {
 		const keys = onePasswordKeys({ vault: 'Acme', items: ['Live'], keys: { TOKEN: {} } });
 		expect(() => parseConfig({ notify: { slack: { token: keys.TOKEN } } }, 'a/b')).toThrow(
@@ -150,6 +164,28 @@ describe('parseConfig', () => {
 		);
 	});
 
+	it('reports to GitHub every environment, or the ones github names', () => {
+		const github = (source: object) => {
+			const config = parseConfig({ environments: { preview: {}, production: {} }, ...source }, 'a/b');
+			return [config.github, config.environments['preview']?.github, config.environments['production']?.github];
+		};
+		expect(github({ github: { comments: { limit: 5 } } })).toStrictEqual([
+			{ comments: { limit: 5 }, deployments: true, environments: null, token: null },
+			{ comments: true, deployments: true },
+			{ comments: true, deployments: true },
+		]);
+		expect(github({ github: { environments: ['production'] } })).toStrictEqual([
+			{ comments: null, deployments: true, environments: ['production'], token: null },
+			{ comments: false, deployments: false },
+			{ comments: false, deployments: true },
+		]);
+		expect(github({ github: { comments: true, deployments: false } })[2]).toStrictEqual({
+			comments: true,
+			deployments: false,
+		});
+		expect(parseConfig({ github: { comments: true } }, 'a/b').github?.comments).toStrictEqual({ limit: 50 });
+	});
+
 	it('refuses what it cannot use', () => {
 		expect(() => parseConfig([])).toThrow('ship.config.ts: the config must be an object.');
 		expect(() => parseConfig({ notify: { slack: { token: 'xoxb-secret' } } }, 'a/b')).toThrow(
@@ -160,6 +196,29 @@ describe('parseConfig', () => {
 		);
 		expect(() => parseConfig({ environments: { app: { notify: true } } }, 'a/b')).toThrow(
 			'"environments.app.notify" needs "notify.slack".',
+		);
+		expect(() => parseConfig({ github: { deployments: false } }, 'a/b')).toThrow(
+			'"github" turns nothing on: set deployments or comments.',
+		);
+		expect(() => parseConfig({ environments: { app: {} }, github: { environments: ['prod'] } }, 'a/b')).toThrow(
+			'"github.environments" names "prod", which is not an environment.',
+		);
+		expect(() => parseConfig({ github: { environments: 'production' } }, 'a/b')).toThrow(
+			`"github.environments" must be a list of environment keys, such as ['production'].`,
+		);
+		expect(() => parseConfig({ github: { comments: 'yes' } }, 'a/b')).toThrow(
+			'"github.comments" must be true, false or { limit }.',
+		);
+		for (const limit of [0, 1.5]) {
+			expect(() => parseConfig({ github: { comments: { limit } } }, 'a/b')).toThrow(
+				'"github.comments.limit" must be a whole number of at least 1.',
+			);
+		}
+		expect(() => parseConfig({ github: { token: 'ghp_secret' } }, 'a/b')).toThrow(
+			'"github.token" must start with op://, env:, cmd:.',
+		);
+		expect(() => parseConfig({ github: { token: { key: 'GITHUB_TOKEN' } } }, 'a/b')).toThrow(
+			'"github.token" must start with op://, env:, cmd:, or be a shared key, such as github.GITHUB_TOKEN.',
 		);
 		expect(() => parseConfig({ warnWhenChanged: { migrations: 'prisma/migrations/**' } }, 'a/b')).toThrow(
 			`"warnWhenChanged" must be a list of paths, such as ['prisma/migrations/**'].`,

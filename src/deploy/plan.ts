@@ -80,7 +80,7 @@ function deploySection(name: string, each: Environment): string[] {
 		`Deploy ${each.name}:`,
 		...numbered([...sync, ...commandsOf(each.deploy)]),
 		`  then tag the commit deploy/${name}/<time>`,
-		...(each.githubDeployments ? ['  and show it as a deployment on GitHub'] : []),
+		...(each.github.deployments ? ['  and show it as a deployment on GitHub'] : []),
 	];
 }
 
@@ -112,7 +112,7 @@ export function formatDeployPlan(plan: DeployPlan): string {
 		...chain.flatMap(([name, each]) => ['', ...deploySection(name, each)]),
 		...chain.flatMap(([, each]) => afterSection(each)),
 		...chain.flatMap(([, each]) =>
-			each.commentOnPullRequests ? ['', `Then comment on each pull request that went live on ${each.name}.`] : [],
+			each.github.comments ? ['', `Then comment on each pull request that went live on ${each.name}.`] : [],
 		),
 		'',
 		postsTo === null ? 'No release post.' : `Then post the release to ${postsTo}.`,

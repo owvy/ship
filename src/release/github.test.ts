@@ -22,14 +22,14 @@ function fakeGitHub(refused = /^$/) {
 	return { fetchFake, sent, states };
 }
 
-/** Replaces ship.config.ts with these environments (JavaScript source), committed and pushed. */
-function useEnvironments(environments: string): void {
-	repo.write('ship.config.ts', `export default { environments: ${environments} };\n`);
+/** Replaces ship.config.ts with these environments and `github` (JavaScript source), committed and pushed. */
+function useEnvironments(environments: string, github = '{ comments: true }'): void {
+	repo.write('ship.config.ts', `export default { github: ${github}, environments: ${environments} };\n`);
 	repo.commit('Change the environments');
 	repo.sh('push', '--quiet', 'origin', 'main');
 }
 
-const reported = "url: 'https://acme.app', githubDeployments: true, commentOnPullRequests: true";
+const reported = "url: 'https://acme.app'";
 const later = new Date('2026-12-14T10:00:00Z');
 
 describe('deploys on GitHub', () => {
@@ -77,6 +77,7 @@ describe('deploys on GitHub', () => {
 	it('says which deploy failed, also when it is live but its checks fail', async () => {
 		useEnvironments(
 			`{ app: { ${reported}, deploy: 'fail' }, live: { ${reported}, deploy: 'echo live', afterDeploy: 'fail smoke' }, quiet: { deploy: 'echo quiet' } }`,
+			"{ comments: true, environments: ['app', 'live'] }",
 		);
 		const failing = fakeGitHub();
 		expect(await main(['deploy', 'app', '--yes'], repo.context({ env, fetch: failing.fetchFake }))).toBe(1);
@@ -98,7 +99,7 @@ describe('deploys on GitHub', () => {
 	});
 
 	it('reports a deploy recorded by another pipeline', async () => {
-		useEnvironments('{ app: { githubDeployments: true, commentOnPullRequests: true }, quiet: {} }');
+		useEnvironments('{ app: {}, quiet: {} }', "{ comments: true, environments: ['app'] }");
 		const { fetchFake, sent, states } = fakeGitHub();
 		await main(['record', 'app'], repo.context({ env, fetch: fetchFake }));
 		repo.write('page.txt', 'new');
@@ -119,7 +120,7 @@ describe('deploys on GitHub', () => {
 		const none = repo.context({ env: { PATH: '/nonexistent' } });
 		expect(await main(['deploy', 'app', '--yes'], none)).toBe(0);
 		expect(none.errors).toStrictEqual([
-			'!! This deploy is not shown on GitHub: set GITHUB_TOKEN, or sign in with `gh auth login`.',
+			'!! This deploy is not shown on GitHub: set GITHUB_TOKEN, sign in with `gh auth login`, or set github.token.',
 		]);
 
 		repo.write('page.txt', 'new');
@@ -142,19 +143,19 @@ describe('deploys on GitHub', () => {
 		expect(statuses.errors).toHaveLength(2);
 	});
 
-	it('comments on nothing when a deploy brings more than 50 pull requests, or has no tag of its own', async () => {
-		useEnvironments(`{ app: { ${reported} } }`);
+	it('comments on nothing when a deploy brings more pull requests than its limit, or has no tag of its own', async () => {
+		useEnvironments(`{ app: { ${reported} } }`, '{ deployments: false, comments: { limit: 2 } }');
 		const { fetchFake, sent } = fakeGitHub();
 		const comments = () => sent.filter(({ path }) => path.endsWith('/comments'));
 		await main(['record', 'app'], repo.context({ env, fetch: fetchFake }));
-		const numbers = Array.from({ length: 51 }, (_, index) => index + 1);
+		const numbers = [1, 2, 3];
 		for (const number of numbers) {
 			repo.sh('commit', '--quiet', '--allow-empty', '-m', `Change (#${number})`);
 		}
 		const many = repo.context({ env, fetch: fetchFake, now: later });
 		await main(['record', 'app'], many);
-		expect(many.output.at(-1)).toBe('No comments on GitHub: 51 pull requests went live, more than 50.');
-		expect(comments()).toStrictEqual([]);
+		expect(many.output.at(-1)).toBe('No comments on GitHub: 3 pull requests went live, more than 2.');
+		expect(sent).toStrictEqual([]);
 
 		// An older commit recorded at an older time isn't the last deploy.
 		await main(
@@ -163,6 +164,20 @@ describe('deploys on GitHub', () => {
 		);
 		expect(comments()).toStrictEqual([]);
 	}, 30_000);
+
+	it('reads the token where github.token says, and only warns when it cannot', async () => {
+		useEnvironments(`{ app: { ${reported}, deploy: 'echo deploy' } }`, "{ token: 'env:BOT_TOKEN' }");
+		const { fetchFake, sent } = fakeGitHub();
+		const run = repo.context({ env: { ...env, BOT_TOKEN: 'bot-token' }, fetch: fetchFake });
+		expect(await main(['deploy', 'app', '--yes'], run)).toBe(0);
+		expect(sent.map(({ token }) => token)).toStrictEqual(Array.from({ length: 3 }, () => 'Bearer bot-token'));
+
+		const unread = repo.context({ env, fetch: fetchFake, now: later });
+		expect(await main(['deploy', 'app', '--yes'], unread)).toBe(0);
+		expect(unread.errors).toHaveLength(1);
+		expect(unread.errors[0]).toMatch(/^!! This deploy is not shown on GitHub: its token can't be read: .*BOT_TOKEN/u);
+		expect(sent).toHaveLength(3);
+	});
 
 	it('shows both in the plan, and tells GitHub nothing', async () => {
 		useEnvironments(`{ app: { ${reported}, deploy: 'echo deploy' } }`);

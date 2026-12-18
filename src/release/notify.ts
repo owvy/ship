@@ -24,8 +24,8 @@ export const channelName = (config: ShipConfig): string => config.notify.slack?.
 export const describeToken = (token: SlackSettings['token']): string =>
 	isKeyReference(token) ? describeSharedKey(token) : token;
 
-/** The bot token: a secret reference, or a shared key read from its place. Never printed. */
-async function readToken(context: Context, token: SlackSettings['token']): Promise<string> {
+/** A token: a secret reference, or a shared key read from its place. Never printed. */
+export async function readToken(context: Context, token: SlackSettings['token']): Promise<string> {
 	if (!isKeyReference(token)) {
 		return context.plugins.readSecret(token);
 	}

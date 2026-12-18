@@ -19,10 +19,10 @@ function problem(source: unknown): string {
 describe('config errors', () => {
 	it('lists the options after an unknown one, with a guess only when one is close', () => {
 		expect(problem({ slack: {} })).toBe(
-			'ship.config.ts: "slack" is not an option. Options: changelog, defaultBranch, environments, notify, warnWhenChanged.',
+			'ship.config.ts: "slack" is not an option. Options: changelog, defaultBranch, environments, github, notify, warnWhenChanged.',
 		);
 		expect(problem({ defaultBrnch: 'main' })).toBe(
-			'ship.config.ts: "defaultBrnch" is not an option. Did you mean "defaultBranch"? Options: changelog, defaultBranch, environments, notify, warnWhenChanged.',
+			'ship.config.ts: "defaultBrnch" is not an option. Did you mean "defaultBranch"? Options: changelog, defaultBranch, environments, github, notify, warnWhenChanged.',
 		);
 	});
 

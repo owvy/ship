@@ -6,6 +6,7 @@ export {
 	defineConfig,
 	type Environment,
 	type EnvironmentOptions,
+	type GitHubSettings,
 	type ShipOptions,
 	type SlackSettings,
 	type StepCode,

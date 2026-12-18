@@ -84,9 +84,9 @@ A deploy goes like this:
 4. **It runs `beforeDeploy`,** such as your test suite, for this environment and the ones it depends on.
 5. **It deploys.** First each `dependsOn` environment, then this one. For each: copy its keys to the host, run the `deploy` commands in order, and tag the commit `deploy/<env>/<time>`.
 6. **It checks the live site** with `afterDeploy`. A failure there can't undo the deploy, so it says so loudly and shows your `rollbackHint`.
-7. **It posts to Slack** when the environment has `notify: true`.
+7. **It posts to Slack** when the environment has `notify: true`, and shows the deploy on GitHub when `github` is set.
 
-Steps 1 to 3 take seconds, so after you answer you can walk away while the tests run. Nothing changes before step 5. Slack problems only warn; they never fail a deploy.
+Steps 1 to 3 take seconds, so after you answer you can walk away while the tests run. Nothing changes before step 5. Slack and GitHub problems only warn; they never fail a deploy.
 
 Ctrl-C stops the running command, and ship tells you where the deploy stopped. A deploy that had started also says it may be half done.
 
@@ -318,19 +318,19 @@ It must be a `shared` key: one token posts for every environment.
 
 ## Show deploys on GitHub
 
-Two options on an environment, each useful without Slack:
+The Slack post is the release note, for people. `github` is the deploy's status, for developers, on GitHub itself:
 
 ```ts
-production: {
-  githubDeployments: true, // a deployment on GitHub: in progress, then live or failed
-  commentOnPullRequests: true, // "Live on acme.app" on each pull request that shipped
-  /* ... */
+github: {
+  deployments: true, // the default: a deployment on GitHub, in progress, then live or failed
+  comments: { limit: 50 }, // or true: "Live on acme.app" on each pull request that shipped
+  environments: ['production'], // which ones; default every environment
 },
 ```
 
-`githubDeployments` shows the deploy on the repository's page and in the pull request's timeline, with a link to the site and, in GitHub Actions, to the run. `commentOnPullRequests` writes one comment on each pull request merged since the last deploy; a deploy of more than 50 comments on none. `npx owvy-ship record` does both too, for a pipeline that deploys some other way.
+A deployment shows on the repository's page and in the pull request's timeline, with a link to the site and, in GitHub Actions, to the run. If `afterDeploy` fails, it turns to failed ("Live, but ..."). Comments are off by default, because they notify people. A deploy brings one comment to each pull request merged since the last deploy, and none at all when more than `limit` shipped, or on the first recorded deploy. `npx owvy-ship record` does both too, for a pipeline that deploys some other way.
 
-Ship signs in with `GITHUB_TOKEN`, or your `gh` sign-in. In GitHub Actions, pass the token and allow what it writes:
+Ship signs in with `GITHUB_TOKEN`, or your `gh` sign-in, unless `github.token` says where the token is (a secret reference or a shared key, as for Slack). In GitHub Actions, pass the token and allow what it writes:
 
 ```yaml
 permissions: { contents: write, deployments: write, pull-requests: write }
@@ -379,23 +379,21 @@ Not part of ship, and all optional. These are what we use with it; pick what fit
 
 ### Environment options
 
-| Option                  | What it does                                                                                                                                              | Default                 |
-| ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------- |
-| `url`                   | Where it runs. Messages name it by its host (`acme.app`), and the Slack post links it.                                                                    | none (named by its key) |
-| `deploy`                | The commands that deploy it, in order.                                                                                                                    | none (can't deploy)     |
-| `dependsOn`             | Environments deployed first with the same commit, such as preview before production.                                                                      | none                    |
-| `beforeDeploy`          | Commands that must pass before anything changes, such as the test suite. They run after the question.                                                     | none                    |
-| `afterDeploy`           | Commands that check the live site, such as read-only smoke tests.                                                                                         | none                    |
-| `rollbackHint`          | The command shown (never run) when `afterDeploy` fails.                                                                                                   | none                    |
-| `confirmByTyping`       | Type the environment's name instead of answering yes.                                                                                                     | `false`                 |
-| `anyBranch`             | Deploy from whatever branch is checked out, such as a preview. Without it, deploy needs the default branch, up to date with origin.                       | `false`                 |
-| `disabled`              | Stop deploys for now: `true`, or better the reason, such as `'Neon migration until Friday'`. Environments that depend on it stop too.                     | `false`                 |
-| `keys`                  | The keys it reads, such as `keys.Live` (see [Keys](#keys)).                                                                                               | none                    |
-| `syncKeysTo`            | Where its keys are copied before each deploy, such as `vercel({ environment: 'production' })`.                                                            | none                    |
-| `syncKeysOnDeploy`      | Which keys a deploy copies to `syncKeysTo`: `'changed'` (since it got them), `'all'` (the source always wins) or `'never'` (only `env sync` copies them). | `'changed'`             |
-| `notify`                | Post each deploy to Slack.                                                                                                                                | `false`                 |
-| `githubDeployments`     | Show each deploy as a deployment on GitHub ([more](#show-deploys-on-github)).                                                                             | `false`                 |
-| `commentOnPullRequests` | Comment on each pull request a deploy brings live.                                                                                                        | `false`                 |
+| Option             | What it does                                                                                                                                              | Default                 |
+| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------- |
+| `url`              | Where it runs. Messages name it by its host (`acme.app`), and the Slack post links it.                                                                    | none (named by its key) |
+| `deploy`           | The commands that deploy it, in order.                                                                                                                    | none (can't deploy)     |
+| `dependsOn`        | Environments deployed first with the same commit, such as preview before production.                                                                      | none                    |
+| `beforeDeploy`     | Commands that must pass before anything changes, such as the test suite. They run after the question.                                                     | none                    |
+| `afterDeploy`      | Commands that check the live site, such as read-only smoke tests.                                                                                         | none                    |
+| `rollbackHint`     | The command shown (never run) when `afterDeploy` fails.                                                                                                   | none                    |
+| `confirmByTyping`  | Type the environment's name instead of answering yes.                                                                                                     | `false`                 |
+| `anyBranch`        | Deploy from whatever branch is checked out, such as a preview. Without it, deploy needs the default branch, up to date with origin.                       | `false`                 |
+| `disabled`         | Stop deploys for now: `true`, or better the reason, such as `'Neon migration until Friday'`. Environments that depend on it stop too.                     | `false`                 |
+| `keys`             | The keys it reads, such as `keys.Live` (see [Keys](#keys)).                                                                                               | none                    |
+| `syncKeysTo`       | Where its keys are copied before each deploy, such as `vercel({ environment: 'production' })`.                                                            | none                    |
+| `syncKeysOnDeploy` | Which keys a deploy copies to `syncKeysTo`: `'changed'` (since it got them), `'all'` (the source always wins) or `'never'` (only `env sync` copies them). | `'changed'`             |
+| `notify`           | Post each deploy to Slack.                                                                                                                                | `false`                 |
 
 A step is a command, `{ run, env }` to give a command its own environment variables, or code: `{ name, run: async (step) => {}, env }` ([Deploy](#deploy)). An `env` value can be a secret reference, read before anything changes and never printed: `op://vault/item/field` (1Password), `env:NAME` (an environment variable) or `cmd:<command>` (what a command prints). It can also be one of the environment's keys, such as `keys.DATABASE_URL_UNPOOLED`, in `beforeDeploy` too: each environment's `beforeDeploy` reads its own keys, so a check such as `{ run: 'npm run db:check', env: { DATABASE_URL: keys.DATABASE_URL_UNPOOLED } }` can stop a deploy before anything changes. No other command gets the keys' values.
 
@@ -403,12 +401,13 @@ In GitHub Actions, every secret and key ship reads is masked, so a command that 
 
 ### Other options
 
-| Option                                       | What it does                                                                                                                                   | Default                           |
-| -------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------- |
-| `notify.slack.channel`, `notify.slack.token` | Where releases are posted, and the bot token: a secret reference or a shared key (`slack.SLACK_BOT_TOKEN`).                                    | `#release`, `env:SLACK_BOT_TOKEN` |
-| `warnWhenChanged`                            | Paths (git pathspecs) worth a second look before a deploy, such as `['prisma/migrations/**', 'vercel.json']`. A warning only; it never blocks. | none                              |
-| `defaultBranch`                              | The branch deploys come from.                                                                                                                  | `main`                            |
-| `changelog.directory`                        | The changelog folder.                                                                                                                          | `changelog`                       |
+| Option                                                                         | What it does                                                                                                                                                                                         | Default                                                       |
+| ------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
+| `notify.slack.channel`, `notify.slack.token`                                   | Where releases are posted, and the bot token: a secret reference or a shared key (`slack.SLACK_BOT_TOKEN`).                                                                                          | `#release`, `env:SLACK_BOT_TOKEN`                             |
+| `github.deployments`, `github.comments`, `github.environments`, `github.token` | Deploy status on GitHub ([more](#show-deploys-on-github)): a deployment per deploy, a comment on each pull request that shipped (`true` or `{ limit }`), which environments, and where the token is. | `true`, off (`limit` 50), every one, `GITHUB_TOKEN` then `gh` |
+| `warnWhenChanged`                                                              | Paths (git pathspecs) worth a second look before a deploy, such as `['prisma/migrations/**', 'vercel.json']`. A warning only; it never blocks.                                                       | none                                                          |
+| `defaultBranch`                                                                | The branch deploys come from.                                                                                                                                                                        | `main`                                                        |
+| `changelog.directory`                                                          | The changelog folder.                                                                                                                                                                                | `changelog`                                                   |
 
 The GitHub repository is read from the `origin` remote, or `GITHUB_REPOSITORY` in Actions. A pull request is found from its squash-merge subject, `Title (#123)`.
 
