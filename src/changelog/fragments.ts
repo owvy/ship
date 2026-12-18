@@ -26,6 +26,16 @@ export interface BuildResult {
 
 const bulletPattern = /^- \S/;
 
+/** A bullet saying what people must do: `- Action needed: …`, bold or not. */
+const actionPattern = /^- (?:\*\*)?action needed(?::\*\*|\*\*:|:)(?<action>.*)$/i;
+
+/** What the "Action needed:" bullets among `bullets` ask for, without the words themselves. */
+export const readActions = (bullets: readonly string[]): string[] =>
+	bullets
+		.map((bullet) => actionPattern.exec(bullet.trim())?.groups?.['action']?.trim())
+		.filter((action) => action !== undefined)
+		.filter((action) => action !== '');
+
 /** The fragment of pull request `pullNumber`, relative to the repository. */
 export const fragmentPath = (directory: string, pullNumber: number | string): string =>
 	`${directory}/pending/${String(pullNumber)}.md`;
@@ -81,7 +91,9 @@ export function validateChangelogFragment(source: string, maxBullets: number | n
 	const nonBullet = body.find((line) => !bulletPattern.test(line));
 	// Bullets are copied into HISTORY.md verbatim, so they stay plain text.
 	const unsafe = body.find((line) => /\]\(|<\/?[a-z]/i.test(line));
+	const emptyAction = body.some((line) => actionPattern.exec(line)?.groups?.['action']?.trim() === '');
 	return [
+		...(emptyAction && maxBullets !== null ? ['Say what to do after "Action needed:".'] : []),
 		...(body.length === 0 ? ['Add at least one summary bullet.'] : []),
 		...(nonBullet === undefined ? [] : [`Only "- " summary bullets are allowed; found: ${nonBullet}`]),
 		...(unsafe === undefined ? [] : [`Keep bullets plain text (no links, images, or HTML); found: ${unsafe}`]),

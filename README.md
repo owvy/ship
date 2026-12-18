@@ -213,6 +213,15 @@ Each pull request adds a short note to `changelog/pending/<number>.md`:
 - Fixed the time zone shown in reminder emails.
 ```
 
+When people must do something for the change, such as set a new key or run a script, say so in a bullet that starts with `Action needed:`:
+
+```md
+- Sign-in emails now come from our own domain.
+- Action needed: set EMAIL_FROM in production before deploying.
+```
+
+`pending` and `deploy` list those before you answer, and the Slack post shows them right under its summary. They never block a deploy.
+
 When people can see the change, it also adds up to three screenshots or short clips in `changelog/media/<number>/`, and optionally a `release.md` with a headline and up to three bullets:
 
 ```md

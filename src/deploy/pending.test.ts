@@ -1,3 +1,4 @@
+import { emptyHistory, updateHistory } from '../changelog/fragments.js';
 import { main } from '../cli/main.js';
 import { useTestRepo } from '../test/repo.js';
 import { formatPendingReport } from './pending.js';
@@ -43,6 +44,35 @@ describe('pending and record', () => {
 
 		expect(await main(['pending', 'app', '--json'], run)).toBe(1);
 		expect(run.errors.at(-1)).toContain('Unknown flag --json.');
+	});
+
+	it('lists the actions needed, from fragments and from HISTORY.md, oldest merge first', async () => {
+		const run = repo.context();
+		await main(['record', 'app'], run);
+		repo.write(
+			'changelog/HISTORY.md',
+			updateHistory(emptyHistory(), {
+				fragment: '- Emails.\n- Action needed: set EMAIL_FROM\n',
+				mergedAt: '2026-12-13T11:00:00Z',
+				pullUrl: 'https://github.com/acme/app/pull/12',
+				title: 'Send emails',
+			}).history,
+		);
+		repo.commit('Send emails (#12)');
+		repo.write('changelog/pending/13.md', '- **Action needed:** tell <support>\n');
+		repo.commit('Change a price (#13)');
+		repo.sh('push', '--quiet', 'origin', 'main');
+		// Read at the commit that ships, not from the files on disk.
+		repo.write('changelog/pending/13.md', '- Action needed: something else\n');
+
+		expect(await main(['pending', 'app', '--preview'], run)).toBe(0);
+		expect(run.output.at(-2)).toMatch(/\n\n!! Action needed:\n {2}#12 {2}set EMAIL_FROM\n {2}#13 {2}tell <support>$/);
+		expect(run.output.at(-1)).toContain(
+			'see all on GitHub)\n:warning: *Action needed* (#12): set EMAIL_FROM\n:warning: *Action needed* (#13): tell &lt;support&gt;',
+		);
+		repo.sh('checkout', '--quiet', '.');
+		expect(await main(['deploy', 'app', '--yes'], run)).toBe(0);
+		expect(run.output.join('\n').split('!! Action needed:')).toHaveLength(3);
 	});
 });
 

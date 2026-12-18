@@ -4,6 +4,7 @@
 // pull request only counts toward "smaller fixes and updates", which links to
 // the full comparison on GitHub.
 
+import type { ShippedAction } from '../changelog/actions.js';
 import type { ReleaseNote } from '../changelog/media.js';
 
 import { plural } from '../lib/text.js';
@@ -34,6 +35,8 @@ export interface ReleasePost {
 
 /** What `releasePost` needs. */
 export interface ReleaseInput {
+	/** What people must do for this release, such as setting a new key. */
+	readonly actions?: readonly ShippedAction[];
 	/** The deployed commit's short hash. */
 	readonly commit: string;
 	/** The previous deploy's short hash, or null for the first. */
@@ -108,13 +111,21 @@ function headerText(input: ReleaseInput, features: readonly ShippedPullRequest[]
 		...(others > 0 ? [`${also}${plural(others, 'smaller fix or update', 'smaller fixes and updates')} (${all})`] : []),
 	].join(' · ');
 	return features.length === 0
-		? summary
+		? [summary, ...actionLines(input)].join('\n')
 		: [
 				summary,
+				...actionLines(input),
 				...features.map((feature) => `• ${headline(feature)}`),
 				'_Pictures and details in the thread_ :point_down:',
 			].join('\n');
 }
+
+/** A line for each action, right under the summary: they matter more than what is new. */
+const actionLines = ({ actions = [], repositoryUrl }: ReleaseInput): string[] =>
+	actions.map(
+		({ number, text }) =>
+			`:warning: *Action needed* (<${repositoryUrl}/pull/${number}|#${number}>): ${slackText(text)}`,
+	);
 
 /** The release post, features oldest merge first. */
 export function releasePost(input: ReleaseInput): ReleasePost {
