@@ -7,7 +7,7 @@ const repo = useTestRepo();
 
 describe('slack', () => {
 	it('takes a secret reference or a shared key from any vault as the token, and refuses others', () => {
-		expect(slack().reads).toBe('the Slack token from env:SLACK_BOT_TOKEN');
+		expect([slack().name, slack().reads]).toStrictEqual(['Slack #release', 'the Slack token from env:SLACK_BOT_TOKEN']);
 		expect(slack({ channel: '#ship' }).name).toBe('Slack #ship');
 		const shared = onePasswordKeys({
 			items: [],
@@ -52,9 +52,10 @@ describe('slack', () => {
 		};
 		const run = repo.context({ config, env: { SLACK_BOT_TOKEN: 'xoxb-test' }, fetch: slackApi });
 		expect(await main(['deploy', 'second', '--yes'], run)).toBe(1);
-		expect(texts.at(-1)).toContain(
-			"to second failed on first, first, so second wasn't changed: `fail first` exited with 3.",
-		);
+		const short = repo.sh('rev-parse', 'HEAD').slice(0, 7);
+		expect(texts).toStrictEqual([
+			`:warning: Deploying <https://github.com/acme/app/commit/${short}|${short}> to second failed on first, first, so second wasn't changed: \`fail first\` exited with 3.`,
+		]);
 		expect(await main(['deploy', 'live', '--yes'], run)).toBe(1);
 		expect(texts.at(-1)).toContain('to live failed: it is live, but `fail smoke` exited with 3.');
 	});

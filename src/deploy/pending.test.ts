@@ -1,4 +1,5 @@
 import { main } from '../cli/main.js';
+import { githubDeployments } from '../plugins/github.js';
 import { slack } from '../plugins/slack.js';
 import { useTestRepo } from '../test/repo.js';
 import { formatPendingReport } from './pending.js';
@@ -11,7 +12,7 @@ describe('pending and record', () => {
 	it('records deploys and reports what merged since', async () => {
 		const run = repo.context({
 			config: {
-				environments: { app: { reportTo: [slack()], url: 'https://acme.app' } },
+				environments: { app: { reportTo: [githubDeployments(), slack()], url: 'https://acme.app' } },
 				warnWhenChanged: ['db/migrations/**'],
 			},
 		});
@@ -30,6 +31,10 @@ describe('pending and record', () => {
 		repo.sh('push', '--quiet', 'origin', 'main');
 		expect(await main(['pending', 'app', '--preview'], run)).toBe(0);
 		const printed = run.output.join('\n');
+		// Only reporters that post releases have a preview.
+		expect(run.output.filter((line) => line.startsWith('\nWhat the next deploy posts to'))).toStrictEqual([
+			expect.stringMatching(/^\nWhat the next deploy posts to Slack #release:\n\n:rocket: /u),
+		]);
 		expect(printed).toContain('2 pull requests merged since:');
 		expect(printed).toContain('*A new page* #12');
 		expect(printed).toContain('Add a page');

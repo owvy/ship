@@ -119,9 +119,15 @@ describe('deploys on GitHub', () => {
 		merge([12]);
 		await main(['record', 'app'], repo.context({ config, env, fetch: fetchFake, now: later }));
 		expect(states()).toStrictEqual(['in_progress', 'success', 'in_progress', 'success']);
-		expect(sent.at(-1)).toMatchObject({
+		expect(sent.at(-1)).toStrictEqual({
 			body: { body: `:rocket: Live on **app** with ${repo.sh('rev-parse', '--short', 'HEAD')}.` },
 			path: 'issues/12/comments',
+			token: 'Bearer gh-token',
+		});
+		// Without a url, nor a run in Actions, a status links nothing.
+		expect(sent.find(({ path }) => path.endsWith('/statuses'))?.body).toStrictEqual({
+			description: 'Deploying',
+			state: 'in_progress',
 		});
 		const count = sent.length;
 		await main(['record', 'quiet'], repo.context({ config, env, fetch: fetchFake }));
@@ -155,10 +161,33 @@ describe('deploys on GitHub', () => {
 		expect(statuses.errors).toStrictEqual([`!! GitHub deployments: ${why}`]);
 	});
 
+	it('warns when GitHub gives no deployment id, and cuts a long reason to what GitHub takes', async () => {
+		const noId: typeof fetch = async () => Response.json({}, { status: 201 });
+		const config = withEnvironments({
+			app,
+			long: { deploy: `fail ${'x'.repeat(200)}`, reportTo: [githubDeployments()] },
+		});
+		const run = repo.context({ config, env, fetch: noId });
+		expect(await main(['deploy', 'app', '--yes'], run)).toBe(0);
+		expect(run.errors).toStrictEqual(["!! GitHub deployments: GitHub's answer has no deployment id."]);
+
+		const { fetchFake, sent } = fakeGitHub();
+		expect(await main(['deploy', 'long', '--yes'], repo.context({ config, env, fetch: fetchFake, now: later }))).toBe(
+			1,
+		);
+		const description = sent.at(-1)?.body;
+		expect(description).toMatchObject({ state: 'failure' });
+		expect(JSON.stringify(description)).toContain(`"description":"\`fail ${'x'.repeat(134)}"`);
+	});
+
 	it('comments on nothing when a deploy brings more pull requests than its limit, or has no tag of its own', async () => {
 		const config = withEnvironments({ app: { reportTo: [pullRequestComments({ limit: 2 })] } });
 		const { fetchFake, sent } = fakeGitHub();
-		await main(['record', 'app'], repo.context({ config, env, fetch: fetchFake }));
+		// The first recorded deploy comments on none, even with pull requests in the history.
+		merge([7]);
+		const first = repo.context({ config, env, fetch: fetchFake });
+		await main(['record', 'app'], first);
+		expect([sent, first.output.filter((line) => line.startsWith('Commented'))]).toStrictEqual([[], []]);
 		for (const number of [1, 2, 3]) {
 			repo.sh('commit', '--quiet', '--allow-empty', '-m', `Change (#${number})`);
 		}
@@ -167,11 +196,15 @@ describe('deploys on GitHub', () => {
 		expect(many.output.at(-1)).toBe('No comments on GitHub: 3 pull requests went live, more than 2.');
 
 		// An older commit recorded at an older time isn't the last deploy.
-		await main(
-			['record', 'app', 'HEAD~1'],
-			repo.context({ config, env, fetch: fetchFake, now: new Date('2026-12-13T12:00:00Z') }),
-		);
-		expect(sent).toStrictEqual([]);
+		const older = repo.context({ config, env, fetch: fetchFake, now: new Date('2026-12-13T12:00:00Z') });
+		await main(['record', 'app', 'HEAD~1'], older);
+		expect([sent, older.errors]).toStrictEqual([[], []]);
+
+		// As many as the limit is fine.
+		merge([8, 9]);
+		const two = repo.context({ config, env, fetch: fetchFake, now: new Date('2026-12-16T10:00:00Z') });
+		await main(['record', 'app'], two);
+		expect(two.output.at(-1)).toBe('Commented on 2 pull requests.');
 	});
 
 	it('reads the token where its token option says, and only warns when it cannot', async () => {
@@ -198,12 +231,18 @@ describe('deploys on GitHub', () => {
 	});
 
 	it('refuses options it cannot use when the config loads', () => {
+		expect([pullRequestComments({ limit: 1 }).name, githubDeployments().name]).toStrictEqual([
+			'pull request comments',
+			'GitHub deployments',
+		]);
+		expect(pullRequestComments().reads).toBe('the GitHub token from GITHUB_TOKEN, else the gh sign-in');
 		expect(() => pullRequestComments({ limit: 0 })).toThrow(
 			'pullRequestComments: limit must be a whole number of at least 1.',
 		);
 		expect(() => githubDeployments({ token: 'ghp_secret' })).toThrow(
 			'githubDeployments: token must start with op://, env:, cmd:, or be a shared key.',
 		);
+		expect(() => pullRequestComments({ token: 'ghp_secret' })).toThrow('pullRequestComments: token must start');
 		const keys = onePasswordKeys({
 			items: ['Live'],
 			keys: { TOKEN: {} },

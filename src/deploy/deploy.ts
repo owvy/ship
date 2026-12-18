@@ -154,19 +154,21 @@ interface LiveEnvironment extends ReadyEnvironment {
  */
 async function shipSites(
 	context: Context,
-	options: { readonly head: string; readonly ready: readonly ReadyEnvironment[] },
+	options: { readonly head: string; readonly ready: readonly ReadyEnvironment[]; readonly site: Environment },
 ): Promise<readonly LiveEnvironment[]> {
-	const { head, ready } = options;
-	const target = ready.at(-1);
+	const { head, ready, site } = options;
+	const target = ready.filter((each) => each.site === site);
 	return inOrder(ready, async (each) => {
 		const outcome = await each.reporting.started();
-		const untouched = target === undefined || target === each ? '' : ` ${target.site.name} wasn't changed.`;
+		const untouched = each.site === site ? '' : ` ${site.name} wasn't changed.`;
 		const fail = async (reason: string): Promise<void> => {
 			const failure = { failedAt: each.site.name, live: false, reason };
 			await outcome.failed(failure);
-			if (target !== undefined && target !== each) {
-				await target.reporting.stopped(failure);
-			}
+			// The environment asked for didn't start: it hears why it wasn't changed.
+			await inOrder(
+				target.filter((other) => other !== each),
+				async ({ reporting }) => reporting.stopped(failure),
+			);
 		};
 		if (each.sync !== null) {
 			try {
@@ -320,7 +322,7 @@ export async function deploy(context: Context, commandArguments: readonly string
 	await runBefore(context, 'Before deploy', checks);
 	await requireSameCheckout(context, head);
 
-	const live = await shipSites(context, { head, ready });
+	const live = await shipSites(context, { head, ready, site });
 	await verifySites(context, live);
 	for (const each of ready) {
 		const release = await releaseOf(context, config, { commit: head, key: each.name, site: each.site });
