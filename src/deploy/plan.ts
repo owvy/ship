@@ -33,12 +33,16 @@ const numbered = (lines: readonly string[]): string[] => lines.map((line, index)
 const section = (title: string, lines: readonly string[]): string[] =>
 	lines.length === 0 ? [] : ['', title, ...numbered(lines)];
 
-const commandsOf = (steps: readonly Step[]): string[] => steps.map(({ run }) => run);
+const commandsOf = (steps: readonly Step[]): string[] =>
+	steps.map(({ run, saveAs }) => (saveAs === undefined ? run : `${run} (keeps what it prints as ${saveAs})`));
 
-/** The `afterDeploy` section of one environment, with its `rollbackHint`. */
+/** The `afterDeploy` section of one environment, with its `rollbackHint` or the `rollback` ship runs. */
 const afterSection = (each: Environment): string[] => {
-	const undo = each.rollbackHint === null ? '' : ` (if one fails: ${each.rollbackHint})`;
-	return section(`After deploy of ${each.name}${undo}:`, commandsOf(each.afterDeploy));
+	const undo = each.rollbackHint === null || each.rollback.length > 0 ? '' : ` (if one fails: ${each.rollbackHint})`;
+	return [
+		...section(`After deploy of ${each.name}${undo}:`, commandsOf(each.afterDeploy)),
+		...section(`If one of those fails, roll ${each.name} back:`, commandsOf(each.rollback)),
+	];
 };
 
 /** Where a step's value comes from, when it is read rather than given: a site's `keys.DATABASE_URL`, or the reference. */
@@ -90,7 +94,7 @@ export function formatDeployPlan(plan: DeployPlan): string {
 	const everyStep = [
 		...beforeDeploy,
 		...chain.flatMap(([environment, each]) =>
-			[...each.deploy, ...each.afterDeploy].map((step) => ({ environment, site: each.name, step })),
+			[...each.deploy, ...each.afterDeploy, ...each.rollback].map((step) => ({ environment, site: each.name, step })),
 		),
 	];
 	const typing = chain.some(([, each]) => each.confirmByTyping);

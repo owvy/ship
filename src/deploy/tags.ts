@@ -20,6 +20,13 @@ export function deployTagName(site: string, instant: Date): string {
 	return `${deployTagPrefix(site)}${date}-${time.slice(0, 8).replaceAll(':', '')}`;
 }
 
+/** The first instant a tag can name after `tag`'s: tags count whole seconds, and the newest one says what is live. */
+export function instantAfter(tag: string, now: Date): Date {
+	const [date = '', time = ''] = deployTagTime(tag).split(' ', 2);
+	const seconds = tag.slice(-2);
+	return new Date(Math.max(now.getTime(), Date.parse(`${date}T${time}:${seconds}Z`) + 1000));
+}
+
 /** When the deploy `tag` happened, from its name: `2026-11-15 08:30 UTC`. */
 export function deployTagTime(tag: string): string {
 	const match = /(?<date>\d{4}-\d{2}-\d{2})-(?<hours>\d{2})(?<minutes>\d{2})\d{2}$/.exec(tag);

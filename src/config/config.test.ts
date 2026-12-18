@@ -48,6 +48,7 @@ describe('parseConfig', () => {
 			keys: null,
 			name: 'demo',
 			notify: false,
+			rollback: [],
 			rollbackHint: null,
 			syncKeysOnDeploy: 'changed',
 			syncKeysTo: null,
@@ -177,6 +178,21 @@ describe('parseConfig', () => {
 		expect(() => parseConfig({ environments: { app: { dependsOn: ['demo'] } } }, 'a/b')).toThrow(
 			'"environments.app.dependsOn" names "demo", which must be another environment that depends on nothing.',
 		);
+		const saving = { run: 'echo url', saveAs: 'URL' };
+		expect(parseConfig({ environments: { app: { deploy: saving } } }, 'a/b').environments['app']?.deploy).toStrictEqual(
+			[{ action: null, commands: ['echo url'], env: {}, run: 'echo url', saveAs: 'URL' }],
+		);
+		for (const [app, problem] of [
+			[{ afterDeploy: saving }, 'afterDeploy[0].saveAs" is only for a step in deploy.'],
+			[{ deploy: { ...saving, saveAs: 'not a name' } }, 'deploy[0].saveAs" is not a valid variable name.'],
+			[
+				{ deploy: { name: 'code', run: async () => {}, saveAs: 'URL' } },
+				'deploy[0].saveAs" is only for a step whose run is a command.',
+			],
+			[{ rollback: 'undo' }, 'rollback" needs afterDeploy: it runs when one of those steps fails.'],
+		] as const) {
+			expect(() => parseConfig({ environments: { app } }, 'a/b')).toThrow(problem);
+		}
 		expect(() => parseConfig({ environments: { app: { dependsOn: 'demo' } } }, 'a/b')).toThrow(
 			'must be a list of environment keys',
 		);

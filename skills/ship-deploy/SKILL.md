@@ -37,7 +37,8 @@ Nothing changes before step 4. When a command fails it posts one line saying so 
 - An environment with `disabled` can't be deployed. Tell the person the reason it prints; don't remove `disabled` unless they ask.
 - A failed sign-in check usually means a sign-in expired (`vercel login`, unlocking 1Password): tell the person which one; don't sign in for them.
 - `beforeDeploy` can take a long time (a full test suite). Run the deploy in the foreground and let it finish; don't run those commands yourself first.
-- A failed `afterDeploy` means the environment is live with a problem. Tell the person at once and quote the `rollbackHint` it prints; don't roll back unless they say so.
+- With `rollback` in its config, an environment whose `afterDeploy` fails is rolled back by ship: tell the person it was, and why. If ship says the rollback failed, the new version may still be live: tell them at once.
+- Without `rollback`, a failed `afterDeploy` means the environment is live with a problem. Tell the person at once and quote the `rollbackHint` it prints; don't roll back unless they say so.
 - Slack never fails a deploy. A missing token or a failed post is a warning: report it and offer `notify` (below).
 - A failed deploy command may leave the environment half deployed. Read its output, tell the person what failed and where, and don't retry on your own.
 - If the repository's own deploy script already tags and posts (read it first), run that script instead. Don't record or post twice.

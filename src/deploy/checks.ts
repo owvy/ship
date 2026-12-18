@@ -38,7 +38,7 @@ export async function checkoutProblems(context: Context, config: ShipConfig, cha
 /** Every shell command a deploy of `chain` runs: each command step, and what each code step says it runs. */
 export const chainCommands = (chain: Chain): string[] =>
 	chain.flatMap(([, each]) =>
-		[...each.beforeDeploy, ...each.deploy, ...each.afterDeploy].flatMap(({ commands }) => commands),
+		[...each.beforeDeploy, ...each.deploy, ...each.afterDeploy, ...each.rollback].flatMap(({ commands }) => commands),
 	);
 
 /** The key checks a deploy of `chain` makes: one for each environment with keys. */
