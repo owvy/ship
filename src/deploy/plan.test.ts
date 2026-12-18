@@ -29,10 +29,8 @@ describe('formatDeployPlan', () => {
 				chain,
 				checks: envChecks(chain),
 				key: 'local',
-				postsTo: null,
 				problems: [],
 				signIns: [],
-				slackToken: null,
 			}),
 		).toBe(
 			[
@@ -55,9 +53,35 @@ describe('formatDeployPlan', () => {
 				'After deploy of app:',
 				'  1. npm run smoke',
 				'',
-				'No release post.',
+				'Reported nowhere.',
 			].join('\n'),
 		);
 		expect(envChecks(chain).length).toBeGreaterThan(0);
+	});
+
+	it('names what each environment reports to, and each token read once', () => {
+		const prepare = async () => ({});
+		const reporter = (name: string, reads?: string) => ({ name, prepare, ...(reads !== undefined && { reads }) });
+		const { environments } = parseConfig(
+			{
+				environments: {
+					demo: { deploy: 'echo demo', reportTo: [reporter('Webhook'), reporter('Slack', 'the token from env:T')] },
+					local: { deploy: 'echo local' },
+					production: { deploy: 'echo production', reportTo: [reporter('Slack', 'the token from env:T')] },
+				},
+			},
+			'acme/app',
+		);
+		const plan = formatDeployPlan({
+			beforeDeploy: [],
+			beforeDeploySkipped: false,
+			chain: Object.entries(environments),
+			checks: [],
+			key: 'production',
+			problems: [],
+			signIns: [],
+		});
+		expect(plan).toContain('Before anything changes:\n  read the token from env:T\n  ask you to confirm');
+		expect(plan).toMatch(/\n\nReported to Webhook, Slack for demo\.\nReported to Slack for production\.$/u);
 	});
 });

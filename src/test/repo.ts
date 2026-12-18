@@ -10,7 +10,7 @@ import path from 'node:path';
 import type { Context } from '../cli/context.js';
 import type { KeyOptions } from '../keys/plugin.js';
 
-import { loadConfig } from '../config/config.js';
+import { loadConfig, parseConfig, type ShipOptions } from '../config/config.js';
 import { type Keys, makeKeys } from '../keys/keys.js';
 import { createGit } from '../lib/git.js';
 import { type Env, readSecret } from '../lib/secrets.js';
@@ -25,6 +25,11 @@ interface RunOptions {
 	/** Answers network calls; the default fails, so no test reaches the network by accident. */
 	readonly fetch?: typeof fetch;
 	readonly now?: Date;
+	/**
+	 * Replaces what ship.config.ts says, for options a file in the test
+	 * repository can't import, such as `reportTo: [slack()]`.
+	 */
+	readonly config?: ShipOptions;
 }
 
 /** The test repository of the running test, and what its commands did. */
@@ -49,7 +54,7 @@ const packageRoot = path.resolve(import.meta.dirname, '../..');
 /** The ship.config.ts every test starts with: one environment for each case. */
 const startingConfig = [
 	'const config: Record<string, unknown> = {',
-	"\tnotify: { slack: {} }, warnWhenChanged: ['db/migrations/**', 'vercel.json'], environments: { app: { url: 'https://acme.app', notify: true, deploy: 'echo deploy' }, bad: { deploy: 'fail' }, prod: { dependsOn: ['app'], confirmByTyping: true, beforeDeploy: 'echo check', deploy: { run: 'echo prod', env: { TOKEN: 'env:SHIP_TEST_TOKEN' } }, afterDeploy: 'fail verify', rollbackHint: 'vercel rollback' }, hosted: { beforeDeploy: 'echo long', deploy: 'vercel deploy --prod' }, loud: { notify: true, deploy: 'fail loudly' }, paused: { disabled: 'Neon migration until Friday', deploy: 'echo paused' }, after: { dependsOn: ['paused'], deploy: 'echo after' }, preview: { anyBranch: true, deploy: 'echo preview' }, late: { dependsOn: ['preview'], deploy: 'echo late' } },",
+	"\twarnWhenChanged: ['db/migrations/**', 'vercel.json'], environments: { app: { url: 'https://acme.app', deploy: 'echo deploy' }, bad: { deploy: 'fail' }, prod: { dependsOn: ['app'], confirmByTyping: true, beforeDeploy: 'echo check', deploy: { run: 'echo prod', env: { TOKEN: 'env:SHIP_TEST_TOKEN' } }, afterDeploy: 'fail verify', rollbackHint: 'vercel rollback' }, hosted: { beforeDeploy: 'echo long', deploy: 'vercel deploy --prod' }, loud: { deploy: 'fail loudly' }, paused: { disabled: 'Neon migration until Friday', deploy: 'echo paused' }, after: { dependsOn: ['paused'], deploy: 'echo after' }, preview: { anyBranch: true, deploy: 'echo preview' }, late: { dependsOn: ['preview'], deploy: 'echo late' } },",
 	'};',
 	'export default config;',
 	'',
@@ -98,7 +103,10 @@ export function useTestRepo(): TestRepo {
 			},
 			errors,
 			git,
-			loadConfig: async () => loadConfig(root, { env, originUrl: async () => git('remote', 'get-url', 'origin') }),
+			loadConfig: async () =>
+				options.config === undefined
+					? loadConfig(root, { env, originUrl: async () => git('remote', 'get-url', 'origin') })
+					: parseConfig(options.config, 'acme/app'),
 			mask: () => {},
 			now: () => options.now ?? new Date('2026-12-13T10:20:30Z'),
 			output,

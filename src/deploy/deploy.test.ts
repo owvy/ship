@@ -2,19 +2,28 @@ import { chmodSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
 import { main } from '../cli/main.js';
+import { slack } from '../plugins/slack.js';
 import { useTestRepo } from '../test/repo.js';
 
 const repo = useTestRepo();
+
+/** Environments that post to Slack, as a config a test repository's file can't import. */
+const posting = {
+	environments: {
+		app: { deploy: 'echo deploy', reportTo: [slack()], url: 'https://acme.app' },
+		loud: { deploy: 'fail loudly', reportTo: [slack()] },
+	},
+};
 
 describe('deploy', () => {
 	it('posts the release once live, and one line when a deploy fails', async () => {
 		const texts: string[] = [];
 		const env = { SLACK_BOT_TOKEN: 'xoxb-test' };
-		const slack: typeof fetch = async (_url, init) => {
+		const slackApi: typeof fetch = async (_url, init) => {
 			texts.push(init?.body instanceof URLSearchParams ? (init.body.get('text') ?? '') : '');
 			return Response.json({ channel: 'C1', ok: true, ts: '1.2' });
 		};
-		const run = repo.context({ env, fetch: slack });
+		const run = repo.context({ config: posting, env, fetch: slackApi });
 		expect(await main(['deploy', 'app', '--yes'], run)).toBe(0);
 		expect(run.output).toContain('Posted the release to #release.');
 		expect(run.waits).toStrictEqual(['Posting to #release']);
@@ -24,12 +33,20 @@ describe('deploy', () => {
 		expect(texts.at(-1)).toContain('fail loudly');
 
 		const refused: typeof fetch = async () => new Response('{"ok":false,"error":"channel_not_found"}');
-		const failing = repo.context({ env, fetch: refused });
+		const failing = repo.context({ config: posting, env, fetch: refused });
 		expect(await main(['deploy', 'loud', '--yes'], failing)).toBe(1);
-		expect(failing.errors.join('\n')).toContain('!! Could not tell #release the deploy failed: ');
-		const later = repo.context({ env, fetch: refused, now: new Date('2026-12-13T11:00:00Z') });
+		expect(failing.errors.join('\n')).toContain(
+			"!! Slack #release: Slack's chat.postMessage failed: channel_not_found",
+		);
+		const later = repo.context({ config: posting, env, fetch: refused, now: new Date('2026-12-13T11:00:00Z') });
 		expect(await main(['deploy', 'app', '--yes'], later)).toBe(0);
-		expect(later.errors.at(-1)).toContain('!! acme.app is live, but the #release post failed: ');
+		expect(later.errors.at(-1)).toContain("!! Slack #release: Slack's chat.postMessage failed: channel_not_found");
+
+		const unread = repo.context({ config: posting, now: new Date('2026-12-13T12:00:00Z') });
+		expect(await main(['deploy', 'app', '--yes'], unread)).toBe(0);
+		expect(unread.errors).toStrictEqual([
+			'!! Slack #release hears nothing of this deploy of acme.app: SLACK_BOT_TOKEN is not set.',
+		]);
 	});
 
 	it('deploys a clean main, records it, and stops on a failed command', async () => {
@@ -46,7 +63,6 @@ describe('deploy', () => {
 		expect(await main(['deploy', 'app', '--yes'], run)).toBe(0);
 		expect(repo.commands).toStrictEqual(['echo deploy']);
 		expect(repo.sh('tag', '--list', 'deploy/app/*')).toBe('deploy/app/2026-12-13-102030');
-		expect(run.errors.join('\n')).toContain('No #release post this time: SLACK_BOT_TOKEN is not set.');
 
 		expect(await main(['deploy', 'bad', '--yes'], run)).toBe(1);
 		expect(run.errors.at(-1)).toContain('`fail` exited with 3.');
@@ -206,7 +222,7 @@ describe('deploy', () => {
 				'After deploy of prod (if one fails: vercel rollback):',
 				'  1. fail verify',
 				'',
-				'No release post.',
+				'Reported nowhere.',
 			].join('\n'),
 		);
 
@@ -223,9 +239,10 @@ describe('deploy', () => {
 				'  ask you to confirm (or pass --yes)',
 			].join('\n'),
 		);
-		expect(await main(['deploy', 'app', '--dry-run'], run)).toBe(0);
-		expect(run.output.at(-1)).toContain('  read the Slack token from env:SLACK_BOT_TOKEN\n');
-		expect(run.output.at(-1)).toMatch(/Then post the release to #release\.$/u);
+		const reported = repo.context({ config: posting });
+		expect(await main(['deploy', 'app', '--dry-run'], reported)).toBe(0);
+		expect(reported.output.at(-1)).toContain('  read the Slack token from env:SLACK_BOT_TOKEN\n');
+		expect(reported.output.at(-1)).toMatch(/Reported to Slack #release for acme\.app\.$/u);
 		expect(repo.commands).toStrictEqual([]);
 	});
 
@@ -264,7 +281,7 @@ describe('deploy', () => {
 
 /** Replaces ship.config.ts with these environments (JavaScript source), committed and pushed. */
 function useEnvironments(environments: string): void {
-	repo.write('ship.config.ts', `export default { notify: { slack: {} }, environments: ${environments} };\n`);
+	repo.write('ship.config.ts', `export default { environments: ${environments} };\n`);
 	repo.commit('Change the environments');
 	repo.sh('push', '--quiet', 'origin', 'main');
 }
@@ -384,12 +401,7 @@ describe('where a deploy stops', () => {
 		useEnvironments(
 			"{ first: { deploy: 'fail first' }, second: { dependsOn: ['first'], deploy: 'echo second' }, live: { deploy: 'echo live', afterDeploy: 'fail smoke' } }",
 		);
-		const posted: string[] = [];
-		const slack: typeof fetch = async () => {
-			posted.push('post');
-			return Response.json({ channel: 'C1', ok: true, ts: '1.2' });
-		};
-		const run = repo.context({ env: { SLACK_BOT_TOKEN: 'xoxb-test' }, fetch: slack });
+		const run = repo.context();
 		expect(await main(['deploy', 'second', '--yes'], run)).toBe(1);
 		expect(run.errors.at(-1)).toBe(
 			"`fail first` exited with 3. first may be half deployed; check it. second wasn't changed.",
@@ -400,8 +412,6 @@ describe('where a deploy stops', () => {
 		expect(await main(['deploy', 'live', '--yes'], run)).toBe(1);
 		expect(run.errors.at(-1)).toBe('!! live is LIVE, but `fail smoke` exited with 3.');
 		expect(repo.sh('tag', '--list', 'deploy/live/*')).toBe('deploy/live/2026-12-13-102030');
-		// None of them posts to Slack, so nothing is posted and nothing warns.
-		expect([posted, run.errors.filter((line) => line.includes('#release'))]).toStrictEqual([[], []]);
 	});
 });
 

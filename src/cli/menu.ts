@@ -6,6 +6,7 @@ import type { Environment, ShipConfig } from '../config/config.js';
 import type { Choice, Context } from './context.js';
 
 import { CommandError } from '../lib/errors.js';
+import { postsReleases } from '../release/reporter.js';
 
 type Task = 'deploy' | 'help' | 'keys' | 'notify' | 'pending' | 'plan';
 
@@ -14,7 +15,7 @@ const tasks: readonly Choice<Task>[] = [
 	{ hint: 'deploy --dry-run', label: 'See what a deploy would do', value: 'plan' },
 	{ hint: 'merged since the last deploy', label: "What's not deployed yet", value: 'pending' },
 	{ hint: 'check, sync to the host, or write .env.local', label: 'Keys', value: 'keys' },
-	{ hint: "post the last deploy's notes again", label: 'Post to Slack', value: 'notify' },
+	{ hint: "send the last deploy's release post again", label: 'Post the release again', value: 'notify' },
 	{ label: 'Show every command', value: 'help' },
 ];
 
@@ -92,14 +93,14 @@ async function keysCommand(context: Context, config: ShipConfig): Promise<string
 	);
 }
 
-/** `notify <env>`; the config already refuses `notify: true` without `notify.slack`. */
+/** `notify <env>`, for environments with a reporter that posts releases. */
 async function notifyCommand(context: Context, config: ShipConfig): Promise<string[] | null> {
 	return withEnvironment(
 		context,
 		config,
 		{
-			fits: ({ notify }) => notify,
-			none: 'No environment has notify: true in ship.config.ts.',
+			fits: ({ reportTo }) => reportTo.some(postsReleases),
+			none: 'No environment reports to one that posts releases, such as slack(), in ship.config.ts.',
 			question: 'Post the last deploy of which environment?',
 		},
 		(key) => ['notify', key],

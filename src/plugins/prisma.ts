@@ -11,7 +11,7 @@ import { readdir, readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 
-import type { StepContext, StepOption, StepValue } from '../config/config.js';
+import type { StepContext, StepOption, StepValue } from '../config/environments.js';
 
 import { isRecord } from '../lib/json.js';
 import { errorText, plural } from '../lib/text.js';
