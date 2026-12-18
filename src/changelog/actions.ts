@@ -15,13 +15,16 @@ export interface ShippedAction {
 	readonly text: string;
 }
 
-/** A file as it is at `commit`, or empty when there is none. */
-async function fileAt(git: Git, commit: string, file: string): Promise<string> {
-	try {
-		return await git('show', `${commit}:${file}`);
-	} catch {
-		return '';
-	}
+/**
+ * A file as it is at `commit`, or null when that commit has none. Git lists
+ * the file before it is read, so "not there" is an answer and never a
+ * swallowed error: a read that fails stops the command instead of hiding
+ * the actions.
+ */
+async function fileAt(git: Git, commit: string, file: string): Promise<string | null> {
+	// One line when the file is there: `<mode> blob <id>\t<path>`.
+	const blob = (await git('ls-tree', commit, '--', file)).split(/\s/, 3)[2];
+	return blob === undefined ? null : git('cat-file', 'blob', blob);
 }
 
 /**
@@ -38,7 +41,7 @@ export async function shippedActions(
 	const actions = await Promise.all(
 		pullRequests.toReversed().map(async ({ number, sha }) => {
 			const fragment = await fileAt(context.git, sha, fragmentPath(config.changelog.directory, number));
-			return readActions(fragment.split('\n')).map((text) => ({ number, text }));
+			return fragment === null ? [] : readActions(fragment.split('\n')).map((text) => ({ number, text }));
 		}),
 	);
 	return actions.flat();
