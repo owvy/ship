@@ -28,6 +28,19 @@ describe('processContext', () => {
 		await expect(context.runCommand('kill -TERM $$')).resolves.toBe(143);
 	});
 
+	it('keeps what a command prints, and still shows it', async () => {
+		const shown = vi.spyOn(process.stdout, 'write').mockReturnValue(true);
+		const context = processContext(root.path, root.path);
+		const printed = await context.runAndKeep('echo one; sleep 0.1; echo "$EXTRA"; exit 3', { EXTRA: 'žluť' });
+		const long = await context.runAndKeep('head -c 250000 /dev/zero | tr "\\0" x; echo; echo last');
+		const text = shown.mock.calls.map(([piece]) => String(piece)).join('');
+		shown.mockRestore();
+		expect(printed).toStrictEqual({ exitCode: 3, output: 'one\nžluť\n' });
+		expect(text).toContain('one\nžluť\n');
+		expect(long.output).toHaveLength(100_000);
+		expect(long.output.endsWith('x\nlast\n')).toBe(true);
+	});
+
 	it('waits out a Ctrl-C while a command runs, and passes a SIGTERM on to it', async () => {
 		const context = processContext(root.path, root.path);
 		const listeners = process.listenerCount('SIGTERM');

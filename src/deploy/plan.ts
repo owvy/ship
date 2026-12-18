@@ -30,7 +30,8 @@ const numbered = (lines: readonly string[]): string[] => lines.map((line, index)
 const section = (title: string, lines: readonly string[]): string[] =>
 	lines.length === 0 ? [] : ['', title, ...numbered(lines)];
 
-const commandsOf = (steps: readonly Step[]): string[] => steps.map(({ run }) => run);
+const commandsOf = (steps: readonly Step[]): string[] =>
+	steps.map(({ run, saveAs }) => (saveAs === undefined ? run : `${run} (keeps what it prints as ${saveAs})`));
 
 /** The `afterDeploy` section of one environment, with its `rollbackHint`. */
 const afterSection = (each: Environment): string[] => {

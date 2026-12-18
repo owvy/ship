@@ -203,8 +203,8 @@ describe('runInTerminal', () => {
 		const cwd = mkdtempSync(path.join(tmpdir(), 'ship-terminal-'));
 		folders.push(cwd);
 		const env = { PATH: process.env['PATH'] };
-		await expect(runInTerminal('exit 7', { cwd, env })).resolves.toBe(7);
-		await expect(runInTerminal('kill -INT $$', { cwd, env })).resolves.toBe(130);
+		await expect(runInTerminal('exit 7', { cwd, env })).resolves.toStrictEqual({ exitCode: 7, output: '' });
+		await expect(runInTerminal('kill -INT $$', { cwd, env })).resolves.toStrictEqual({ exitCode: 130, output: '' });
 		expect([signalExitCode('SIGTERM'), signalExitCode('SIGKILL')]).toStrictEqual([143, 137]);
 	});
 
@@ -216,7 +216,7 @@ describe('runInTerminal', () => {
 		expect([process.listenerCount('SIGINT'), process.listenerCount('SIGTERM')]).toStrictEqual(
 			before.map((count) => count + 1),
 		);
-		await expect(running).resolves.toBe(0);
+		await expect(running).resolves.toStrictEqual({ exitCode: 0, output: '' });
 		expect([process.listenerCount('SIGINT'), process.listenerCount('SIGTERM')]).toStrictEqual(before);
 	});
 

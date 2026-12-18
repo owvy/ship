@@ -414,3 +414,41 @@ describe('where a deploy stops', () => {
 		expect(repo.sh('tag', '--list', 'deploy/live/*')).toBe('deploy/live/2026-12-13-102030');
 	});
 });
+
+describe('checking before it goes live', () => {
+	const steps = `deploy: [{ run: 'echo https://new.acme.app', saveAs: 'URL' }, { run: 'echo check', env: { MODE: 'smoke' } }, 'echo promote']`;
+
+	it('gives later steps what a command printed, and stops before going live when a check fails', async () => {
+		useEnvironments(
+			`{ app: { ${steps}, afterDeploy: 'echo live' }, stuck: { deploy: [{ run: 'echo https://new.acme.app', saveAs: 'URL' }, 'fail check', 'echo promote'] }, silent: { deploy: [{ run: 'true', saveAs: 'URL' }, 'echo promote'] }, own: { deploy: [{ run: 'echo a', saveAs: 'URL' }, { run: 'echo b', env: { URL: 'mine' } }] } }`,
+		);
+		const run = repo.context();
+		expect(await main(['deploy', 'app', '--yes'], run)).toBe(0);
+		expect(repo.commands).toStrictEqual(['echo https://new.acme.app', 'echo check', 'echo promote', 'echo live']);
+		const url = { URL: 'https://new.acme.app' };
+		expect(repo.environments).toStrictEqual([{}, { ...url, MODE: 'smoke' }, url, url]);
+
+		repo.commands.length = 0;
+		expect(await main(['deploy', 'stuck', '--yes'], run)).toBe(1);
+		expect(repo.commands).toStrictEqual(['echo https://new.acme.app', 'fail check']);
+		expect(repo.sh('tag', '--list', 'deploy/stuck/*')).toBe('');
+
+		expect(await main(['deploy', 'silent', '--yes'], run)).toBe(1);
+		expect(run.errors.slice(-2)).toStrictEqual([
+			'It printed nothing to keep as URL.',
+			'`true` failed. silent may be half deployed; check it.',
+		]);
+
+		expect(await main(['deploy', 'own', '--yes'], run)).toBe(0);
+		expect(repo.environments.at(-1)).toStrictEqual({ URL: 'mine' });
+	});
+
+	it('shows what is kept in the plan', async () => {
+		useEnvironments(`{ app: { ${steps}, afterDeploy: 'echo live', rollbackHint: 'by hand' } }`);
+		const run = repo.context();
+		expect(await main(['deploy', 'app', '--dry-run'], run)).toBe(0);
+		const plan = run.output.at(-1);
+		expect(plan).toContain('  1. echo https://new.acme.app (keeps what it prints as URL)\n  2. echo check\n');
+		expect(plan).toContain('After deploy of app (if one fails: by hand):\n  1. echo live\n');
+	});
+});

@@ -13,6 +13,8 @@ export interface ReadyStep {
 	readonly action: null | StepCode;
 	readonly env: Readonly<Record<string, string>>;
 	readonly run: string;
+	/** The variable the last line it prints is kept as, for the steps after it. */
+	readonly saveAs?: string;
 	/** How the step is shown when it runs, when not by its command alone (see `shownStep`). */
 	readonly shown?: string;
 }
@@ -57,6 +59,7 @@ export const readySteps = async (steps: readonly Step[], readers: StepReaders): 
 			}),
 		),
 		run: step.run,
+		...(step.saveAs !== undefined && { saveAs: step.saveAs }),
 	}));
 
 /** Runs a code step: the exit code it resolved to (0 for none), or null when it threw, whose message it prints. */
@@ -76,24 +79,61 @@ async function runCode(context: Context, action: StepCode, env: ReadyStep['env']
 	}
 }
 
-/** Runs `steps` in order and stops at the first that fails, which it returns; null when all passed. */
+/** What steps kept with `saveAs`, by variable. */
+export type Saved = Readonly<Record<string, string>>;
+
+/** How a run of steps ended: the one that failed, or null, and what they kept. */
+export interface StepsResult {
+	readonly failed: FailedStep | null;
+	readonly saved: Saved;
+}
+
+/** Runs one step with what earlier ones kept; its own `env` wins. Resolves to its exit code and what is kept now. */
+async function runStep(
+	context: Context,
+	step: ReadyStep,
+	saved: Saved,
+): Promise<{ readonly exitCode: null | number; readonly saved: Saved }> {
+	const env = { ...saved, ...step.env };
+	if (step.action !== null) {
+		return { exitCode: await runCode(context, step.action, env), saved };
+	}
+
+	if (step.saveAs === undefined) {
+		return { exitCode: await context.runCommand(step.run, env), saved };
+	}
+
+	const { exitCode, output } = await context.runAndKeep(step.run, env);
+	const lastLine = output.trim().split('\n').at(-1)?.trim() ?? '';
+	if (exitCode === 0 && lastLine === '') {
+		context.error(`It printed nothing to keep as ${step.saveAs}.`);
+		return { exitCode: null, saved };
+	}
+
+	return { exitCode, saved: { ...saved, [step.saveAs]: lastLine } };
+}
+
+/** Runs `steps` in order, each with what the ones before it kept, and stops at the first that fails. */
 export async function runSteps(
 	context: Context,
 	label: string,
 	steps: readonly ReadyStep[],
-): Promise<FailedStep | null> {
-	for (const [index, step] of steps.entries()) {
-		context.print(`\n==> ${label} ${index + 1}/${steps.length}: ${step.shown ?? step.run}`);
-		const exitCode =
-			step.action === null
-				? await context.runCommand(step.run, step.env)
-				: await runCode(context, step.action, step.env);
-		if (exitCode !== 0) {
-			return { exitCode, run: step.run };
+	given: Saved = {},
+): Promise<StepsResult> {
+	const run = async (index: number, saved: Saved): Promise<StepsResult> => {
+		const step = steps[index];
+		if (step === undefined) {
+			return { failed: null, saved };
 		}
-	}
 
-	return null;
+		context.print(`\n==> ${label} ${index + 1}/${steps.length}: ${step.shown ?? step.run}`);
+		const ended = await runStep(context, step, saved);
+		return ended.exitCode === 0
+			? run(index + 1, ended.saved)
+			: { failed: { exitCode: ended.exitCode, run: step.run }, saved: ended.saved };
+	};
+
+	return run(0, given);
 }
 
 /** A step and the environment it belongs to, whose keys it reads. */

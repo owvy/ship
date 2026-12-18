@@ -122,6 +122,13 @@ export function useTestRepo(): TestRepo {
 				output.push(text);
 			},
 			rootDirectory: root,
+			runAndKeep: async (command, extra = {}) => {
+				commands.push(command);
+				environments.push(extra);
+				// `echo` prints what follows it; any other command prints nothing.
+				const printed = command.startsWith('echo ') ? `working\n${command.slice(5)}\n` : '';
+				return { exitCode: command.includes('fail') ? 3 : 0, output: printed };
+			},
 			runCommand: async (command, extra = {}) => {
 				commands.push(command);
 				environments.push(extra);

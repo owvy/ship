@@ -20,6 +20,7 @@ import {
 	type ReadyStep,
 	readySteps,
 	runSteps,
+	type Saved,
 	shownStep,
 	type StepReaders,
 	uniqueSteps,
@@ -70,7 +71,7 @@ function stepReaders(context: Context, prepared: PreparedEnvironment | undefined
 
 /** Runs `steps`; a failure stops the run before anything changed. */
 async function runBefore(context: Context, label: string, steps: readonly ReadyStep[]): Promise<void> {
-	const failed = await runSteps(context, label, steps);
+	const { failed } = await runSteps(context, label, steps);
 	if (failed !== null) {
 		throw new CommandError(`Stopped before anything changed: ${howItEnded(failed)} (above).`);
 	}
@@ -146,6 +147,8 @@ interface ReadyEnvironment {
 /** A deployed environment, and how its reporters hear what its `afterDeploy` finds. */
 interface LiveEnvironment extends ReadyEnvironment {
 	readonly outcome: Awaited<ReturnType<Reporting['started']>>;
+	/** What its deploy steps kept with `saveAs`, for its `afterDeploy`. */
+	readonly saved: Saved;
 }
 
 /**
@@ -181,7 +184,7 @@ async function shipSites(
 			}
 		}
 
-		const step = await runSteps(context, each.name, each.deploy);
+		const { failed: step, saved } = await runSteps(context, each.name, each.deploy);
 		if (step !== null) {
 			await fail(`${howItEnded(step)}.`);
 			throw new CommandError(`${howItEnded(step)}. ${each.site.name} may be half deployed; check it.${untouched}`);
@@ -197,14 +200,14 @@ async function shipSites(
 		}
 
 		await outcome.live();
-		return { ...each, outcome };
+		return { ...each, outcome, saved };
 	});
 }
 
 /** Runs each environment's `afterDeploy`; a failure can't undo the deploy, so it says so loudly with `rollbackHint`. */
 async function verifySites(context: Context, live: readonly LiveEnvironment[]): Promise<void> {
 	for (const each of live) {
-		const step = await runSteps(context, `${each.name} after deploy`, each.verify);
+		const { failed: step } = await runSteps(context, `${each.name} after deploy`, each.verify, each.saved);
 		if (step !== null) {
 			await each.outcome.failed({ failedAt: each.site.name, live: true, reason: `${howItEnded(step)}.` });
 			const undo = each.site.rollbackHint === null ? '' : ` To undo it: ${each.site.rollbackHint}`;

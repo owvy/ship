@@ -57,6 +57,8 @@ export interface Step {
 	readonly env: Readonly<Record<string, StepValue>>;
 	/** The shell command, run at the repository root; for a code step, its name. */
 	readonly run: string;
+	/** The variable the last line it prints is kept as, for the steps after it. */
+	readonly saveAs?: string;
 }
 
 /**
@@ -75,7 +77,16 @@ export type StepOption =
 			readonly name: string;
 			readonly run: StepCode;
 	  }
-	| { readonly env?: Readonly<Record<string, StepValue>>; readonly run: string };
+	| {
+			readonly env?: Readonly<Record<string, StepValue>>;
+			readonly run: string;
+			/**
+			 * In `deploy` only: keeps the last line the command prints, such as
+			 * the address of what it deployed, as this environment variable for
+			 * the steps after it, `afterDeploy` included.
+			 */
+			readonly saveAs?: string;
+	  };
 
 /**
  * What `deploy` writes to `syncKeysTo` before the deploy commands: the keys
@@ -180,14 +191,18 @@ function keyProblem(keys: KeyPlace | null, step: { readonly env: Readonly<Record
 	return foreign === undefined ? null : `reads keys.${foreign.key} from other keys than this environment's`;
 }
 
-/** Checks every key a step reads: only this environment's keys. */
-function checkStepKeys(key: string, each: CheckedEnvironment): void {
+/** Checks what each step needs beyond its schema: it reads only this environment's keys, and `saveAs` is in `deploy`. */
+function checkSteps(key: string, each: CheckedEnvironment): void {
 	for (const field of ['beforeDeploy', 'deploy', 'afterDeploy'] as const) {
 		const fieldSteps = each[field];
 		for (const [index, step] of fieldSteps.entries()) {
 			const problem = keyProblem(each.keys, step);
 			if (problem !== null) {
 				throw configProblem(['environments', key, field, index, 'env'], problem);
+			}
+
+			if (field !== 'deploy' && step.saveAs !== undefined) {
+				throw configProblem(['environments', key, field, index, 'saveAs'], 'is only for a step in deploy');
 			}
 		}
 	}
@@ -203,12 +218,14 @@ const stepEnv = namedRecord(
 );
 const stepCode = z.custom<StepCode>((value) => typeof value === 'function');
 const stepCommands = z.array(text(), { error: 'must be a list of shell commands' });
+const savedName = text().check(z.regex(variableName, 'is not a valid variable name'));
 const stepObject = options(
 	{
 		commands: z._default(z.nullable(stepCommands), null),
 		env: stepEnv,
 		name: optionalText(),
 		run: z.union([text(), stepCode], { error: 'must be a command or an async function' }),
+		saveAs: z._default(z.nullable(savedName), null),
 	},
 	{ notObject: 'must be a command, { run, env } or { name, run: async (step) => {}, env }' },
 );
@@ -222,8 +239,12 @@ interface StepProblem {
 const onlyForCode = 'is only for a step whose run is code';
 
 /** The step as ship runs it, or what is wrong with it: a code step needs a name, and only it has one, or `commands`. */
-function builtStep({ commands, env, name, run }: z.output<typeof stepObject>): Step | StepProblem {
+function builtStep({ commands, env, name, run, saveAs }: z.output<typeof stepObject>): Step | StepProblem {
 	if (typeof run !== 'string') {
+		if (saveAs !== null) {
+			return { message: 'is only for a step whose run is a command', option: 'saveAs' };
+		}
+
 		return name === null
 			? { message: 'is needed when run is code, to show the step', option: 'name' }
 			: { action: run, commands: commands ?? [], env, run: name };
@@ -233,7 +254,9 @@ function builtStep({ commands, env, name, run }: z.output<typeof stepObject>): S
 		return { message: onlyForCode, option: 'name' };
 	}
 
-	return commands === null ? { action: null, commands: [run], env, run } : { message: onlyForCode, option: 'commands' };
+	return commands === null
+		? { action: null, commands: [run], env, run, ...(saveAs !== null && { saveAs }) }
+		: { message: onlyForCode, option: 'commands' };
 }
 
 /** A command, `{ run, env }`, or code: `{ name, run: async (step) => {}, env, commands }`. A code step needs a name to show. */
@@ -380,7 +403,7 @@ function checkEnvironment(
 		);
 	}
 
-	checkStepKeys(key, each);
+	checkSteps(key, each);
 	if (each.syncKeysTo !== null && each.keys === null) {
 		throw configProblem(
 			['environments', key, 'syncKeysTo'],

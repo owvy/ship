@@ -118,6 +118,22 @@ const seedCheck: StepOption = {
 
 Ship checks a command step before anything changes, such as that you are signed in to its tool. It can't read code, so a code step that runs commands names them: `commands: ['vercel deploy']`.
 
+**Check before it goes live.** With a host that can build a version without showing it, test that build first and only then promote it:
+
+```ts
+production: {
+  deploy: [
+    { run: 'vercel deploy --prod --skip-domain', saveAs: 'DEPLOYMENT_URL' }, // built, but nobody sees it yet
+    'npm run test:smoke -- "$DEPLOYMENT_URL"', // fails? the deploy stops and the live site is untouched
+    'vercel promote "$DEPLOYMENT_URL"',
+  ],
+  afterDeploy: 'npm run test:smoke -- https://acme.app',
+  rollbackHint: 'vercel rollback',
+},
+```
+
+`saveAs` keeps the last line a command prints as an environment variable for the steps after it, `afterDeploy` included. What the command prints still shows, so don't use it for a secret. Ship never rolls back by itself: a check can fail for reasons that have nothing to do with the deploy, such as a timeout, so undoing a live site stays your call.
+
 **Deploying on another branch.** Some hosts tell deployments apart by their Git branch, such as a Vercel preview deployment of a `preview` branch. The `onBranch` step plugin runs a command with that branch checked out at the commit you are shipping:
 
 ```ts
@@ -421,7 +437,7 @@ Not part of ship, and all optional. These are what we use with it; pick what fit
 | `syncKeysOnDeploy` | Which keys a deploy copies to `syncKeysTo`: `'changed'` (since it got them), `'all'` (the source always wins) or `'never'` (only `env sync` copies them). | `'changed'`             |
 | `reportTo`         | Where its deploys are reported, such as `[slack(), githubDeployments()]` ([Report deploys](#report-deploys)).                                             | none                    |
 
-A step is a command, `{ run, env }` to give a command its own environment variables, or code: `{ name, run: async (step) => {}, env }` ([Deploy](#deploy)). An `env` value can be a secret reference, read before anything changes and never printed: `op://vault/item/field` (1Password), `env:NAME` (an environment variable) or `cmd:<command>` (what a command prints). It can also be one of the environment's keys, such as `keys.DATABASE_URL_UNPOOLED`, in `beforeDeploy` too: each environment's `beforeDeploy` reads its own keys, so a check such as `{ run: 'npm run db:check', env: { DATABASE_URL: keys.DATABASE_URL_UNPOOLED } }` can stop a deploy before anything changes. No other command gets the keys' values.
+A step is a command, `{ run, env }` to give a command its own environment variables (in `deploy` also `saveAs`, to keep what it prints for later steps), or code: `{ name, run: async (step) => {}, env }` ([Deploy](#deploy)). An `env` value can be a secret reference, read before anything changes and never printed: `op://vault/item/field` (1Password), `env:NAME` (an environment variable) or `cmd:<command>` (what a command prints). It can also be one of the environment's keys, such as `keys.DATABASE_URL_UNPOOLED`, in `beforeDeploy` too: each environment's `beforeDeploy` reads its own keys, so a check such as `{ run: 'npm run db:check', env: { DATABASE_URL: keys.DATABASE_URL_UNPOOLED } }` can stop a deploy before anything changes. No other command gets the keys' values.
 
 In GitHub Actions, every secret and key ship reads is masked, so a command that prints one by mistake shows `***` in the log.
 

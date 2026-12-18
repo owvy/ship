@@ -1,5 +1,7 @@
 // The terminal ship runs in: questions, and shell commands that share it.
 
+import type { Readable } from 'node:stream';
+
 import { confirm, isCancel, select, spinner, text } from '@clack/prompts';
 import { spawn } from 'node:child_process';
 import { constants } from 'node:os';
@@ -86,18 +88,54 @@ const waitForCommand = (): void => {
 	// Nothing to do: ship carries on once the command stops.
 };
 
+/** How much of a command's output is kept, in characters: plenty for its last line. */
+const keptOutput = 100_000;
+
+/** Shows what a command prints as it comes, and resolves to the end of it once the command closed its output. */
+async function showAndKeep(stream: Readable): Promise<string> {
+	stream.setEncoding('utf8');
+	return new Promise((resolve) => {
+		// eslint-disable-next-line functional/no-let -- grows with each piece the command prints
+		let kept = '';
+		stream.on('data', (piece: string) => {
+			process.stdout.write(piece);
+			kept = (kept + piece).slice(-keptOutput);
+		});
+		stream.on('close', () => {
+			resolve(kept);
+		});
+	});
+}
+
+/** How a command ended, and what it printed when that was kept. */
+export interface CommandResult {
+	readonly exitCode: number;
+	readonly output: string;
+}
+
 /**
  * Runs a shell command with this terminal. While it runs, ship doesn't die
  * on Ctrl-C: the terminal sends it to the command too, and ship waits for the
  * command to stop so the deploy can say where it stopped. A SIGTERM (a CI
- * job being cancelled) only reaches ship, so ship passes it on.
+ * job being cancelled) only reaches ship, so ship passes it on. With `keep`,
+ * the result has the end of what it printed, which is still shown as it comes.
  */
 export async function runInTerminal(
 	command: string,
-	options: { readonly cwd: string; readonly env: Readonly<Record<string, string | undefined>> },
-): Promise<number> {
-	return new Promise((resolve, reject) => {
-		const child = spawn(command, { cwd: options.cwd, env: options.env, shell: true, stdio: 'inherit' });
+	options: {
+		readonly cwd: string;
+		readonly env: Readonly<Record<string, string | undefined>>;
+		readonly keep?: boolean;
+	},
+): Promise<CommandResult> {
+	const child = spawn(command, {
+		cwd: options.cwd,
+		env: options.env,
+		shell: true,
+		stdio: ['inherit', options.keep === true ? 'pipe' : 'inherit', 'inherit'],
+	});
+	const output = child.stdout === null ? Promise.resolve('') : showAndKeep(child.stdout);
+	const exitCode = await new Promise<number>((resolve, reject) => {
 		const passOn = (): void => {
 			child.kill('SIGTERM');
 		};
@@ -118,4 +156,5 @@ export async function runInTerminal(
 			resolve(signal === null ? (code ?? 1) : signalExitCode(signal));
 		});
 	});
+	return { exitCode, output: await output };
 }
