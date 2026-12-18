@@ -222,6 +222,57 @@ Each environment picks this with `syncKeysOnDeploy`:
 
 **Vercel:** keys are stored as sensitive, so nobody can read them back from Vercel (1Password still has them). `NEXT_PUBLIC_*` keys stay readable, because the browser gets them anyway.
 
+### Deploy from GitHub Actions
+
+In CI, the keys your app runs with are already in Vercel, and its build reads them there. A deploy job only needs the few keys its own steps read, such as the direct database URL for migrations. `envKeys` reads those from environment variables, such as GitHub secrets, so the config can pick where keys come from by where it runs:
+
+```ts
+import { envKeys, onePasswordKeys, vercel } from '@owvy/ship/plugins';
+
+const ci = process.env.CI === 'true';
+
+const keys = ci
+  ? // In CI: only what the deploy steps read, from GitHub secrets.
+    envKeys({ places: ['Preview', 'Live'], keys: { DATABASE_URL_UNPOOLED: {} } })
+  : onePasswordKeys({ vault: 'Acme', items: ['Preview', 'Live'], keys: { ... } });
+
+// in each environment:
+//   keys: keys.Live,
+//   syncKeysTo: vercel({ environment: 'production' }),
+//   syncKeysOnDeploy: ci ? 'never' : 'changed',
+```
+
+Each environment reads its keys from the variables of the place it picks: `DATABASE_URL_UNPOOLED` of `Live` is `LIVE_DATABASE_URL_UNPOOLED`, so preview and production in one run never read each other's database. `variable: (key, place) => name` names them another way. `shared` keys (one value everywhere, such as a Slack token) are read by their own name. An empty variable counts as missing, which is what GitHub passes for a secret that doesn't exist, so deploy stops before anything changes and lists it.
+
+With `syncKeysOnDeploy: 'never'`, a CI deploy checks its keys and writes nothing to Vercel. Keys go to Vercel from your machine, with `env sync` or a local deploy, where 1Password is the source. To keep 1Password as the only source in CI too, keep `onePasswordKeys` and give the job a read-only `OP_SERVICE_ACCOUNT_TOKEN` instead.
+
+A deploy job:
+
+```yaml
+on: { push: { branches: [main] } }
+concurrency: { group: deploy, cancel-in-progress: false } # never two deploys at once
+permissions: { contents: write } # ship pushes deploy tags
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 } # tags and history, for what's pending
+      - uses: actions/setup-node@v4
+        with: { node-version: 24, cache: npm }
+      - run: npm ci && npm i -g vercel
+      - run: git config user.name "github-actions[bot]" && git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+      - run: npx owvy-ship deploy production --confirm production
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: ${{ vars.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ vars.VERCEL_PROJECT_ID }}
+          PREVIEW_DATABASE_URL_UNPOOLED: ${{ secrets.PREVIEW_DATABASE_URL_UNPOOLED }}
+          LIVE_DATABASE_URL_UNPOOLED: ${{ secrets.LIVE_DATABASE_URL_UNPOOLED }}
+```
+
+`--confirm production` answers an environment with `confirmByTyping`; `--yes` answers any other. Every key ship reads is masked in the log.
+
 ## Release notes on pull requests
 
 Each pull request adds a short note to `changelog/pending/<number>.md`:
@@ -463,6 +514,7 @@ The GitHub repository is read from the `origin` remote, or `GITHUB_REPOSITORY` i
 
 | Plugin                                                       | What it does                                                                                                                                                                                                                                                                                                                                                                                               |
 | ------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `envKeys({ places, keys, shared?, variable? })`              | Reads each key from an environment variable, such as a GitHub secret: `LIVE_DATABASE_URL` for `DATABASE_URL` of `Live`, and `shared` keys by their own name. For CI ([Deploy from GitHub Actions](#deploy-from-github-actions)).                                                                                                                                                                           |
 | `onePasswordKeys({ vault, items, keys, shared?, account? })` | Reads the item an environment picks with the `op` CLI. A key is the field with its name. Never writes to 1Password.                                                                                                                                                                                                                                                                                        |
 | `onBranch({ branch, run, env?, ifDiverged? })`               | A deploy step that runs a command with another branch checked out at the shipped commit, after moving origin's branch there ([Deploy](#deploy)).                                                                                                                                                                                                                                                           |
 | `prismaMigrations({ url, refuseUsers?, migrations? })`       | Two deploy steps, `check` and `migrate`, for an app on Prisma Migrate and Postgres ([Deploy](#deploy)). Reads the database with the app's own `pg`.                                                                                                                                                                                                                                                        |
