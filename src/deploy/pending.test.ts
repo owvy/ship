@@ -69,6 +69,24 @@ describe('pending and record', () => {
 		expect(await main(['deploy', 'app', '--yes'], run)).toBe(0);
 		expect(run.output.join('\n').split('!! Action needed:')).toHaveLength(3);
 	});
+
+	it('stops when a fragment is there but cannot be read, instead of hiding its actions', async () => {
+		const run = repo.context();
+		await main(['record', 'app'], run);
+		repo.write('changelog/pending/12.md', '- Action needed: set EMAIL_FROM\n');
+		repo.commit('Send emails (#12)');
+		repo.sh('push', '--quiet', 'origin', 'main');
+		const unreadable = {
+			...run,
+			git: async (...gitArguments: string[]) =>
+				gitArguments[0] === 'cat-file'
+					? Promise.reject(new Error('could not fetch the blob'))
+					: run.git(...gitArguments),
+		};
+
+		expect(await main(['pending', 'app'], unreadable)).toBe(1);
+		expect(run.errors.at(-1)).toContain('could not fetch the blob');
+	});
 });
 
 describe('formatPendingReport', () => {

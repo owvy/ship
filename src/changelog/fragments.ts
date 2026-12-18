@@ -26,14 +26,14 @@ export interface BuildResult {
 
 const bulletPattern = /^- \S/;
 
-/** A bullet saying what people must do: `- Action needed: …`, bold or not. */
-const actionPattern = /^- (?:\*\*)?action needed(?::\*\*|\*\*:|:)(?<action>.*)$/i;
+/** How a bullet saying what people must do starts: `- Action needed:`, bold or not. */
+const actionPrefix = /^- (?:\*\*)?action needed(?::\*\*|\*\*:|:)/i;
 
 /** What the "Action needed:" bullets among `bullets` ask for, without the words themselves. */
 export const readActions = (bullets: readonly string[]): string[] =>
 	bullets
-		.map((bullet) => actionPattern.exec(bullet.trim())?.groups?.['action']?.trim())
-		.filter((action) => action !== undefined)
+		.filter((bullet) => actionPrefix.test(bullet))
+		.map((bullet) => bullet.replace(actionPrefix, '').trim())
 		.filter((action) => action !== '');
 
 /** The fragment of pull request `pullNumber`, relative to the repository. */
@@ -91,7 +91,8 @@ export function validateChangelogFragment(source: string, maxBullets: number | n
 	const nonBullet = body.find((line) => !bulletPattern.test(line));
 	// Bullets are copied into HISTORY.md verbatim, so they stay plain text.
 	const unsafe = body.find((line) => /\]\(|<\/?[a-z]/i.test(line));
-	const emptyAction = body.some((line) => actionPattern.exec(line)?.groups?.['action']?.trim() === '');
+	// Lines have no trailing spaces here, so an empty action is the prefix alone.
+	const emptyAction = body.some((line) => line.replace(actionPrefix, '') === '');
 	return [
 		...(emptyAction && maxBullets !== null ? ['Say what to do after "Action needed:".'] : []),
 		...(body.length === 0 ? ['Add at least one summary bullet.'] : []),
