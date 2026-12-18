@@ -71,6 +71,15 @@ describe('envKeys', () => {
 		expect(own.shared).toBeNull();
 	});
 
+	it('refuses two places that would read the same variables', () => {
+		expect(() => envKeys({ keys: { A: {} }, places: ['Live', 'next-stage', 'next_stage'] })).toThrow(
+			'envKeys: two places read NEXT_STAGE_*. Rename one, or name the variables with variable.',
+		);
+		expect(() =>
+			envKeys({ keys: { A: {} }, places: ['Live', 'live'], variable: (key, place) => `${place}_${key}` }),
+		).not.toThrow();
+	});
+
 	it('says when a key is both an own and a shared key', () => {
 		const twice = envKeys({ keys: { A: {} }, places: ['Live'], shared: { A: {} } });
 		expect(sourceOf(twice).problem()).toBe('lists A both in keys and in shared.keys. Keep each key in one of them');

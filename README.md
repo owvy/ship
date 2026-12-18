@@ -244,7 +244,7 @@ const keys = ci
 
 Each environment reads its keys from the variables of the place it picks: `DATABASE_URL_UNPOOLED` of `Live` is `LIVE_DATABASE_URL_UNPOOLED`, so preview and production in one run never read each other's database. `variable: (key, place) => name` names them another way. `shared` keys (one value everywhere, such as a Slack token) are read by their own name. An empty variable counts as missing, which is what GitHub passes for a secret that doesn't exist, so deploy stops before anything changes and lists it.
 
-With `syncKeysOnDeploy: 'never'`, a CI deploy checks its keys and writes nothing to Vercel. Keys go to Vercel from your machine, with `env sync` or a local deploy, where 1Password is the source. To keep 1Password as the only source in CI too, keep `onePasswordKeys` and give the job a read-only `OP_SERVICE_ACCOUNT_TOKEN` instead.
+With `syncKeysOnDeploy: 'never'`, a CI deploy checks its keys and writes nothing to Vercel. Leave it out and a CI deploy writes every key it read to Vercel on each run (environment variables have no edit dates to compare), replacing what 1Password put there. Keys go to Vercel from your machine, with `env sync` or a local deploy, where 1Password is the source. To keep 1Password as the only source in CI too, keep `onePasswordKeys` and give the job a read-only `OP_SERVICE_ACCOUNT_TOKEN` instead.
 
 A deploy job:
 

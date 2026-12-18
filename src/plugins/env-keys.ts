@@ -43,6 +43,13 @@ export function envKeys<const Place extends string, Key extends string, SharedKe
 	options: EnvKeysOptions<Place, Key, SharedKey>,
 ): Keys<Key | SharedKey, Place> {
 	const { places, shared, variable = prefixed } = options;
+	// `Live` and `live` would read the same variables: one environment would get the other's keys.
+	const names = places.map((place) => variable('*', place));
+	const clash = names.find((name, index) => names.indexOf(name) !== index);
+	if (clash !== undefined) {
+		throw new Error(`envKeys: two places read ${clash}. Rename one, or name the variables with variable.`);
+	}
+
 	// groupedKeys takes the own keys from a place and the shared keys from the shared place; it ignores the rest.
 	const listed = Object.keys({ ...options.keys, ...shared });
 	return groupedKeys({
