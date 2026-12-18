@@ -1,21 +1,12 @@
 import type { Context } from '../cli/context.js';
 
 import { parseArguments } from '../cli/arguments.js';
-import {
-	type Environment,
-	findEnvironment,
-	pickEnvironment,
-	repositoryUrl,
-	type ShipConfig,
-} from '../config/config.js';
+import { type Environment, findEnvironment, pickEnvironment, type ShipConfig } from '../config/config.js';
 import { type DeploySync, type PreparedEnvironment, syncForDeploy } from '../keys/env.js';
 import { CommandError } from '../lib/errors.js';
 import { inOrder } from '../lib/in-order.js';
 import { errorText } from '../lib/text.js';
-import { commentOnShipped, type DeploymentReport, githubReporter, startDeployment } from '../release/github.js';
-import { channelName, describeToken, lastDeployPost, slackClient } from '../release/notify.js';
-import { failureMessage } from '../release/post.js';
-import { postLine, postRelease, type SlackClient } from '../release/slack.js';
+import { prepareReporting, releaseOf, type Reporting } from '../release/report.js';
 import { automaticChecks, type Chain, chainCommands, checkoutProblems, envChecks } from './checks.js';
 import { formatPendingReport } from './pending.js';
 import { formatDeployPlan } from './plan.js';
@@ -33,49 +24,6 @@ import {
 	uniqueSteps,
 } from './steps.js';
 import { vercelIgnoreProblem } from './vercel-ignore.js';
-
-/** The Slack client, or null (after a warning) when the environment doesn't post or the token can't be read. */
-async function readySlack(context: Context, config: ShipConfig, site: Environment): Promise<SlackClient | null> {
-	if (!site.notify) {
-		return null;
-	}
-
-	try {
-		return await slackClient(context, config);
-	} catch (error) {
-		context.error(`!! No ${channelName(config)} post this time: ${errorText(error)}`);
-		return null;
-	}
-}
-
-/** Posts one line saying the deploy failed; a Slack error only warns. */
-async function postFailure(
-	context: Context,
-	slack: SlackClient | null,
-	options: {
-		readonly config: ShipConfig;
-		readonly failedAt: string;
-		readonly reason: string;
-		readonly site: Environment;
-	},
-): Promise<void> {
-	if (slack === null) {
-		return;
-	}
-
-	const text = failureMessage({
-		commit: await context.git('rev-parse', '--short', 'HEAD'),
-		failedAt: options.failedAt,
-		reason: options.reason,
-		repositoryUrl: repositoryUrl(options.config),
-		siteName: options.site.name,
-	});
-	try {
-		await postLine(slack, text);
-	} catch (error) {
-		context.error(`!! Could not tell ${channelName(options.config)} the deploy failed: ${errorText(error)}`);
-	}
-}
 
 /** Every `beforeDeploy` step of `chain`, each once, with the environment whose keys it reads. */
 const beforeDeploySteps = (chain: Chain): EnvironmentStep[] =>
@@ -186,53 +134,53 @@ async function confirmDeploy(
 interface ReadyEnvironment {
 	readonly deploy: readonly ReadyStep[];
 	readonly name: string;
+	/** Its reporters, prepared for this deploy. */
+	readonly reporting: Reporting;
 	readonly site: Environment;
 	/** The keys written to its `syncKeysTo` before `deploy`, or null without one. */
 	readonly sync: DeploySync | null;
 	readonly verify: readonly ReadyStep[];
 }
 
-/** A deployed environment, and how GitHub hears what its `afterDeploy` finds. */
+/** A deployed environment, and how its reporters hear what its `afterDeploy` finds. */
 interface LiveEnvironment extends ReadyEnvironment {
-	readonly report: DeploymentReport;
+	readonly outcome: Awaited<ReturnType<Reporting['started']>>;
 }
-
-type ReportFailure = (failedAt: Environment, reason: string) => Promise<void>;
 
 /**
  * Deploys each environment in order and records it; a failed command reports
- * and stops, a failed record only warns. Resolves to each environment's
- * GitHub report, for what `afterDeploy` finds.
+ * and stops, a failed record only warns. When an environment fails, the one
+ * asked for hears it too, if it is another.
  */
 async function shipSites(
 	context: Context,
-	options: {
-		readonly failed: ReportFailure;
-		readonly head: string;
-		readonly ready: readonly ReadyEnvironment[];
-		readonly site: Environment;
-		readonly start: (key: string, site: Environment) => Promise<DeploymentReport>;
-	},
+	options: { readonly head: string; readonly ready: readonly ReadyEnvironment[] },
 ): Promise<readonly LiveEnvironment[]> {
-	const { failed, head, ready, site, start } = options;
+	const { head, ready } = options;
+	const target = ready.at(-1);
 	return inOrder(ready, async (each) => {
-		const report = await start(each.name, each.site);
-		const untouched = each.site === site ? '' : ` ${site.name} wasn't changed.`;
+		const outcome = await each.reporting.started();
+		const untouched = target === undefined || target === each ? '' : ` ${target.site.name} wasn't changed.`;
+		const fail = async (reason: string): Promise<void> => {
+			const failure = { failedAt: each.site.name, live: false, reason };
+			await outcome.failed(failure);
+			if (target !== undefined && target !== each) {
+				await target.reporting.stopped(failure);
+			}
+		};
 		if (each.sync !== null) {
 			try {
 				await syncForDeploy(context, each.sync);
 			} catch (error) {
 				const reason = `writing its keys to ${each.sync.target.name} failed: ${errorText(error)}`;
-				await report('failure', `Not deployed: ${reason}`);
-				await failed(each.site, reason);
+				await fail(reason);
 				throw new CommandError(`${each.site.name} wasn't deployed: ${reason}${untouched}`, { cause: error });
 			}
 		}
 
 		const step = await runSteps(context, each.name, each.deploy);
 		if (step !== null) {
-			await report('failure', `${howItEnded(step)}.`);
-			await failed(each.site, `${howItEnded(step)}.`);
+			await fail(`${howItEnded(step)}.`);
 			throw new CommandError(`${howItEnded(step)}. ${each.site.name} may be half deployed; check it.${untouched}`);
 		}
 
@@ -245,18 +193,17 @@ async function shipSites(
 			);
 		}
 
-		await report('success', 'Live');
-		return { ...each, report };
+		await outcome.live();
+		return { ...each, outcome };
 	});
 }
 
 /** Runs each environment's `afterDeploy`; a failure can't undo the deploy, so it says so loudly with `rollbackHint`. */
-async function verifySites(context: Context, live: readonly LiveEnvironment[], failed: ReportFailure): Promise<void> {
+async function verifySites(context: Context, live: readonly LiveEnvironment[]): Promise<void> {
 	for (const each of live) {
 		const step = await runSteps(context, `${each.name} after deploy`, each.verify);
 		if (step !== null) {
-			await each.report('failure', `Live, but ${howItEnded(step)}.`);
-			await failed(each.site, `it is live, but \`${step.run}\` failed.`);
+			await each.outcome.failed({ failedAt: each.site.name, live: true, reason: `${howItEnded(step)}.` });
 			const undo = each.site.rollbackHint === null ? '' : ` To undo it: ${each.site.rollbackHint}`;
 			throw new CommandError(`!! ${each.site.name} is LIVE, but ${howItEnded(step)}.${undo}`);
 		}
@@ -281,7 +228,6 @@ async function dryRun(
 		...(await checkoutProblems(context, config, chain)),
 		...(vercelIgnore === null ? [] : [vercelIgnore]),
 	];
-	const slack = site.notify ? config.notify.slack : null;
 	context.print(
 		formatPendingReport(await readSinceLastDeploy(context.git, config, { head: 'HEAD', site: key }), site.name),
 	);
@@ -293,10 +239,8 @@ async function dryRun(
 			chain,
 			checks: envChecks(chain),
 			key,
-			postsTo: slack === null ? null : channelName(config),
 			problems,
 			signIns: signInChecks(commands),
-			slackToken: slack === null ? null : describeToken(slack.token),
 		})}`,
 	);
 }
@@ -305,10 +249,11 @@ async function dryRun(
  * `deploy <env> [--yes | --confirm <env>] [--dry-run] [--skip-before-deploy]`: on a clean, pushed default
  * branch, makes the automatic checks and reads every secret, asks, runs `beforeDeploy`, then
  * deploys the environment's `dependsOn` and the environment itself (each
- * recorded as a deploy tag), runs `afterDeploy` and posts what shipped.
- * Everything that needs a person (sign-ins, secrets, the question) comes
- * before the long checks, and nothing changes before they pass. A failure
- * posts one line saying so. Slack never fails a deploy: its errors only warn.
+ * recorded as a deploy tag), runs `afterDeploy` and tells each environment's
+ * reporters what shipped. Everything that needs a person (sign-ins, secrets,
+ * the question) comes before the long checks, and nothing changes before
+ * they pass. Reporters hear how it goes, failures too; they never fail a
+ * deploy: their errors only warn.
  */
 export async function deploy(context: Context, commandArguments: readonly string[]): Promise<void> {
 	const { flags, positional, values } = parseArguments(commandArguments, {
@@ -345,23 +290,19 @@ export async function deploy(context: Context, commandArguments: readonly string
 					})),
 				)
 			).flat();
+	// Reporters read their tokens here, before the question, like every other secret.
 	const ready = await inOrder(chain, async ([name, each]): Promise<ReadyEnvironment> => {
 		const read = stepReaders(context, prepared.get(name));
 		return {
 			deploy: await readySteps(each.deploy, read),
 			name,
+			reporting: await prepareReporting(context, config, { commit: head, key: name, site: each }),
 			site: each,
 			sync: prepared.get(name)?.sync ?? null,
 			verify: await readySteps(each.afterDeploy, read),
 		};
 	});
 
-	const slack = await readySlack(context, config, site);
-	const github = await githubReporter(
-		context,
-		config,
-		chain.map(([, each]) => each),
-	);
 	const hash = await context.git('log', '-1', '--format=%h');
 	const names = chain.map(([, each]) => each.name).join(', then ');
 	await confirmDeploy(context, {
@@ -379,26 +320,12 @@ export async function deploy(context: Context, commandArguments: readonly string
 	await runBefore(context, 'Before deploy', checks);
 	await requireSameCheckout(context, head);
 
-	const failed = async (failedAt: Environment, reason: string): Promise<void> =>
-		postFailure(context, slack, { config, failedAt: failedAt.name, reason, site });
-	const live = await shipSites(context, {
-		failed,
-		head,
-		ready,
-		site,
-		start: async (name, each) => startDeployment(context, config, github, { commit: head, key: name, site: each }),
-	});
-	await verifySites(context, live, failed);
-	await inOrder(chain, async ([name, each]) =>
-		commentOnShipped(context, config, github, { commit: head, key: name, site: each }),
-	);
-	if (slack !== null) {
-		try {
-			const post = await lastDeployPost(context, config, key, site);
-			await context.waitFor(`Posting to ${channelName(config)}`, async () => postRelease(slack, post));
-			context.print(`Posted the release to ${channelName(config)}.`);
-		} catch (error) {
-			context.error(`!! ${site.name} is live, but the ${channelName(config)} post failed: ${errorText(error)}`);
+	const live = await shipSites(context, { head, ready });
+	await verifySites(context, live);
+	for (const each of ready) {
+		const release = await releaseOf(context, config, { commit: head, key: each.name, site: each.site });
+		if (release !== null) {
+			await each.reporting.shipped(release);
 		}
 	}
 

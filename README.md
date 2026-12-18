@@ -4,7 +4,7 @@ Ship an app the same careful way every time, from one config file.
 
 - **Deploys you can walk away from.** `owvy-ship deploy production` checks everything that needs you first (sign-ins, keys, your yes), then runs the tests, deploys, tags the commit and checks the live site.
 - **Keys kept in one place.** List your app's keys once. Each environment reads them from 1Password and copies them to Vercel before it deploys. Values are never printed.
-- **Release notes that write themselves.** Each pull request carries a short changelog note and, when people can see the change, a screenshot. After a deploy, Slack gets one post with what shipped.
+- **Release notes that write themselves.** Each pull request carries a short changelog note and, when people can see the change, a screenshot. After a deploy, Slack gets one post with what shipped, and GitHub shows the deploy, through `reportTo` plugins.
 
 It is the release process of [Karamelo](https://karamelo.app), made configurable for any app.
 
@@ -14,6 +14,7 @@ It is the release process of [Karamelo](https://karamelo.app), made configurable
 - [Deploy](#deploy)
 - [Keys](#keys)
 - [Release notes on pull requests](#release-notes-on-pull-requests)
+- [Report deploys](#report-deploys)
 - [Post releases to Slack](#post-releases-to-slack)
 - [Show deploys on GitHub](#show-deploys-on-github)
 - [Agent skills](#agent-skills)
@@ -71,10 +72,10 @@ A misspelled option is an error that names the closest one, so a typo such as `b
 ```sh
 npx owvy-ship deploy <env>             # check, deploy, record, verify and post
 npx owvy-ship deploy <env> --dry-run   # show what it would do, and do none of it
-npx owvy-ship pending <env> --preview  # what merged since the last deploy, and the Slack post it would send
+npx owvy-ship pending <env> --preview  # what merged since the last deploy, and the release post it would send
 ```
 
-Or run `npx owvy-ship` with no command (an app's `npm run ship`): in a terminal it shows a menu. Pick what to run with the arrow keys (deploy, a dry run, what's pending, keys, the Slack post), then the environment. It prints the command it runs, such as `$ owvy-ship deploy preview`, so you can type it next time. Without a terminal, such as in CI, it prints the help instead.
+Or run `npx owvy-ship` with no command (an app's `npm run ship`): in a terminal it shows a menu. Pick what to run with the arrow keys (deploy, a dry run, what's pending, keys, the release post), then the environment. It prints the command it runs, such as `$ owvy-ship deploy preview`, so you can type it next time. Without a terminal, such as in CI, it prints the help instead.
 
 A deploy goes like this:
 
@@ -84,9 +85,9 @@ A deploy goes like this:
 4. **It runs `beforeDeploy`,** such as your test suite, for this environment and the ones it depends on.
 5. **It deploys.** First each `dependsOn` environment, then this one. For each: copy its keys to the host, run the `deploy` commands in order, and tag the commit `deploy/<env>/<time>`.
 6. **It checks the live site** with `afterDeploy`. A failure there can't undo the deploy, so it says so loudly and shows your `rollbackHint`.
-7. **It posts to Slack** when the environment has `notify: true`, and shows the deploy on GitHub when `github` is set.
+7. **It reports** to each reporter in the environment's `reportTo`, such as Slack and GitHub ([Report deploys](#report-deploys)): started, live or failed, and what shipped.
 
-Steps 1 to 3 take seconds, so after you answer you can walk away while the tests run. Nothing changes before step 5. Slack and GitHub problems only warn; they never fail a deploy.
+Steps 1 to 3 take seconds, so after you answer you can walk away while the tests run. Nothing changes before step 5. Reporters only warn; they never fail a deploy.
 
 Ctrl-C stops the running command, and ship tells you where the deploy stopped. A deploy that had started also says it may be half done.
 
@@ -244,9 +245,36 @@ jobs:
 
 The same check runs locally with `npx owvy-ship changelog check <number>`.
 
+## Report deploys
+
+An environment lists where its deploys are told in `reportTo`. Each is a plugin; ship itself only says how the deploy goes:
+
+```ts
+import { githubDeployments, pullRequestComments, slack } from '@owvy/ship/plugins';
+
+const release = slack({ channel: '#release', token: 'op://Acme/Slack release bot/SLACK_BOT_TOKEN' });
+
+export default defineConfig({
+  environments: {
+    preview: { reportTo: [githubDeployments()] /* ... */ },
+    production: { reportTo: [release, githubDeployments(), pullRequestComments()] /* ... */ },
+  },
+});
+```
+
+| Reporter                         | What it does                                                                                                          |
+| -------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `slack({ channel, token })`      | The release post: what shipped, with screenshots, and one line when a deploy fails ([more](#post-releases-to-slack)). |
+| `githubDeployments({ token })`   | A deployment on GitHub: in progress, then live or failed, with a link to the site ([more](#show-deploys-on-github)).  |
+| `pullRequestComments({ limit })` | "Live on acme.app" on each pull request a deploy brought live ([more](#show-deploys-on-github)).                      |
+
+Before the question, each reads its token; one that can't is a warning and hears nothing of that deploy. Then it hears the deploy start, go live or fail (also when an environment it depends on fails first, or when `afterDeploy` fails after it is live), and, once `afterDeploy` passes, what shipped. `npx owvy-ship record` tells them too, for a deploy made some other way. A reporter never fails a deploy: what it throws is a warning.
+
+A reporter is a plain object (`Reporter`, from `@owvy/ship`): a `name`, a `prepare(context)` that resolves to the events it wants (`started`, `stopped`, `shipped`), and, for one that posts releases, a `preview(release)` that `pending --preview` and `notify` show. Writing one for Discord, Teams or your own webhook needs nothing else.
+
 ## Post releases to Slack
 
-After each deploy of an environment with `notify: true`, ship posts one message listing what shipped. Each pull request with screenshots or a `release.md` gets its own reply in the thread, with its pictures. The rest are counted as smaller fixes.
+After each deploy of an environment that reports to `slack()`, ship posts one message listing what shipped. Each pull request with screenshots or a `release.md` gets its own reply in the thread, with its pictures. The rest are counted as smaller fixes.
 
 To set it up once:
 
@@ -281,63 +309,52 @@ To set it up once:
 2. **Install it.** Open **OAuth & Permissions**, choose **Install to Workspace** and allow it. Copy the **Bot User OAuth Token**, which starts with `xoxb-`.
 3. **Keep the token in 1Password,** for example in an item "Slack release bot" with a field `SLACK_BOT_TOKEN`. Don't put it in your code or `.env` files.
 4. **Invite the bot to the channel.** In Slack, open the channel (say `#release`) and type `/invite @Release bot`.
-5. **Point ship at it** in `ship.config.ts`, and turn it on for the environments that should post:
+5. **Point ship at it** in `ship.config.ts`, for the environments that should post:
 
    ```ts
+   import { slack } from '@owvy/ship/plugins';
+
    export default defineConfig({
-     notify: {
-       slack: { channel: '#release', token: 'op://Acme/Slack release bot/SLACK_BOT_TOKEN' },
-     },
      environments: {
-       production: { notify: true /* ... */ },
+       production: {
+         reportTo: [slack({ channel: '#release', token: 'op://Acme/Slack release bot/SLACK_BOT_TOKEN' })],
+         /* ... */
+       },
      },
    });
    ```
 
 6. **Check it** before the next deploy: `npx owvy-ship pending production --preview` shows the exact post. After a deploy, `npx owvy-ship notify production` shows the post for that deploy and asks before sending it again, which is handy when a post failed.
 
-The token can also come from an environment variable (`env:SLACK_BOT_TOKEN`, the default) or a command (`cmd:pass show slack/release`).
+The channel defaults to `#release`. The token can also come from an environment variable (`env:SLACK_BOT_TOKEN`, the default) or a command (`cmd:pass show slack/release`).
 
 Or name it as a shared key, so it is typed like your other keys and can sit in another vault, such as a bot that several apps share:
 
 ```ts
-const slack = onePasswordKeys({
+const bot = onePasswordKeys({
   vault: 'Acme',
   items: [],
   keys: {},
   shared: { item: 'Slack release bot', keys: { SLACK_BOT_TOKEN: { copy: false } } },
 });
 
-export default defineConfig({
-  notify: { slack: { channel: '#release', token: slack.SLACK_BOT_TOKEN } },
-  // ...
-});
+const release = slack({ channel: '#release', token: bot.SLACK_BOT_TOKEN });
 ```
 
 It must be a `shared` key: one token posts for every environment.
 
 ## Show deploys on GitHub
 
-The Slack post is the release note, for people. `github` is the deploy's status, for developers, on GitHub itself:
+`githubDeployments()` shows each deploy on the repository's page and in the pull request's timeline, with a link to the site and, in GitHub Actions, to the run. If `afterDeploy` fails, it turns to failed ("Live, but ...").
 
-```ts
-github: {
-  deployments: true, // the default: a deployment on GitHub, in progress, then live or failed
-  comments: { limit: 50 }, // or true: "Live on acme.app" on each pull request that shipped
-  environments: ['production'], // which ones; default every environment
-},
-```
+`pullRequestComments({ limit: 50 })` writes one comment on each pull request merged since the last deploy. It comments on none when more than `limit` shipped (50 by default), or on the first recorded deploy. Comments notify people, so add it only where that helps, such as production.
 
-A deployment shows on the repository's page and in the pull request's timeline, with a link to the site and, in GitHub Actions, to the run. If `afterDeploy` fails, it turns to failed ("Live, but ..."). Comments are off by default, because they notify people. A deploy brings one comment to each pull request merged since the last deploy, and none at all when more than `limit` shipped, or on the first recorded deploy. `npx owvy-ship record` does both too, for a pipeline that deploys some other way.
-
-Ship signs in with `GITHUB_TOKEN`, or your `gh` sign-in, unless `github.token` says where the token is (a secret reference or a shared key, as for Slack). In GitHub Actions, pass the token and allow what it writes:
+Both sign in with `GITHUB_TOKEN`, or your `gh` sign-in, unless `token` says where the token is (a secret reference or a shared key, as for Slack). In GitHub Actions, pass the token and allow what it writes:
 
 ```yaml
 permissions: { contents: write, deployments: write, pull-requests: write }
 env: { GITHUB_TOKEN: '${{ github.token }}' }
 ```
-
-Like Slack, GitHub never fails a deploy: what it refuses is a warning.
 
 ## Agent skills
 
@@ -393,7 +410,7 @@ Not part of ship, and all optional. These are what we use with it; pick what fit
 | `keys`             | The keys it reads, such as `keys.Live` (see [Keys](#keys)).                                                                                               | none                    |
 | `syncKeysTo`       | Where its keys are copied before each deploy, such as `vercel({ environment: 'production' })`.                                                            | none                    |
 | `syncKeysOnDeploy` | Which keys a deploy copies to `syncKeysTo`: `'changed'` (since it got them), `'all'` (the source always wins) or `'never'` (only `env sync` copies them). | `'changed'`             |
-| `notify`           | Post each deploy to Slack.                                                                                                                                | `false`                 |
+| `reportTo`         | Where its deploys are reported, such as `[slack(), githubDeployments()]` ([Report deploys](#report-deploys)).                                             | none                    |
 
 A step is a command, `{ run, env }` to give a command its own environment variables, or code: `{ name, run: async (step) => {}, env }` ([Deploy](#deploy)). An `env` value can be a secret reference, read before anything changes and never printed: `op://vault/item/field` (1Password), `env:NAME` (an environment variable) or `cmd:<command>` (what a command prints). It can also be one of the environment's keys, such as `keys.DATABASE_URL_UNPOOLED`, in `beforeDeploy` too: each environment's `beforeDeploy` reads its own keys, so a check such as `{ run: 'npm run db:check', env: { DATABASE_URL: keys.DATABASE_URL_UNPOOLED } }` can stop a deploy before anything changes. No other command gets the keys' values.
 
@@ -401,13 +418,11 @@ In GitHub Actions, every secret and key ship reads is masked, so a command that 
 
 ### Other options
 
-| Option                                                                         | What it does                                                                                                                                                                                         | Default                                                       |
-| ------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
-| `notify.slack.channel`, `notify.slack.token`                                   | Where releases are posted, and the bot token: a secret reference or a shared key (`slack.SLACK_BOT_TOKEN`).                                                                                          | `#release`, `env:SLACK_BOT_TOKEN`                             |
-| `github.deployments`, `github.comments`, `github.environments`, `github.token` | Deploy status on GitHub ([more](#show-deploys-on-github)): a deployment per deploy, a comment on each pull request that shipped (`true` or `{ limit }`), which environments, and where the token is. | `true`, off (`limit` 50), every one, `GITHUB_TOKEN` then `gh` |
-| `warnWhenChanged`                                                              | Paths (git pathspecs) worth a second look before a deploy, such as `['prisma/migrations/**', 'vercel.json']`. A warning only; it never blocks.                                                       | none                                                          |
-| `defaultBranch`                                                                | The branch deploys come from.                                                                                                                                                                        | `main`                                                        |
-| `changelog.directory`                                                          | The changelog folder.                                                                                                                                                                                | `changelog`                                                   |
+| Option                | What it does                                                                                                                                   | Default     |
+| --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- | ----------- |
+| `warnWhenChanged`     | Paths (git pathspecs) worth a second look before a deploy, such as `['prisma/migrations/**', 'vercel.json']`. A warning only; it never blocks. | none        |
+| `defaultBranch`       | The branch deploys come from.                                                                                                                  | `main`      |
+| `changelog.directory` | The changelog folder.                                                                                                                          | `changelog` |
 
 The GitHub repository is read from the `origin` remote, or `GITHUB_REPOSITORY` in Actions. A pull request is found from its squash-merge subject, `Title (#123)`.
 
@@ -472,7 +487,7 @@ owvy-ship deploy <env> --dry-run                  show what deploy would do
 owvy-ship deploy <env> --skip-before-deploy       an emergency fix, without beforeDeploy
 owvy-ship pending [env] [--preview]               what merged since the last deploy
 owvy-ship record <env> [commit]                   tag a deploy made some other way
-owvy-ship notify <env> [--yes]                    post what the last deploy shipped to Slack
+owvy-ship notify <env> [--yes]                    post what the last deploy shipped again (slack())
 owvy-ship env check|sync|pull <env>               check keys, copy them to the host, or write .env.local
 owvy-ship changelog check <pr>                    check a pull request's note and media (CI)
 owvy-ship changelog build                         move merged notes into HISTORY.md (CI)

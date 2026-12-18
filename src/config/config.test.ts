@@ -12,8 +12,6 @@ describe('parseConfig', () => {
 			changelog: { directory: 'changelog' },
 			defaultBranch: 'main',
 			environments: {},
-			github: null,
-			notify: { slack: null },
 			repository: 'acme/app',
 			warnWhenChanged: [],
 		});
@@ -46,10 +44,9 @@ describe('parseConfig', () => {
 			dependsOn: [],
 			deploy: [{ action: null, commands: ['vercel deploy'], env: {}, run: 'vercel deploy' }],
 			disabled: null,
-			github: { comments: false, deployments: false },
 			keys: null,
 			name: 'demo',
-			notify: false,
+			reportTo: [],
 			rollbackHint: null,
 			syncKeysOnDeploy: 'changed',
 			syncKeysTo: null,
@@ -108,118 +105,23 @@ describe('parseConfig', () => {
 		const config = parseConfig(
 			{
 				changelog: { directory: 'docs/changelog' },
-				notify: { slack: { channel: '#ship', token: 'op://Acme/Slack/TOKEN' } },
 				warnWhenChanged: ['prisma/migrations/*/migration.sql', 'vercel.json'],
 			},
 			'acme/other',
 		);
 		expect(config.changelog.directory).toBe('docs/changelog');
-		expect(config.notify.slack).toStrictEqual({ channel: '#ship', token: 'op://Acme/Slack/TOKEN' });
 		expect(config.warnWhenChanged).toStrictEqual(['prisma/migrations/*/migration.sql', 'vercel.json']);
-		expect(parseConfig({ notify: { slack: {} } }, 'a/b').notify.slack).toStrictEqual({
-			channel: '#release',
-			token: 'env:SLACK_BOT_TOKEN',
-		});
-	});
-
-	it('takes a shared key as the Slack token, from any vault', () => {
-		const slack = onePasswordKeys({
-			vault: 'Other',
-			items: [],
-			keys: {},
-			shared: { item: 'Slack release bot', keys: { SLACK_BOT_TOKEN: { copy: false } } },
-		});
-		const config = parseConfig({ notify: { slack: { token: slack.SLACK_BOT_TOKEN } } }, 'a/b');
-		expect(config.notify.slack?.token).toBe(slack.SLACK_BOT_TOKEN);
-	});
-
-	it('takes a shared key as the GitHub token, and refuses one that is not shared', () => {
-		const github = onePasswordKeys({
-			vault: 'Other',
-			items: ['Live'],
-			keys: { TOKEN: {} },
-			shared: { item: 'GitHub bot', keys: { GITHUB_TOKEN: { copy: false } } },
-		});
-		const config = parseConfig({ github: { token: github.GITHUB_TOKEN } }, 'a/b');
-		expect(config.github?.token).toBe(github.GITHUB_TOKEN);
-		expect(() => parseConfig({ github: { token: github.TOKEN } }, 'a/b')).toThrow(
-			'"github.token" reads keys.TOKEN, which is not a shared key.',
-		);
-	});
-
-	it('refuses a Slack token key that is not shared, or whose keys are wrong', () => {
-		const keys = onePasswordKeys({ vault: 'Acme', items: ['Live'], keys: { TOKEN: {} } });
-		expect(() => parseConfig({ notify: { slack: { token: keys.TOKEN } } }, 'a/b')).toThrow(
-			'"notify.slack.token" reads keys.TOKEN, which is not a shared key. One token posts for every environment: list it in shared.keys.',
-		);
-
-		const twice = onePasswordKeys({
-			vault: 'Acme',
-			items: [],
-			keys: { TOKEN: {} },
-			shared: { item: 'Slack', keys: { TOKEN: {} } },
-		});
-		expect(() => parseConfig({ notify: { slack: { token: twice.TOKEN } } }, 'a/b')).toThrow(
-			'"notify.slack.token" 1Password lists TOKEN both in keys and in shared.keys. Keep each key in one of them.',
-		);
-	});
-
-	it('reports to GitHub every environment, or the ones github names', () => {
-		const github = (source: object) => {
-			const config = parseConfig({ environments: { preview: {}, production: {} }, ...source }, 'a/b');
-			return [config.github, config.environments['preview']?.github, config.environments['production']?.github];
-		};
-		expect(github({ github: { comments: { limit: 5 } } })).toStrictEqual([
-			{ comments: { limit: 5 }, deployments: true, environments: null, token: null },
-			{ comments: true, deployments: true },
-			{ comments: true, deployments: true },
-		]);
-		expect(github({ github: { environments: ['production'] } })).toStrictEqual([
-			{ comments: null, deployments: true, environments: ['production'], token: null },
-			{ comments: false, deployments: false },
-			{ comments: false, deployments: true },
-		]);
-		expect(github({ github: { comments: true, deployments: false } })[2]).toStrictEqual({
-			comments: true,
-			deployments: false,
-		});
-		expect(parseConfig({ github: { comments: true } }, 'a/b').github?.comments).toStrictEqual({ limit: 50 });
 	});
 
 	it('refuses what it cannot use', () => {
 		expect(() => parseConfig([])).toThrow('ship.config.ts: the config must be an object.');
-		expect(() => parseConfig({ notify: { slack: { token: 'xoxb-secret' } } }, 'a/b')).toThrow(
-			'"notify.slack.token" must start with op://, env:, cmd:.',
+		expect(() => parseConfig({ environments: { app: { reportTo: [{ name: 'Slack' }] } } }, 'a/b')).toThrow(
+			`"environments.app.reportTo[0]" must be a reporter, such as slack({ channel: '#release' }).`,
 		);
-		expect(() => parseConfig({ notify: { slack: { token: { key: 'SLACK_BOT_TOKEN' } } } }, 'a/b')).toThrow(
-			'"notify.slack.token" must start with op://, env:, cmd:, or be a shared key, such as slack.SLACK_BOT_TOKEN.',
+		expect(() => parseConfig({ environments: { app: { reportTo: 'slack' } } }, 'a/b')).toThrow(
+			`"environments.app.reportTo" must be a list of reporters, such as [slack({ channel: '#release' })].`,
 		);
-		expect(() => parseConfig({ environments: { app: { notify: true } } }, 'a/b')).toThrow(
-			'"environments.app.notify" needs "notify.slack".',
-		);
-		expect(() => parseConfig({ github: { deployments: false } }, 'a/b')).toThrow(
-			'"github" turns nothing on: set deployments or comments.',
-		);
-		expect(() => parseConfig({ environments: { app: {} }, github: { environments: ['prod'] } }, 'a/b')).toThrow(
-			'"github.environments" names "prod", which is not an environment.',
-		);
-		expect(() => parseConfig({ github: { environments: 'production' } }, 'a/b')).toThrow(
-			`"github.environments" must be a list of environment keys, such as ['production'].`,
-		);
-		expect(() => parseConfig({ github: { comments: 'yes' } }, 'a/b')).toThrow(
-			'"github.comments" must be true, false or { limit }.',
-		);
-		for (const limit of [0, 1.5]) {
-			expect(() => parseConfig({ github: { comments: { limit } } }, 'a/b')).toThrow(
-				'"github.comments.limit" must be a whole number of at least 1.',
-			);
-		}
-		expect(() => parseConfig({ github: { token: 'ghp_secret' } }, 'a/b')).toThrow(
-			'"github.token" must start with op://, env:, cmd:.',
-		);
-		expect(() => parseConfig({ github: { token: { key: 'GITHUB_TOKEN' } } }, 'a/b')).toThrow(
-			'"github.token" must start with op://, env:, cmd:, or be a shared key, such as github.GITHUB_TOKEN.',
-		);
+		expect(() => parseConfig({ notify: { slack: {} } }, 'a/b')).toThrow('"notify" is not an option.');
 		expect(() => parseConfig({ warnWhenChanged: { migrations: 'prisma/migrations/**' } }, 'a/b')).toThrow(
 			`"warnWhenChanged" must be a list of paths, such as ['prisma/migrations/**'].`,
 		);
@@ -400,18 +302,13 @@ describe('parseConfig', () => {
 			'"environments.app.beforDeploy" is not an option. Did you mean "beforeDeploy"?',
 		);
 		expect(() => parseConfig({ slack: {} }, 'a/b')).toThrow('"slack" is not an option.');
-		expect(() => parseConfig({ notify: { slack: { chanel: '#x' } } }, 'a/b')).toThrow(
-			'"notify.slack.chanel" is not an option. Did you mean "channel"?',
-		);
 		expect(() => parseConfig({ environments: { app: { deploy: { cmd: 'x', run: 'x' } } } }, 'a/b')).toThrow(
 			'"environments.app.deploy[0].cmd" is not an option.',
 		);
 		expect(() => parseConfig({ environments: { app: 'npm run deploy' } }, 'a/b')).toThrow(
 			'"environments.app" must be an object',
 		);
-		for (const section of ['changelog', 'notify']) {
-			expect(() => parseConfig({ [section]: { typo: 1 } }, 'a/b')).toThrow(`"${section}.typo" is not an option.`);
-		}
+		expect(() => parseConfig({ changelog: { typo: 1 } }, 'a/b')).toThrow('"changelog.typo" is not an option.');
 		// Options earlier versions had are plain unknown options now.
 		expect(() => parseConfig({ screenshots: {} }, 'a/b')).toThrow('"screenshots" is not an option.');
 	});

@@ -29,10 +29,8 @@ describe('formatDeployPlan', () => {
 				chain,
 				checks: envChecks(chain),
 				key: 'local',
-				postsTo: null,
 				problems: [],
 				signIns: [],
-				slackToken: null,
 			}),
 		).toBe(
 			[
@@ -55,7 +53,7 @@ describe('formatDeployPlan', () => {
 				'After deploy of app:',
 				'  1. npm run smoke',
 				'',
-				'No release post.',
+				'Reported nowhere.',
 			].join('\n'),
 		);
 		expect(envChecks(chain).length).toBeGreaterThan(0);

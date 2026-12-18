@@ -4,6 +4,7 @@ import type { SignInCheck } from './sign-ins.js';
 
 import { isKeyReference } from '../keys/keys.js';
 import { isSecretReference } from '../lib/secrets.js';
+import { unique } from '../lib/text.js';
 import { type EnvironmentStep, shownStep } from './steps.js';
 
 /** What `deploy --dry-run` knows without running, reading or changing anything. */
@@ -18,13 +19,9 @@ export interface DeployPlan {
 	readonly checks: readonly string[];
 	/** The environment asked for. */
 	readonly key: string;
-	/** The Slack channel the release goes to, or null when it isn't posted. */
-	readonly postsTo: string | null;
 	/** Why the real deploy would stop at once, such as an unclean checkout. */
 	readonly problems: readonly string[];
 	readonly signIns: readonly SignInCheck[];
-	/** Where the Slack token is read from, when the release is posted. */
-	readonly slackToken: string | null;
 }
 
 const numbered = (lines: readonly string[]): string[] => lines.map((line, index) => `  ${String(index + 1)}. ${line}`);
@@ -80,13 +77,13 @@ function deploySection(name: string, each: Environment): string[] {
 		`Deploy ${each.name}:`,
 		...numbered([...sync, ...commandsOf(each.deploy)]),
 		`  then tag the commit deploy/${name}/<time>`,
-		...(each.github.deployments ? ['  and show it as a deployment on GitHub'] : []),
 	];
 }
 
 /** The steps of `deploy` in order, as `deploy --dry-run` prints them. */
 export function formatDeployPlan(plan: DeployPlan): string {
-	const { beforeDeploySkipped, chain, checks, key, postsTo, problems, signIns, slackToken } = plan;
+	const { beforeDeploySkipped, chain, checks, key, problems, signIns } = plan;
+	const reporters = chain.flatMap(([, each]) => each.reportTo);
 	const beforeDeploy = beforeDeploySkipped ? [] : plan.beforeDeploy;
 	const everyStep = [
 		...beforeDeploy,
@@ -103,7 +100,9 @@ export function formatDeployPlan(plan: DeployPlan): string {
 		...signIns.map((check) => `  check the ${check.tool} sign-in: ${check.command}`),
 		...checks.map((check) => `  ${check}`),
 		...secretsOf(everyStep),
-		...(slackToken === null ? [] : [`  read the Slack token from ${slackToken}`]),
+		...unique(reporters.map(({ reads }) => reads).filter((reads) => reads !== undefined)).map(
+			(reads) => `  read ${reads}`,
+		),
 		typing ? `  ask you to type ${key} (or pass --confirm ${key})` : '  ask you to confirm (or pass --yes)',
 		...section(
 			beforeDeploySkipped ? 'Before deploy: skipped (--skip-before-deploy):' : 'Before deploy:',
@@ -111,10 +110,11 @@ export function formatDeployPlan(plan: DeployPlan): string {
 		),
 		...chain.flatMap(([name, each]) => ['', ...deploySection(name, each)]),
 		...chain.flatMap(([, each]) => afterSection(each)),
-		...chain.flatMap(([, each]) =>
-			each.github.comments ? ['', `Then comment on each pull request that went live on ${each.name}.`] : [],
-		),
 		'',
-		postsTo === null ? 'No release post.' : `Then post the release to ${postsTo}.`,
+		...(reporters.length === 0
+			? ['Reported nowhere.']
+			: chain
+					.filter(([, each]) => each.reportTo.length > 0)
+					.map(([, each]) => `Reported to ${each.reportTo.map(({ name }) => name).join(', ')} for ${each.name}.`)),
 	].join('\n');
 }

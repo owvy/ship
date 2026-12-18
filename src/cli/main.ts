@@ -16,18 +16,18 @@ import { init } from './init.js';
 import { pickCommand } from './menu.js';
 
 /** The CLI's help text. */
-const usage = `owvy-ship: release notes, deploys, keys and Slack release posts
+const usage = `owvy-ship: release notes, deploys, keys and release posts
 
 Usage:
   owvy-ship init                                   add ship.config.ts and changelog/
   owvy-ship changelog check <pr> [base] [head]     check a pull request's fragment and media
   owvy-ship changelog build [--dry-run] [<pr>...]  write merged fragments into changelog/HISTORY.md
   owvy-ship pending [env] [--preview]              what merged since the environment's last deploy
-  owvy-ship deploy <env> [--yes | --confirm <env>] check, deploy, record, verify and post an environment
+  owvy-ship deploy <env> [--yes | --confirm <env>] check, deploy, record, verify and report an environment
   owvy-ship deploy <env> --dry-run                 print what deploy would do, and do none of it
   owvy-ship deploy <env> --skip-before-deploy      for an emergency fix: deploy without beforeDeploy
-  owvy-ship record <env> [commit]                  tag a deploy as deploy/<env>/<time> and push it
-  owvy-ship notify <env> [--yes]                   post what the last deploy shipped to Slack
+  owvy-ship record <env> [commit]                  tag a deploy as deploy/<env>/<time>, push it and report it
+  owvy-ship notify <env> [--yes]                   post what the last deploy shipped again (slack())
   owvy-ship env check|sync|pull <env> [--yes]     check, sync to the host, or write .env.local from the source
   owvy-ship --version                              the installed version
 

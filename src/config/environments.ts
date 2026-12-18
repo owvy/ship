@@ -14,6 +14,7 @@ import {
 	referenceSource,
 } from '../keys/keys.js';
 import { unique } from '../lib/text.js';
+import { isReporter, type Reporter } from '../release/reporter.js';
 import { configProblem, flag, namedRecord, optionalText, options, text, textList } from './schema.js';
 
 /**
@@ -117,10 +118,8 @@ export interface Environment {
 	readonly keys: EnvironmentKeys | null;
 	/** How messages name it: the host of `url`, such as `karamelo.app`, else its key. */
 	readonly name: string;
-	/** What GitHub shows of its deploys, from the config's `github`. */
-	readonly github: GitHubActions;
-	/** Whether its deploys are posted to Slack (`notify.slack`). */
-	readonly notify: boolean;
+	/** Where its deploys are reported, such as `[slack({ channel: '#release' })]`; empty for nowhere. */
+	readonly reportTo: readonly Reporter[];
 	/** How to undo a deploy, shown (never run) when `afterDeploy` fails, such as `vercel rollback`. */
 	readonly rollbackHint: string | null;
 	/** Which keys `deploy` writes to `syncKeysTo`; `env sync` always writes them all. */
@@ -129,14 +128,6 @@ export interface Environment {
 	readonly syncKeysTo: EnvTarget | null;
 	/** Where it runs, such as `https://karamelo.app`; linked in the Slack post. Null when not set. */
 	readonly url: string | null;
-}
-
-/** What GitHub shows of an environment's deploys. */
-export interface GitHubActions {
-	/** Whether each pull request a deploy brings live gets a comment. */
-	readonly comments: boolean;
-	/** Whether each deploy shows as a deployment: in progress, then live or failed. */
-	readonly deployments: boolean;
 }
 
 /** An environment as written in `ship.config.ts`; every key is optional. */
@@ -152,8 +143,12 @@ export interface EnvironmentOptions {
 	readonly disabled?: boolean | string;
 	/** The keys of the place it reads, such as `keys.Live` from `onePasswordKeys({ ... })`. */
 	readonly keys?: KeyPlace;
-	/** `true` to post its deploys to Slack (`notify.slack`). */
-	readonly notify?: boolean;
+	/**
+	 * Where its deploys are reported, such as
+	 * `[slack({ channel: '#release' }), githubDeployments(), pullRequestComments()]`
+	 * from `@owvy/ship/plugins`. A reporter never fails a deploy.
+	 */
+	readonly reportTo?: readonly Reporter[];
 	readonly rollbackHint?: string;
 	/**
 	 * Which keys `deploy` writes to `syncKeysTo`: `'changed'` (the default) the
@@ -291,6 +286,11 @@ const optionalUrl = z._default(z.nullable(httpUrl), null);
 
 const keyPlace = z.custom<KeyPlace>(isKeyPlace, { error: 'must be the keys of one place, such as keys.Live' });
 
+const reporter = z.custom<Reporter>(isReporter, {
+	error: "must be a reporter, such as slack({ channel: '#release' })",
+});
+const reporters = z.array(reporter, { error: "must be a list of reporters, such as [slack({ channel: '#release' })]" });
+
 /** A plugin object that `guard` recognizes, or null when left out. */
 function plugin<Plugin>(guard: (value: unknown) => value is Plugin, example: string): z.ZodMiniType<Plugin | null> {
 	const recognized = z.custom<Plugin>(guard, { error: `must be a plugin, such as ${example}` });
@@ -307,7 +307,7 @@ const environment = options(
 		deploy: steps,
 		disabled,
 		keys: z._default(z.nullable(keyPlace), null),
-		notify: flag(),
+		reportTo: z._default(reporters, []),
 		rollbackHint: optionalText(),
 		syncKeysOnDeploy: z._default(
 			z.enum(['changed', 'all', 'never'], { error: "must be 'changed', 'all' or 'never'" }),
@@ -320,7 +320,7 @@ const environment = options(
 );
 
 /** An environment as the schema checked it, before its keys' options are. */
-type CheckedEnvironment = Omit<Environment, 'github' | 'keys' | 'name'> & { readonly keys: KeyPlace | null };
+type CheckedEnvironment = Omit<Environment, 'keys' | 'name'> & { readonly keys: KeyPlace | null };
 
 /** The `environments` schema: keys are what the command line uses. */
 export const environmentsSchema: z.ZodMiniType<Record<string, CheckedEnvironment>> = namedRecord(
@@ -334,10 +334,7 @@ export const environmentsSchema: z.ZodMiniType<Record<string, CheckedEnvironment
  * environments that depend on nothing themselves. A keys source shared by
  * several environments is checked once.
  */
-export function readEnvironments(
-	checked: Readonly<Record<string, CheckedEnvironment>>,
-	github: (key: string) => GitHubActions,
-): Record<string, Environment> {
+export function readEnvironments(checked: Readonly<Record<string, CheckedEnvironment>>): Record<string, Environment> {
 	const entries = Object.entries(checked);
 	for (const [key, each] of entries) {
 		checkEnvironment(key, each, checked);
@@ -363,7 +360,6 @@ export function readEnvironments(
 								source: placeSource(each.keys),
 							},
 				name: each.url === null ? key : new URL(each.url).host,
-				github: github(key),
 			},
 		]),
 	);
@@ -394,7 +390,7 @@ function checkEnvironment(
 }
 
 /** The keys of `source`, checked; `path` is the first place it is used, for errors. */
-export function checkSource(source: KeySource, path: readonly PropertyKey[]): readonly CheckedKey[] {
+function checkSource(source: KeySource, path: readonly PropertyKey[]): readonly CheckedKey[] {
 	const problem = source.problem();
 	if (problem !== null) {
 		throw configProblem(path, `${source.name} ${problem}`);
