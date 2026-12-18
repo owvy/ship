@@ -47,6 +47,7 @@ describe('parseConfig', () => {
 			keys: null,
 			name: 'demo',
 			reportTo: [],
+			rollback: [],
 			rollbackHint: null,
 			syncKeysOnDeploy: 'changed',
 			syncKeysTo: null,

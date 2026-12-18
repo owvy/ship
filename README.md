@@ -73,6 +73,7 @@ A misspelled option is an error that names the closest one, so a typo such as `b
 npx owvy-ship deploy <env>             # check, deploy, record, verify and post
 npx owvy-ship deploy <env> --dry-run   # show what it would do, and do none of it
 npx owvy-ship pending <env> --preview  # what merged since the last deploy, and the release post it would send
+npx owvy-ship rollback <env>           # put the deploy before back (see Roll back)
 ```
 
 Or run `npx owvy-ship` with no command (an app's `npm run ship`): in a terminal it shows a menu. Pick what to run with the arrow keys (deploy, a dry run, what's pending, keys, the release post), then the environment. It prints the command it runs, such as `$ owvy-ship deploy preview`, so you can type it next time. Without a terminal, such as in CI, it prints the help instead.
@@ -128,11 +129,11 @@ production: {
     'vercel promote "$DEPLOYMENT_URL"',
   ],
   afterDeploy: 'npm run test:smoke -- https://acme.app',
-  rollbackHint: 'vercel rollback',
+  rollback: 'vercel promote "$DEPLOYMENT_URL"', // for `owvy-ship rollback` (see Roll back)
 },
 ```
 
-`saveAs` keeps the last line a command prints as an environment variable for the steps after it, `afterDeploy` included. What the command prints still shows, so don't use it for a secret. Ship never rolls back by itself: a check can fail for reasons that have nothing to do with the deploy, such as a timeout, so undoing a live site stays your call.
+`saveAs` keeps the last line a command prints as an environment variable for the steps after it, `afterDeploy` included. What the command prints still shows, so don't use it for a secret. Ship never rolls back by itself: a check can fail for reasons that have nothing to do with the deploy, such as a timeout, so undoing a live site stays your call ([Roll back](#roll-back)).
 
 **Deploying on another branch.** Some hosts tell deployments apart by their Git branch, such as a Vercel preview deployment of a `preview` branch. The `onBranch` step plugin runs a command with that branch checked out at the commit you are shipping:
 
@@ -157,6 +158,77 @@ deploy: [database.migrate, 'vercel deploy --prod'],
 ```
 
 Migrations run before the new code goes live, while the old code still serves, so a migration should only add. Drop a column in a later deploy, once no code reads it. Pass `migrations: 'db/migrations'` when they aren't in `prisma/migrations`.
+
+## Roll back
+
+When a deploy turns out bad, put the one before it back:
+
+```sh
+npx owvy-ship rollback <env>                  # the deploy before the live one
+npx owvy-ship rollback <env> <tag or commit>  # or the one you name
+npx owvy-ship rollback <env> --dry-run        # show what it would do, and do none of it
+```
+
+Say how in the environment's `rollback`, with the commands that make an old version live again:
+
+```ts
+production: {
+  deploy: { run: 'vercel deploy --prod', saveAs: 'DEPLOYMENT_URL' },
+  rollback: 'vercel promote "$DEPLOYMENT_URL"',
+},
+```
+
+These commands get what that old deploy kept with `saveAs`, which ship writes in its deploy tag, and its commit as `SHIP_COMMIT`. So the version that comes back is the one that was live before, without a new build. A deploy recorded before you set `rollback` has nothing kept: ship says so before it changes anything.
+
+Ship shows which pull requests go offline and asks, as a deploy does. Then it runs `rollback`, tags the old commit as live again, runs `afterDeploy` and tells the reporters. Run it again to go further back, or name a newer deploy to go forward. Only you start it: a deploy never rolls back by itself.
+
+Two things stay as they are:
+
+- **The database.** Migrations that ran stay. Ship warns when files from `warnWhenChanged` differ, so old code doesn't meet a new schema unnoticed. Environments in `dependsOn` aren't touched either.
+- **The default branch.** It still has the bad change, so revert or fix it there, or the next deploy brings it back.
+
+## Run it in GitHub Actions
+
+Ship runs the same in CI. Answer its question with `--yes`, or `--confirm <env>` for an environment with `confirmByTyping`. This workflow puts a deploy and a rollback behind a **Run workflow** button:
+
+```yaml
+# .github/workflows/production.yml
+name: Production
+run-name: ${{ inputs.action }} production ${{ inputs.to }}
+on:
+  workflow_dispatch:
+    inputs:
+      action: { type: choice, options: [deploy, rollback], description: What to do }
+      to:
+        {
+          type: string,
+          required: false,
+          description: 'Rollback only: a deploy tag or commit (empty: the deploy before)',
+        }
+concurrency: production # one at a time
+permissions: { contents: write } # to push the deploy tag
+jobs:
+  production:
+    runs-on: ubuntu-latest
+    environment: production # its secrets, and its approval rule when it has one
+    steps:
+      - uses: actions/checkout@v6
+        with: { fetch-depth: 0 } # ship reads the history and the deploy tags
+      - uses: actions/setup-node@v6
+        with: { node-version: 24, cache: npm }
+      - run: npm ci
+      - name: Name who makes the deploy tags
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+      - if: inputs.action == 'deploy'
+        run: npx owvy-ship deploy production --yes
+      - if: inputs.action == 'rollback'
+        env: { TO: '${{ inputs.to }}' }
+        run: npx owvy-ship rollback production ${TO:+"$TO"} --yes
+```
+
+Give it the tokens your commands need as `env`, such as your host's and `OP_SERVICE_ACCOUNT_TOKEN`. To deploy on every merge, add `push: { branches: [main] }` to `on` and run the deploy step when `inputs.action != 'rollback'`.
 
 ## Keys
 
@@ -293,9 +365,9 @@ export default defineConfig({
 | `githubDeployments({ token })`   | A deployment on GitHub: in progress, then live or failed, with a link to the site ([more](#show-deploys-on-github)).  |
 | `pullRequestComments({ limit })` | "Live on acme.app" on each pull request a deploy brought live ([more](#show-deploys-on-github)).                      |
 
-Before the question, each reads its token; one that can't is a warning and hears nothing of that deploy. Then it hears the deploy start, go live or fail (also when an environment it depends on fails first, or when `afterDeploy` fails after it is live), and, once `afterDeploy` passes, what shipped. `npx owvy-ship record` tells them too, for a deploy made some other way. A reporter never fails a deploy: what it throws is a warning.
+Before the question, each reads its token; one that can't is a warning and hears nothing of that deploy. Then it hears the deploy start, go live or fail (also when an environment it depends on fails first, or when `afterDeploy` fails after it is live), and, once `afterDeploy` passes, what shipped. A rollback tells them the same, with what is no longer live in place of what shipped. `npx owvy-ship record` tells them too, for a deploy made some other way. A reporter never fails a deploy: what it throws is a warning.
 
-A reporter is a plain object (`Reporter`, from `@owvy/ship`): a `name`, a `prepare(context)` that resolves to the events it wants (`started`, `stopped`, `shipped`), and, for one that posts releases, a `preview(release)` that `pending --preview` and `notify` show. Writing one for Discord, Teams or your own webhook needs nothing else.
+A reporter is a plain object (`Reporter`, from `@owvy/ship`): a `name`, a `prepare(context)` that resolves to the events it wants (`started`, `stopped`, `shipped`, `rolledBack`), and, for one that posts releases, a `preview(release)` that `pending --preview` and `notify` show. Writing one for Discord, Teams or your own webhook needs nothing else.
 
 ## Post releases to Slack
 
@@ -428,7 +500,8 @@ Not part of ship, and all optional. These are what we use with it; pick what fit
 | `dependsOn`        | Environments deployed first with the same commit, such as preview before production.                                                                      | none                    |
 | `beforeDeploy`     | Commands that must pass before anything changes, such as the test suite. They run after the question.                                                     | none                    |
 | `afterDeploy`      | Commands that check the live site, such as read-only smoke tests.                                                                                         | none                    |
-| `rollbackHint`     | The command shown (never run) when `afterDeploy` fails.                                                                                                   | none                    |
+| `rollback`         | The commands `owvy-ship rollback` runs to put an earlier deploy back ([Roll back](#roll-back)).                                                           | none (can't roll back)  |
+| `rollbackHint`     | The command shown (never run) when `afterDeploy` fails. With `rollback`, `owvy-ship rollback <env>` unless you set it.                                    | none                    |
 | `confirmByTyping`  | Type the environment's name instead of answering yes.                                                                                                     | `false`                 |
 | `anyBranch`        | Deploy from whatever branch is checked out, such as a preview. Without it, deploy needs the default branch, up to date with origin.                       | `false`                 |
 | `disabled`         | Stop deploys for now: `true`, or better the reason, such as `'Neon migration until Friday'`. Environments that depend on it stop too.                     | `false`                 |

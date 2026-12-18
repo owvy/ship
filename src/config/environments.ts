@@ -131,6 +131,8 @@ export interface Environment {
 	readonly name: string;
 	/** Where its deploys are reported, such as `[slack({ channel: '#release' })]`; empty for nowhere. */
 	readonly reportTo: readonly Reporter[];
+	/** Commands `owvy-ship rollback` runs to put an earlier deploy back. Empty when it can't. Never run by a deploy. */
+	readonly rollback: readonly Step[];
 	/** How to undo a deploy, shown (never run) when `afterDeploy` fails, such as `vercel rollback`. */
 	readonly rollbackHint: string | null;
 	/** Which keys `deploy` writes to `syncKeysTo`; `env sync` always writes them all. */
@@ -160,6 +162,12 @@ export interface EnvironmentOptions {
 	 * from `@owvy/ship/plugins`. A reporter never fails a deploy.
 	 */
 	readonly reportTo?: readonly Reporter[];
+	/**
+	 * Commands that put an earlier deploy back, run only by `owvy-ship
+	 * rollback`, such as `'vercel promote "$DEPLOYMENT_URL"'`. They get what
+	 * that deploy kept with `saveAs`, and its commit as `SHIP_COMMIT`.
+	 */
+	readonly rollback?: StepOption | readonly StepOption[];
 	readonly rollbackHint?: string;
 	/**
 	 * Which keys `deploy` writes to `syncKeysTo`: `'changed'` (the default) the
@@ -193,7 +201,7 @@ function keyProblem(keys: KeyPlace | null, step: { readonly env: Readonly<Record
 
 /** Checks what each step needs beyond its schema: it reads only this environment's keys, and `saveAs` is in `deploy`. */
 function checkSteps(key: string, each: CheckedEnvironment): void {
-	for (const field of ['beforeDeploy', 'deploy', 'afterDeploy'] as const) {
+	for (const field of ['beforeDeploy', 'deploy', 'afterDeploy', 'rollback'] as const) {
 		const fieldSteps = each[field];
 		for (const [index, step] of fieldSteps.entries()) {
 			const problem = keyProblem(each.keys, step);
@@ -331,6 +339,7 @@ const environment = options(
 		disabled,
 		keys: z._default(z.nullable(keyPlace), null),
 		reportTo: z._default(reporters, []),
+		rollback: steps,
 		rollbackHint: optionalText(),
 		syncKeysOnDeploy: z._default(
 			z.enum(['changed', 'all', 'never'], { error: "must be 'changed', 'all' or 'never'" }),
@@ -383,6 +392,7 @@ export function readEnvironments(checked: Readonly<Record<string, CheckedEnviron
 								source: placeSource(each.keys),
 							},
 				name: each.url === null ? key : new URL(each.url).host,
+				rollbackHint: each.rollbackHint ?? (each.rollback.length === 0 ? null : `owvy-ship rollback ${key}`),
 			},
 		]),
 	);

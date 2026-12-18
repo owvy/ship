@@ -37,5 +37,6 @@ export type {
 	Release,
 	Reporter,
 	ReporterContext,
+	Rollback,
 	TokenSource,
 } from './release/reporter.js';

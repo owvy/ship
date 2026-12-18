@@ -31,6 +31,23 @@ export function deployTagTime(tag: string): string {
 	return `${date} ${hours}:${minutes} UTC`;
 }
 
+/** The message of a deploy's tag: where it went, and what its steps kept, one `NAME: value` a line. */
+export const deployTagMessage = (siteName: string, saved: Readonly<Record<string, string>>): string =>
+	[`Deployed to ${siteName}`, '', ...Object.entries(saved).map(([name, value]) => `${name}: ${value}`)]
+		.join('\n')
+		.trim();
+
+/** What a deploy's steps kept, from its tag's message. */
+export const savedInTag = (message: string): Record<string, string> =>
+	Object.fromEntries(
+		lines(message)
+			.slice(1)
+			.flatMap((line) => {
+				const { name, value } = /^(?<name>[a-z_]\w*): (?<value>.+)$/i.exec(line)?.groups ?? {};
+				return name === undefined || value === undefined ? [] : [[name, value] as const];
+			}),
+	);
+
 /** The newest of `tags` that records a deploy of `site`, or null. */
 export function latestDeployTag(tags: readonly string[], site: string): string | null {
 	const prefix = deployTagPrefix(site);

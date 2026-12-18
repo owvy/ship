@@ -144,7 +144,8 @@ export interface EnvironmentStep {
 	readonly step: Step;
 }
 
-const readsKeys = (step: Step): boolean => Object.values(step.env).some((value) => isKeyReference(value));
+/** Whether a step reads its environment's keys. */
+export const readsKeys = (step: Step): boolean => Object.values(step.env).some((value) => isKeyReference(value));
 
 /**
  * A `beforeDeploy` step as it is shown: its command, and the site whose keys

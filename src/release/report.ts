@@ -2,7 +2,7 @@
 // fails a deploy: what it throws is a warning naming it.
 
 import type { Context } from '../cli/context.js';
-import type { DeployFailure, Release, Reporter, ReporterContext } from './reporter.js';
+import type { DeployFailure, Release, Reporter, ReporterContext, Rollback } from './reporter.js';
 
 import { shippedActions } from '../changelog/actions.js';
 import { type Environment, repositoryUrl, type ShipConfig } from '../config/config.js';
@@ -17,6 +17,7 @@ import { readShipped } from './shipped.js';
 
 /** One environment's reporters for one deploy. Each call only warns on an error, and resolves to whether every reporter took it. */
 export interface Reporting {
+	readonly rolledBack: (rollback: Rollback) => Promise<boolean>;
 	readonly shipped: (release: Release) => Promise<boolean>;
 	readonly started: () => Promise<{
 		readonly failed: (failure: DeployFailure) => Promise<boolean>;
@@ -97,6 +98,7 @@ export async function prepareReporting(
 		})
 	).flat();
 	return {
+		rolledBack: async (rollback) => tell(context, prepared, async (report) => report.rolledBack?.(rollback)),
 		// One that couldn't be prepared didn't get it either.
 		shipped: async (release) =>
 			(await tell(context, prepared, async (report) => report.shipped?.(release))) &&
