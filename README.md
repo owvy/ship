@@ -212,9 +212,9 @@ jobs:
     runs-on: ubuntu-latest
     environment: production # its secrets, and its approval rule when it has one
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with: { fetch-depth: 0 } # ship reads the history and the deploy tags
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@v7
         with: { node-version: 24, cache: npm }
       - run: npm ci
       - name: Name who makes the deploy tags
