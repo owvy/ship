@@ -5,6 +5,7 @@ import {
 	historyEntriesMarker,
 	isPullNumber,
 	pendingPullNumbers,
+	readActions,
 	updateHistory,
 	validateChangelogFragment,
 } from './fragments.js';
@@ -46,6 +47,30 @@ describe('validateChangelogFragment', () => {
 		expect(validateChangelogFragment('- An <img src=x> here', 5)).toStrictEqual([
 			'Keep bullets plain text (no links, images, or HTML); found: - An <img src=x> here',
 		]);
+	});
+});
+
+describe('readActions', () => {
+	it('reads what each "Action needed:" bullet asks for, bold or not', () => {
+		expect(
+			readActions([
+				'- Added a page.',
+				'- Action needed: set EMAIL_FROM.',
+				'- **Action needed:** run the script',
+				'- **action needed**: tell support  ',
+				'- Action needed:',
+				'- No action needed: it is automatic.',
+				'Action needed: not a bullet',
+			]),
+		).toStrictEqual(['set EMAIL_FROM.', 'run the script', 'tell support']);
+	});
+
+	it('refuses an empty action at review time, but still records a merged one', () => {
+		expect(validateChangelogFragment('- Action needed: \n', 5)).toStrictEqual([
+			'Say what to do after "Action needed:".',
+		]);
+		expect(validateChangelogFragment('- Action needed: \n', null)).toStrictEqual([]);
+		expect(validateChangelogFragment('- Action needed: set EMAIL_FROM\n', 5)).toStrictEqual([]);
 	});
 });
 

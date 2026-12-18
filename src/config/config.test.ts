@@ -48,7 +48,6 @@ describe('parseConfig', () => {
 			keys: null,
 			name: 'demo',
 			notify: false,
-			rollback: [],
 			rollbackHint: null,
 			syncKeysOnDeploy: 'changed',
 			syncKeysTo: null,
@@ -189,7 +188,6 @@ describe('parseConfig', () => {
 				{ deploy: { name: 'code', run: async () => {}, saveAs: 'URL' } },
 				'deploy[0].saveAs" is only for a step whose run is a command.',
 			],
-			[{ rollback: 'undo' }, 'rollback" needs afterDeploy: it runs when one of those steps fails.'],
 		] as const) {
 			expect(() => parseConfig({ environments: { app } }, 'a/b')).toThrow(problem);
 		}

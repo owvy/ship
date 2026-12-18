@@ -136,10 +136,6 @@ export async function runSteps(
 	return run(0, given);
 }
 
-/** Whether a person or a cancelled job stopped the step, rather than the step failing by itself. */
-export const wasStopped = ({ exitCode }: FailedStep): boolean =>
-	exitCode === signalExitCode('SIGINT') || exitCode === signalExitCode('SIGTERM');
-
 /** A step and the environment it belongs to, whose keys it reads. */
 export interface EnvironmentStep {
 	readonly environment: string;
