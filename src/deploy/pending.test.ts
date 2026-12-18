@@ -115,6 +115,29 @@ describe('pending and record', () => {
 		expect(await main(['pending', 'app'], unreadable)).toBe(1);
 		expect(run.errors.at(-1)).toContain('could not fetch the blob');
 	});
+
+	it("lists a merge commit's pull request, not the commits of its branch", async () => {
+		const run = repo.context();
+		await main(['record', 'app'], run);
+		repo.sh('switch', '--quiet', '-c', 'page');
+		repo.write('page.txt', 'new');
+		repo.commit('wip');
+		repo.write('changelog/media/12/release.md', '# A new page\n- Open it from the menu\n');
+		repo.commit('more wip');
+		repo.sh('switch', '--quiet', 'main');
+		repo.sh('merge', '--quiet', '--no-ff', '-m', 'Merge pull request #12 from acme/page', '-m', 'Add a page', 'page');
+		repo.sh('push', '--quiet', 'origin', 'main');
+
+		const preview = repo.context({
+			config: { environments: { app: { reportTo: [slack()], url: 'https://acme.app' } } },
+		});
+		expect(await main(['pending', 'app', '--preview'], preview)).toBe(0);
+		const printed = preview.output.join('\n');
+		expect(printed).toMatch(/\n1 pull request merged since:\n {2}#12 {2}\S+ {2}Add a page\n/);
+		expect(printed).not.toContain('wip');
+		expect(printed).not.toContain('without a pull request');
+		expect(printed).toContain('*A new page* #12');
+	});
 });
 
 describe('formatPendingReport', () => {
