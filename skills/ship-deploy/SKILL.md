@@ -14,7 +14,7 @@ npx owvy-ship pending <env>            # pull requests merged since the last dep
 npx owvy-ship pending <env> --preview  # also the Slack post the deploy will send
 ```
 
-Show the person that list (and the post) before deploying, and point out anything risky: changed `warnWhenChanged` files such as migrations, a pull request without its screenshots, commits pushed without a pull request. Fix missing media in a follow-up pull request before the deploy if they want it in the post.
+Show the person that list (and the post) before deploying, and point out anything risky: an "Action needed" line (ask whether it is done before you deploy), changed `warnWhenChanged` files such as migrations, a pull request without its screenshots, commits pushed without a pull request. Fix missing media in a follow-up pull request before the deploy if they want it in the post.
 
 ## 2. Deploy
 

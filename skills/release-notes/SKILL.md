@@ -13,6 +13,8 @@ This repository records what ships with `@owvy/ship`. Settings are in `ship.conf
 2. Add `changelog/pending/<number>.md` with one to five `- ` bullets that say what changed, accurate to the code. Bullets only: no heading, date, link, image or HTML.
 3. Check it: `npx owvy-ship changelog check <number>`.
 
+When someone must do something for the change to work (set a key, run a script, tell customers), add a bullet that says it: `- Action needed: set EMAIL_FROM in production before deploying.` Ship shows it before the deploy and in the Slack post, so never put a secret value in it, and leave it out when the deploy does it by itself.
+
 Never edit `changelog/HISTORY.md` or another pull request's fragment. The changelog workflow writes fragments into HISTORY.md after merge (`changelog build`), with the final title and merge date.
 
 ```md

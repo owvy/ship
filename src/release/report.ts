@@ -4,6 +4,7 @@
 import type { Context } from '../cli/context.js';
 import type { DeployFailure, Release, Reporter, ReporterContext } from './reporter.js';
 
+import { shippedActions } from '../changelog/actions.js';
 import { type Environment, repositoryUrl, type ShipConfig } from '../config/config.js';
 import { warnIfCheckoutDiffers } from '../deploy/pending.js';
 import { readSinceLastDeploy } from '../deploy/since.js';
@@ -136,6 +137,7 @@ export async function lastRelease(
 	await warnIfCheckoutDiffers(context, last);
 	const since = await readSinceLastDeploy(context.git, config, { before: last, head: last, site: key });
 	return {
+		actions: await shippedActions(context, config, since),
 		...(await readShipped(context.rootDirectory, config, since, context.error)),
 		commit: await context.git('rev-parse', '--short', `${last}^0`),
 		deployed: since.deployed?.sha ?? null,
@@ -163,7 +165,8 @@ export async function releaseOf(
 	try {
 		const release = await lastRelease(context, config, deploy);
 		return release.sha === deploy.commit ? release : null;
-	} catch {
+	} catch (error) {
+		context.error(`!! Nothing to report of what ${deploy.site.name} shipped: ${errorText(error)}`);
 		return null;
 	}
 }

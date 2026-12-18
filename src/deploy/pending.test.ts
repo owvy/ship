@@ -62,6 +62,59 @@ describe('pending and record', () => {
 		expect(await main(['pending', 'app', '--json'], run)).toBe(1);
 		expect(run.errors.at(-1)).toContain('Unknown flag --json.');
 	});
+
+	it('lists the actions needed, read from each fragment as it merged, oldest merge first', async () => {
+		const run = repo.context();
+		await main(['record', 'app'], run);
+		repo.write('changelog/pending/12.md', '- Emails.\n- Action needed: set EMAIL_FROM\n');
+		repo.commit('Send emails (#12)');
+		repo.write('changelog/pending/13.md', '- **Action needed:** tell <support>\n');
+		repo.commit('Change a price (#13)');
+		// changelog build moves the fragments out, and HISTORY.md may look like anything.
+		repo.sh('rm', '--quiet', 'changelog/pending/12.md', 'changelog/pending/13.md');
+		repo.write('changelog/HISTORY.md', '# Our own format\n\n- Action needed: not read from here\n');
+		repo.commit('Build changelog');
+		repo.sh('push', '--quiet', 'origin', 'main');
+		// Read from git, not from the files on disk.
+		repo.write('changelog/pending/13.md', '- Action needed: something else\n');
+
+		const preview = repo.context({
+			config: { environments: { app: { reportTo: [slack()], url: 'https://acme.app' } } },
+		});
+		expect(await main(['pending', 'app', '--preview'], preview)).toBe(0);
+		expect(preview.output.at(-2)).toMatch(
+			/\n\n!! Action needed:\n {2}#12 {2}set EMAIL_FROM\n {2}#13 {2}tell <support>$/,
+		);
+		expect(preview.output.at(-1)).toContain(
+			'see all on GitHub)\n:warning: *Action needed* (#12): set EMAIL_FROM\n:warning: *Action needed* (#13): tell &lt;support&gt;',
+		);
+		repo.sh('clean', '--quiet', '--force', '-d');
+		const later = repo.context({ now: new Date('2026-12-14T10:00:00Z') });
+		expect(await main(['deploy', 'app', '--yes'], later)).toBe(0);
+		expect(later.output.join('\n').split('!! Action needed:')).toHaveLength(2);
+		// What the deploy shipped carries them too, for the reporters.
+		const declined = { ...preview, confirm: async () => false };
+		expect(await main(['notify', 'app'], declined)).toBe(0);
+		expect(preview.output.at(-2)).toContain(':warning: *Action needed* (#12): set EMAIL_FROM');
+	});
+
+	it('stops when a fragment is there but cannot be read, instead of hiding its actions', async () => {
+		const run = repo.context();
+		await main(['record', 'app'], run);
+		repo.write('changelog/pending/12.md', '- Action needed: set EMAIL_FROM\n');
+		repo.commit('Send emails (#12)');
+		repo.sh('push', '--quiet', 'origin', 'main');
+		const unreadable = {
+			...run,
+			git: async (...gitArguments: string[]) =>
+				gitArguments[0] === 'cat-file'
+					? Promise.reject(new Error('could not fetch the blob'))
+					: run.git(...gitArguments),
+		};
+
+		expect(await main(['pending', 'app'], unreadable)).toBe(1);
+		expect(run.errors.at(-1)).toContain('could not fetch the blob');
+	});
 });
 
 describe('formatPendingReport', () => {
