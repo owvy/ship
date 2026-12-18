@@ -17,6 +17,8 @@ export interface Commit {
 export interface MergedPullRequest {
 	readonly date: string;
 	readonly number: number;
+	/** The squash merge commit. */
+	readonly sha: string;
 	readonly title: string;
 }
 
@@ -48,7 +50,14 @@ export function sortCommitsSinceDeploy(commits: readonly Commit[]): {
 	return {
 		otherCommits: merged.filter(({ groups }) => groups === undefined).map(({ commit }) => commit),
 		pullRequests: merged.flatMap(({ commit, groups }) =>
-			groups === undefined ? [] : { date: commit.date, number: Number(groups['number']), title: groups['title'] ?? '' },
+			groups === undefined
+				? []
+				: {
+						date: commit.date,
+						number: Number(groups['number']),
+						sha: commit.sha,
+						title: groups['title'] ?? '',
+					},
 		),
 	};
 }

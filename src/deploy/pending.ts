@@ -1,5 +1,6 @@
 import type { Context } from '../cli/context.js';
 
+import { type ShippedAction, shippedActions } from '../changelog/actions.js';
 import { parseArguments } from '../cli/arguments.js';
 import { pickEnvironment, repositoryUrl } from '../config/config.js';
 import { plural } from '../lib/text.js';
@@ -9,7 +10,11 @@ import { readSinceLastDeploy, type SinceLastDeploy, sortCommitsSinceDeploy } fro
 import { deployTagTime } from './tags.js';
 
 /** The report `owvy-ship pending` (and `deploy`) prints for the environment named `siteName`. */
-export function formatPendingReport(since: SinceLastDeploy, siteName: string): string {
+export function formatPendingReport(
+	since: SinceLastDeploy,
+	siteName: string,
+	actions: readonly ShippedAction[] = [],
+): string {
 	const { commits, deployed, onMain, tag, watchedChanges } = since;
 	if (tag === null || deployed === null) {
 		return `No deploy of ${siteName} is recorded yet. \`owvy-ship record\` records one as a git tag.`;
@@ -49,6 +54,9 @@ export function formatPendingReport(since: SinceLastDeploy, siteName: string): s
 					`!! ${plural(watchedChanges.length, 'file', 'files')} from warnWhenChanged changed since the last deploy:`,
 					...watchedChanges.map((file) => `  ${file}`),
 				]),
+		...(actions.length === 0
+			? []
+			: ['', '!! Action needed:', ...actions.map(({ number, text }) => `  #${number}  ${text}`)]),
 	].join('\n');
 }
 
@@ -71,13 +79,15 @@ export async function pending(context: Context, commandArguments: readonly strin
 	const { key, site } = pickEnvironment(config, positional);
 	const head = `origin/${config.defaultBranch}`;
 	const since = await readSinceLastDeploy(context.git, config, { head, site: key });
-	context.print(formatPendingReport(since, site.name));
+	const actions = await shippedActions(context, config, since);
+	context.print(formatPendingReport(since, site.name, actions));
 	if (!flags.has('--preview')) {
 		return;
 	}
 
 	await warnIfCheckoutDiffers(context, head);
 	const post = releasePost({
+		actions,
 		...(await readShipped(context.rootDirectory, config, since, context.error)),
 		commit: await context.git('rev-parse', '--short', head),
 		deployed: since.deployed?.sha ?? null,

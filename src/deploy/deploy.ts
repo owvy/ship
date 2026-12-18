@@ -1,5 +1,6 @@
 import type { Context } from '../cli/context.js';
 
+import { shippedActions } from '../changelog/actions.js';
 import { parseArguments } from '../cli/arguments.js';
 import {
 	type Environment,
@@ -245,6 +246,12 @@ async function verifySites(context: Context, ready: readonly ReadyEnvironment[],
 	}
 }
 
+/** Prints what this deploy ships: what merged since the last one, the watched files and the actions needed. */
+async function printPending(context: Context, config: ShipConfig, key: string, site: Environment): Promise<void> {
+	const since = await readSinceLastDeploy(context.git, config, { head: 'HEAD', site: key });
+	context.print(formatPendingReport(since, site.name, await shippedActions(context, config, since)));
+}
+
 /** `deploy --dry-run`: prints the plan. It fetches origin to check the checkout, but runs no command, reads no secret and deploys nothing. */
 async function dryRun(
 	context: Context,
@@ -264,9 +271,7 @@ async function dryRun(
 		...(vercelIgnore === null ? [] : [vercelIgnore]),
 	];
 	const slack = site.notify ? config.notify.slack : null;
-	context.print(
-		formatPendingReport(await readSinceLastDeploy(context.git, config, { head: 'HEAD', site: key }), site.name),
-	);
+	await printPending(context, config, key, site);
 	const beforeDeploy = beforeDeploySteps(chain);
 	context.print(
 		`\n${formatDeployPlan({
@@ -311,9 +316,7 @@ export async function deploy(context: Context, commandArguments: readonly string
 		throw new CommandError(problems.join('\n'));
 	}
 
-	context.print(
-		formatPendingReport(await readSinceLastDeploy(context.git, config, { head: 'HEAD', site: key }), site.name),
-	);
+	await printPending(context, config, key, site);
 	const head = await context.git('rev-parse', 'HEAD');
 	const prepared = await automaticChecks(context, config, chain);
 	const before = beforeDeploySteps(chain);
