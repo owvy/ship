@@ -79,7 +79,7 @@ export async function pending(context: Context, commandArguments: readonly strin
 	const { key, site } = pickEnvironment(config, positional);
 	const head = `origin/${config.defaultBranch}`;
 	const since = await readSinceLastDeploy(context.git, config, { head, site: key });
-	const actions = await shippedActions(context, config, since, head);
+	const actions = await shippedActions(context, config, since);
 	context.print(formatPendingReport(since, site.name, actions));
 	if (!flags.has('--preview')) {
 		return;

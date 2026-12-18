@@ -220,7 +220,7 @@ When people must do something for the change, such as set a new key or run a scr
 - Action needed: set EMAIL_FROM in production before deploying.
 ```
 
-`pending` and `deploy` list those before you answer, and the Slack post shows them right under its summary. They never block a deploy.
+`pending` and `deploy` list those before you answer, and the Slack post shows them right under its summary. They never block a deploy. Ship reads them from the note as it merged, in the pull request's squash commit, never from `HISTORY.md`.
 
 When people can see the change, it also adds up to three screenshots or short clips in `changelog/media/<number>/`, and optionally a `release.md` with a headline and up to three bullets:
 
