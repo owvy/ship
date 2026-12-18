@@ -5,6 +5,7 @@ import type { Context } from './context.js';
 
 import { buildChangelog } from '../changelog/build.js';
 import { checkChangelog } from '../changelog/check.js';
+import { exportChangelog } from '../changelog/export.js';
 import { deploy } from '../deploy/deploy.js';
 import { pending } from '../deploy/pending.js';
 import { record } from '../deploy/record.js';
@@ -22,6 +23,7 @@ Usage:
   owvy-ship init                                   add ship.config.ts and changelog/
   owvy-ship changelog check <pr> [base] [head]     check a pull request's fragment and media
   owvy-ship changelog build [--dry-run] [<pr>...]  write merged fragments into changelog/HISTORY.md
+  owvy-ship changelog export                       print changelog/HISTORY.md as JSON
   owvy-ship pending [env] [--preview]              what merged since the environment's last deploy
   owvy-ship deploy <env> [--yes | --confirm <env>] check, deploy, record, verify and post an environment
   owvy-ship deploy <env> --dry-run                 print what deploy would do, and do none of it
@@ -39,6 +41,7 @@ type Command = (context: Context, commandArguments: readonly string[]) => Promis
 const commands: Readonly<Record<string, Command>> = {
 	'changelog build': async (context, commandArguments) => buildChangelog(context, commandArguments),
 	'changelog check': checkChangelog,
+	'changelog export': exportChangelog,
 	deploy,
 	env: envCommand,
 	init: async (context) => init(context),

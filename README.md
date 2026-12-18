@@ -252,6 +252,16 @@ jobs:
 
 The same check runs locally with `npx owvy-ship changelog check <number>`.
 
+### Show the changelog in your app
+
+`npx owvy-ship changelog export` prints `changelog/HISTORY.md` as JSON, newest first, so a "What's new" page needs no Markdown parser:
+
+```sh
+npx owvy-ship changelog export > src/changelog.json   # for example in your build
+```
+
+Each entry has `number`, `title`, `url`, `date` (the day it merged), `changes` and `actions` (the "Action needed" bullets). They are written for your team, so read them before you show them to customers.
+
 ## Post releases to Slack
 
 After each deploy of an environment with `notify: true`, ship posts one message listing what shipped. Each pull request with screenshots or a `release.md` gets its own reply in the thread, with its pictures. The rest are counted as smaller fixes.

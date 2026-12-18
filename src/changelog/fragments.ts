@@ -29,6 +29,9 @@ const bulletPattern = /^- \S/;
 /** A bullet saying what people must do: `- Action needed: …`, bold or not. */
 const actionPattern = /^- (?:\*\*)?action needed(?::\*\*|\*\*:|:)(?<action>.*)$/i;
 
+/** Whether a bullet says what people must do. */
+export const isAction = (bullet: string): boolean => actionPattern.test(bullet);
+
 /** What the "Action needed:" bullets among `bullets` ask for, without the words themselves. */
 export const readActions = (bullets: readonly string[]): string[] =>
 	bullets
