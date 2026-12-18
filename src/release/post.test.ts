@@ -44,6 +44,14 @@ describe('releasePost', () => {
 		]);
 	});
 
+	it('puts what people must do right under the summary', () => {
+		const post = releasePost({ ...base, actions: [{ number: 763, text: 'set A & B' }], pullRequests: shipped });
+		expect(post.header.text.split('\n').slice(1, 3)).toStrictEqual([
+			':warning: *Action needed* (<https://github.com/acme/app/pull/763|#763>): set A &amp; B',
+			'• Pets &lt;other&gt; &amp; co',
+		]);
+	});
+
 	it('counts a release note without pictures as a feature', () => {
 		const post = releasePost({
 			...base,

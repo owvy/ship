@@ -16,7 +16,7 @@ describe('sortCommitsSinceDeploy', () => {
 				{ date: '2026-11-16', sha: 'b', subject: 'Hotfix' },
 				{ date: '2026-11-15', sha: 'a', subject: 'Mention (#12) in the middle' },
 			],
-			pullRequests: [{ date: '2026-11-17', number: 12, title: 'Add a page' }],
+			pullRequests: [{ date: '2026-11-17', number: 12, sha: 'c', title: 'Add a page' }],
 		});
 	});
 });
