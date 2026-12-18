@@ -2,6 +2,8 @@ import type { EnvTarget } from '../keys/plugin.js';
 import type { Choice, Context } from './context.js';
 
 import { parseConfig } from '../config/config.js';
+import { githubDeployments } from '../plugins/github.js';
+import { slack } from '../plugins/slack.js';
 import { useTestRepo, vaultKeys } from '../test/repo.js';
 import { main } from './main.js';
 
@@ -21,12 +23,11 @@ const config = () =>
 	parseConfig(
 		{
 			environments: {
-				app: { deploy: 'echo app', keys: keys.app, notify: true, syncKeysTo: host, url: 'https://acme.app' },
-				demo: { deploy: 'echo demo', keys: keys.local, notify: true },
+				app: { deploy: 'echo app', keys: keys.app, reportTo: [slack()], syncKeysTo: host, url: 'https://acme.app' },
+				demo: { deploy: 'echo demo', keys: keys.local, reportTo: [slack()] },
 				local: { deploy: null, keys: keys.local },
 				old: { deploy: 'echo old', disabled: 'moved to app' },
 			},
-			notify: { slack: { token: 'env:SLACK' } },
 		},
 		'acme/app',
 	);
@@ -70,7 +71,7 @@ describe('the menu without a command', () => {
 					'plan | See what a deploy would do | deploy --dry-run',
 					"pending | What's not deployed yet | merged since the last deploy",
 					'keys | Keys | check, sync to the host, or write .env.local',
-					"notify | Post to Slack | post the last deploy's notes again",
+					"notify | Post the release again | send the last deploy's release post again",
 					'help | Show every command',
 				],
 				question: 'What do you want to run?',
@@ -128,13 +129,13 @@ describe('the menu without a command', () => {
 	});
 
 	it('posts the last deploy of an environment that posts', async () => {
-		const slack = menuRun(['notify', 'demo']);
-		expect(await main([], slack.run)).toBe(1);
-		expect(slack.asked.at(-1)).toStrictEqual({
+		const posting = menuRun(['notify', 'demo']);
+		expect(await main([], posting.run)).toBe(1);
+		expect(posting.asked.at(-1)).toStrictEqual({
 			offered: ['app | app | acme.app', 'demo | demo'],
 			question: 'Post the last deploy of which environment?',
 		});
-		expect(slack.run.output).toContain('\n$ owvy-ship notify demo');
+		expect(posting.run.output).toContain('\n$ owvy-ship notify demo');
 	});
 
 	it('prints the help text when a later question gets no answer', async () => {
@@ -182,10 +183,12 @@ describe('the menu without a command', () => {
 		const noPosts = {
 			...menuRun(['notify']).run,
 			loadConfig: async () =>
-				parseConfig({ environments: { app: { deploy: 'echo app' } }, notify: { slack: {} } }, 'acme/app'),
+				parseConfig({ environments: { app: { deploy: 'echo app', reportTo: [githubDeployments()] } } }, 'acme/app'),
 		};
 		expect(await main([], noPosts)).toBe(1);
-		expect(noPosts.errors).toStrictEqual(['No environment has notify: true in ship.config.ts.']);
+		expect(noPosts.errors).toStrictEqual([
+			'No environment reports to one that posts releases, such as slack(), in ship.config.ts.',
+		]);
 	});
 
 	it('reports a config it cannot read', async () => {

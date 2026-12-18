@@ -1,30 +1,14 @@
+import type * as z from 'zod/mini';
+
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import * as z from 'zod/mini';
 
-import { isKeyReference, type KeyReference, referenceSource, sharedPlaceOf } from '../keys/keys.js';
 import { CommandError } from '../lib/errors.js';
 import { isRecord } from '../lib/json.js';
 import { errorText } from '../lib/text.js';
-import {
-	checkSource,
-	type Environment,
-	type EnvironmentOptions,
-	environmentsSchema,
-	readEnvironments,
-} from './environments.js';
-import {
-	ConfigError,
-	configFileName,
-	configProblem,
-	group,
-	options,
-	parseWith,
-	secretReference,
-	textList,
-	textOr,
-} from './schema.js';
+import { type Environment, type EnvironmentOptions, environmentsSchema, readEnvironments } from './environments.js';
+import { ConfigError, configFileName, group, options, parseWith, textList, textOr } from './schema.js';
 
 export type {
 	Environment,
@@ -47,8 +31,6 @@ export interface ShipConfig {
 	/** The branch deploys ship from: GitHub's default branch. */
 	readonly defaultBranch: string;
 	readonly environments: Readonly<Record<string, Environment>>;
-	/** Where the release post goes; null posts nowhere. */
-	readonly notify: { readonly slack: SlackSettings | null };
 	/** `owner/name` on GitHub, read from the `origin` remote. */
 	readonly repository: string;
 	/**
@@ -59,26 +41,11 @@ export interface ShipConfig {
 	readonly warnWhenChanged: readonly string[];
 }
 
-/** A Slack bot that posts releases. */
-export interface SlackSettings {
-	/** Channel the bot posts to; the bot must be a member. */
-	readonly channel: string;
-	/**
-	 * Where the bot token is (`chat:write` and `files:write`):
-	 * `op://vault/item/field` (1Password CLI), `env:NAME` (an environment
-	 * variable), `cmd:<command>` (whatever the command prints), or a shared
-	 * key of a keys plugin, such as `slack.SLACK_BOT_TOKEN` from
-	 * `onePasswordKeys({ vault, items: [], keys: {}, shared: { item, keys: { SLACK_BOT_TOKEN: {} } } })`.
-	 */
-	readonly token: KeyReference | string;
-}
-
 /** What you may set in `ship.config.ts`; everything is optional. */
 export interface ShipOptions {
 	readonly changelog?: Partial<ShipConfig['changelog']>;
 	readonly defaultBranch?: string;
 	readonly environments?: Readonly<Record<string, EnvironmentOptions>>;
-	readonly notify?: { readonly slack?: Partial<SlackSettings> };
 	/** Paths to warn about when they changed since the last deploy: `['prisma/migrations/**']`. */
 	readonly warnWhenChanged?: readonly string[];
 }
@@ -94,25 +61,12 @@ export function defineConfig(config: ShipOptions): ShipOptions {
 /** Every name `loadConfig` looks for, in order. */
 const configFileNames = [configFileName, 'ship.config.mts', 'ship.config.js', 'ship.config.mjs'];
 
-const sharedKey = z.custom<KeyReference>(isKeyReference);
-const slackToken = z.union([secretReference(), sharedKey], {
-	error: 'must start with op://, env:, cmd:, or be a shared key, such as slack.SLACK_BOT_TOKEN',
-});
-
-const slackSchema = options({
-	channel: textOr('#release'),
-	token: z._default(slackToken, 'env:SLACK_BOT_TOKEN'),
-});
-
-const optionalSlack = z._default(z.nullable(slackSchema), null);
-
 // Every option of ShipOptions has a schema (the `satisfies`), and an
 // option the schema doesn't know is an error with a "Did you mean".
 const shipSchema = options({
 	changelog: group({ directory: textOr('changelog') }),
 	defaultBranch: textOr('main'),
 	environments: environmentsSchema,
-	notify: group({ slack: optionalSlack }),
 	warnWhenChanged: textList("paths, such as ['prisma/migrations/**']"),
 } satisfies Record<keyof ShipOptions, z.core.SomeType>);
 
@@ -123,35 +77,11 @@ const shipSchema = options({
  */
 export function parseConfig(source: unknown, repository: string | null = null): ShipConfig {
 	const ship = parseWith(shipSchema, source);
-	const environments = readEnvironments(ship.environments);
-	const posting = Object.entries(environments).find(([, environment]) => environment.notify);
-	if (posting !== undefined && ship.notify.slack === null) {
-		throw configProblem(['environments', posting[0], 'notify'], 'needs "notify.slack"');
-	}
-
-	checkTokenKey(ship.notify.slack?.token);
-
 	return {
 		...ship,
-		environments,
+		environments: readEnvironments(ship.environments),
 		repository: repository ?? 'unknown/repository',
 	};
-}
-
-/** A Slack token given as a key must be a shared key: one bot posts for every environment. */
-function checkTokenKey(token: KeyReference | string | undefined): void {
-	if (!isKeyReference(token)) {
-		return;
-	}
-
-	const where = ['notify', 'slack', 'token'];
-	checkSource(referenceSource(token), where);
-	if (sharedPlaceOf(token) === null) {
-		throw configProblem(
-			where,
-			`reads keys.${token.key}, which is not a shared key. One token posts for every environment: list it in shared.keys`,
-		);
-	}
 }
 
 /** `owner/name` from a GitHub remote URL (https or ssh), or null. */

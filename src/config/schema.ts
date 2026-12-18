@@ -6,7 +6,6 @@
 
 import * as z from 'zod/mini';
 
-import { isSecretReference, secretPrefixes } from '../lib/secrets.js';
 import { closest } from '../lib/text.js';
 
 /** The config file `loadConfig` reads first, at the repository root. */
@@ -28,10 +27,6 @@ export const optionalText = (): z.ZodMiniType<string | null> => z._default(z.nul
 
 /** Text, or `fallback` when left out. */
 export const textOr = (fallback: string): z.ZodMiniType<string> => z._default(text(), fallback);
-
-/** `op://…`, `env:NAME` or `cmd:<command>`: where a secret is read from. */
-export const secretReference = (): z.ZodMiniType<string> =>
-	text().check(z.refine(isSecretReference, `must start with ${secretPrefixes.join(', ')}`));
 
 /** `true` or `false`, and `fallback` when left out. */
 export const flag = (fallback = false): z.ZodMiniType<boolean> =>

@@ -1,4 +1,6 @@
 import { main } from '../cli/main.js';
+import { githubDeployments } from '../plugins/github.js';
+import { slack } from '../plugins/slack.js';
 import { useTestRepo } from '../test/repo.js';
 import { formatPendingReport } from './pending.js';
 
@@ -8,11 +10,17 @@ const repo = useTestRepo();
 
 describe('pending and record', () => {
 	it('records deploys and reports what merged since', async () => {
-		const run = repo.context();
+		const run = repo.context({
+			config: {
+				environments: { app: { reportTo: [githubDeployments(), slack()], url: 'https://acme.app' } },
+				warnWhenChanged: ['db/migrations/**'],
+			},
+		});
 		expect(await main(['pending', 'app'], run)).toBe(0);
 		expect(run.output.at(-1)).toContain('No deploy of acme.app is recorded yet.');
 
-		expect(await main(['record', 'app'], run)).toBe(0);
+		// Recorded without reporters: this test is about pending, not the post.
+		expect(await main(['record', 'app'], repo.context())).toBe(0);
 		expect(repo.sh('ls-remote', '--tags', 'origin')).toContain('refs/tags/deploy/app/2026-12-13-102030');
 
 		repo.write('page.txt', 'new');
@@ -23,6 +31,10 @@ describe('pending and record', () => {
 		repo.sh('push', '--quiet', 'origin', 'main');
 		expect(await main(['pending', 'app', '--preview'], run)).toBe(0);
 		const printed = run.output.join('\n');
+		// Only reporters that post releases have a preview.
+		expect(run.output.filter((line) => line.startsWith('\nWhat the next deploy posts to'))).toStrictEqual([
+			expect.stringMatching(/^\nWhat the next deploy posts to Slack #release:\n\n:rocket: /u),
+		]);
 		expect(printed).toContain('2 pull requests merged since:');
 		expect(printed).toContain('*A new page* #12');
 		expect(printed).toContain('Add a page');
@@ -40,6 +52,12 @@ describe('pending and record', () => {
 		expect(run.errors).toStrictEqual([
 			"!! This checkout isn't at origin/main, so pictures and release notes are read from a different commit than the one deployed.",
 		]);
+
+		const quiet = repo.context();
+		expect(await main(['pending', 'app', '--preview'], quiet)).toBe(0);
+		expect(quiet.output.at(-1)).toBe(
+			'\nNothing to preview: acme.app reports to nothing that posts releases, such as slack().',
+		);
 
 		expect(await main(['pending', 'app', '--json'], run)).toBe(1);
 		expect(run.errors.at(-1)).toContain('Unknown flag --json.');
@@ -60,14 +78,24 @@ describe('pending and record', () => {
 		// Read from git, not from the files on disk.
 		repo.write('changelog/pending/13.md', '- Action needed: something else\n');
 
-		expect(await main(['pending', 'app', '--preview'], run)).toBe(0);
-		expect(run.output.at(-2)).toMatch(/\n\n!! Action needed:\n {2}#12 {2}set EMAIL_FROM\n {2}#13 {2}tell <support>$/);
-		expect(run.output.at(-1)).toContain(
+		const preview = repo.context({
+			config: { environments: { app: { reportTo: [slack()], url: 'https://acme.app' } } },
+		});
+		expect(await main(['pending', 'app', '--preview'], preview)).toBe(0);
+		expect(preview.output.at(-2)).toMatch(
+			/\n\n!! Action needed:\n {2}#12 {2}set EMAIL_FROM\n {2}#13 {2}tell <support>$/,
+		);
+		expect(preview.output.at(-1)).toContain(
 			'see all on GitHub)\n:warning: *Action needed* (#12): set EMAIL_FROM\n:warning: *Action needed* (#13): tell &lt;support&gt;',
 		);
 		repo.sh('clean', '--quiet', '--force', '-d');
-		expect(await main(['deploy', 'app', '--yes'], run)).toBe(0);
-		expect(run.output.join('\n').split('!! Action needed:')).toHaveLength(3);
+		const later = repo.context({ now: new Date('2026-12-14T10:00:00Z') });
+		expect(await main(['deploy', 'app', '--yes'], later)).toBe(0);
+		expect(later.output.join('\n').split('!! Action needed:')).toHaveLength(2);
+		// What the deploy shipped carries them too, for the reporters.
+		const declined = { ...preview, confirm: async () => false };
+		expect(await main(['notify', 'app'], declined)).toBe(0);
+		expect(preview.output.at(-2)).toContain(':warning: *Action needed* (#12): set EMAIL_FROM');
 	});
 
 	it('stops when a fragment is there but cannot be read, instead of hiding its actions', async () => {

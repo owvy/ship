@@ -4,7 +4,7 @@ import { type ShippedAction, shippedActions } from '../changelog/actions.js';
 import { parseArguments } from '../cli/arguments.js';
 import { pickEnvironment, repositoryUrl } from '../config/config.js';
 import { plural } from '../lib/text.js';
-import { formatReleasePreview, releasePost } from '../release/post.js';
+import { postsReleases } from '../release/reporter.js';
 import { readShipped } from '../release/shipped.js';
 import { readSinceLastDeploy, type SinceLastDeploy, sortCommitsSinceDeploy } from './since.js';
 import { deployTagTime } from './tags.js';
@@ -71,7 +71,8 @@ export async function warnIfCheckoutDiffers(context: Context, commit: string): P
 
 /**
  * `pending [env] [--preview]`: what merged since the environment's last
- * deploy, and with `--preview` the post its next deploy would send.
+ * deploy, and with `--preview` what its next deploy would post, from each
+ * reporter that posts releases.
  */
 export async function pending(context: Context, commandArguments: readonly string[]): Promise<void> {
 	const { flags, positional } = parseArguments(commandArguments, { switches: ['--preview'] });
@@ -85,17 +86,24 @@ export async function pending(context: Context, commandArguments: readonly strin
 		return;
 	}
 
+	const previews = site.reportTo.filter(postsReleases);
+	if (previews.length === 0) {
+		context.print(`\nNothing to preview: ${site.name} reports to nothing that posts releases, such as slack().`);
+		return;
+	}
+
 	await warnIfCheckoutDiffers(context, head);
-	const post = releasePost({
+	const release = {
 		actions,
 		...(await readShipped(context.rootDirectory, config, since, context.error)),
 		commit: await context.git('rev-parse', '--short', head),
 		deployed: since.deployed?.sha ?? null,
 		repositoryUrl: repositoryUrl(config),
+		sha: await context.git('rev-parse', head),
 		siteName: site.name,
 		siteUrl: site.url,
-	});
-	context.print(
-		`\nThe post the next deploy sends (Slack shows *bold*, links and pictures):\n\n${formatReleasePreview(post)}`,
-	);
+	};
+	for (const { name, preview } of previews) {
+		context.print(`\nWhat the next deploy posts to ${name}:\n\n${preview(release)}`);
+	}
 }

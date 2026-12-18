@@ -5,7 +5,7 @@
 // first, so nothing is checked out when that fails, then switches to the
 // branch only while the command runs.
 
-import type { StepContext, StepOption, StepValue } from '../config/config.js';
+import type { StepContext, StepOption, StepValue } from '../config/environments.js';
 
 import { createGit, type Git, gitSaysYes } from '../lib/git.js';
 import { errorText } from '../lib/text.js';

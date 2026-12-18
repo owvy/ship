@@ -30,6 +30,42 @@ export async function githubToken(env: Env): Promise<string | undefined> {
 	}
 }
 
+const headers = (token: string | undefined): Record<string, string> => ({
+	accept: 'application/vnd.github+json',
+	'x-github-api-version': '2022-11-28',
+	...(token !== undefined && { authorization: `Bearer ${token}` }),
+});
+
+/** Why GitHub refused, in its own words when it gives any. */
+async function refusal(response: Response): Promise<string> {
+	try {
+		const answer: unknown = await response.json();
+		const message = isRecord(answer) ? nonEmpty(answer['message']) : undefined;
+		return message === undefined ? '' : ` (${message})`;
+	} catch {
+		return '';
+	}
+}
+
+/** Posts `body` to GitHub's API at `path`, such as `repos/acme/app/deployments`, and resolves to its answer. */
+export async function postToGitHub(
+	path: string,
+	body: unknown,
+	options: { readonly fetch: typeof fetch; readonly token: string },
+): Promise<unknown> {
+	// Not idempotent: a second try could comment or deploy twice.
+	const response = await request(options.fetch, `https://api.github.com/${path}`, {
+		body: JSON.stringify(body),
+		headers: { ...headers(options.token), 'content-type': 'application/json' },
+		method: 'POST',
+	});
+	if (!response.ok) {
+		throw new Error(`GitHub returned ${response.status}${await refusal(response)}.`);
+	}
+
+	return response.json();
+}
+
 /** A pull request's title and merge state from GitHub. */
 export async function fetchPull(
 	repository: string,
@@ -39,13 +75,7 @@ export async function fetchPull(
 	const response = await request(
 		options.fetch,
 		`https://api.github.com/repos/${repository}/pulls/${number}`,
-		{
-			headers: {
-				accept: 'application/vnd.github+json',
-				'x-github-api-version': '2022-11-28',
-				...(options.token !== undefined && { authorization: `Bearer ${options.token}` }),
-			},
-		},
+		{ headers: headers(options.token) },
 		{ idempotent: true },
 	);
 	if (!response.ok) {

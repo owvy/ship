@@ -7,7 +7,6 @@ export {
 	type Environment,
 	type EnvironmentOptions,
 	type ShipOptions,
-	type SlackSettings,
 	type StepCode,
 	type StepContext,
 	type StepOption,
@@ -31,3 +30,12 @@ export type {
 	PluginContext,
 	RemoteVariable,
 } from './keys/plugin.js';
+export type {
+	DeployFailure,
+	DeployOutcome,
+	DeployReport,
+	Release,
+	Reporter,
+	ReporterContext,
+	TokenSource,
+} from './release/reporter.js';
