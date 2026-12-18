@@ -5,14 +5,8 @@ import { type Environment, pickEnvironment } from '../config/config.js';
 import { deployTagName } from './tags.js';
 
 /** Tags `sha` as deployed to the environment `key` and pushes the tag; resolves to the tag. */
-export async function recordDeploy(
-	context: Context,
-	key: string,
-	site: Environment,
-	sha: string,
-	instant: Date = context.now(),
-): Promise<string> {
-	const tag = deployTagName(key, instant);
+export async function recordDeploy(context: Context, key: string, site: Environment, sha: string): Promise<string> {
+	const tag = deployTagName(key, context.now());
 	await context.git('tag', '--annotate', '--message', `Deployed to ${site.name}`, tag, sha);
 	await context.git('push', '--quiet', 'origin', tag);
 	context.print(`Recorded the deploy of ${site.name} as ${tag}.`);

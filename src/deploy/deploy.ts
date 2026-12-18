@@ -32,9 +32,7 @@ import {
 	shownStep,
 	type StepReaders,
 	uniqueSteps,
-	wasStopped,
 } from './steps.js';
-import { fetchDeployTags, instantAfter, latestDeployTag } from './tags.js';
 import { vercelIgnoreProblem } from './vercel-ignore.js';
 
 /** The Slack client, or null (after a warning) when the environment doesn't post or the token can't be read. */
@@ -189,7 +187,6 @@ async function confirmDeploy(
 interface ReadyEnvironment {
 	readonly deploy: readonly ReadyStep[];
 	readonly name: string;
-	readonly rollback: readonly ReadyStep[];
 	readonly site: Environment;
 	/** The keys written to its `syncKeysTo` before `deploy`, or null without one. */
 	readonly sync: DeploySync | null;
@@ -248,107 +245,15 @@ async function shipSites(
 	});
 }
 
-/**
- * Records that `each` is back on the version before: its commit gets a newer
- * deploy tag, so `pending` lists what was rolled back as waiting again.
- */
-async function recordRollback(context: Context, { name, site }: ReadyEnvironment, head: string): Promise<void> {
-	try {
-		const tags = await fetchDeployTags(context.git, name);
-		const current = latestDeployTag(tags, name);
-		// A deploy that could not be tagged was never recorded, so there is nothing to correct.
-		if (current === null || (await context.git('rev-parse', `${current}^0`)) !== head) {
-			return;
+/** Runs each live environment's `afterDeploy`, with what its deploy steps kept; a failure can't undo the deploy, so it says so loudly with `rollbackHint`. */
+async function verifySites(context: Context, live: readonly LiveEnvironment[], failed: ReportFailure): Promise<void> {
+	for (const each of live) {
+		const { failed: step } = await runSteps(context, `${each.name} after deploy`, each.verify, each.saved);
+		if (step !== null) {
+			await failed(each.site, `it is live, but \`${step.run}\` failed.`);
+			const undo = each.site.rollbackHint === null ? '' : ` To undo it: ${each.site.rollbackHint}`;
+			throw new CommandError(`!! ${each.site.name} is LIVE, but ${howItEnded(step)}.${undo}`);
 		}
-
-		const previous = latestDeployTag(
-			tags.filter((tag) => tag < current),
-			name,
-		);
-		if (previous === null) {
-			throw new Error('no deploy before it is recorded.');
-		}
-
-		const commit = await context.git('rev-parse', `${previous}^0`);
-		await recordDeploy(context, name, site, commit, instantAfter(current, context.now()));
-	} catch (error) {
-		context.error(
-			`!! ${site.name} was rolled back, but that isn't recorded: ${errorText(error).trim()}\nRecord the commit that is live now: owvy-ship record ${name} <commit>`,
-		);
-	}
-}
-
-/** What checking a live environment found: a problem in words, and whether someone stopped the check. */
-interface Verdict {
-	readonly problem: null | string;
-	readonly stopped: boolean;
-}
-
-/**
- * Runs one live environment's `afterDeploy` and, when that fails, its
- * `rollback`. A check that a
- * person or a cancelled job stopped says nothing about the site, so it never
- * rolls back.
- */
-async function verifySite(
-	context: Context,
-	each: LiveEnvironment,
-	options: { readonly failed: ReportFailure; readonly head: string },
-): Promise<Verdict> {
-	const { failed, head } = options;
-	const { rollback, saved, site } = each;
-	const { failed: step } = await runSteps(context, `${each.name} after deploy`, each.verify, saved);
-	if (step === null) {
-		return { problem: null, stopped: false };
-	}
-
-	const hint = site.rollbackHint === null ? '' : ` To undo it: ${site.rollbackHint}`;
-	if (rollback.length === 0 || wasStopped(step)) {
-		await failed(site, `it is live, but \`${step.run}\` failed.`);
-		return { problem: `!! ${site.name} is LIVE, but ${howItEnded(step)}.${hint}`, stopped: wasStopped(step) };
-	}
-
-	context.error(`!! ${howItEnded(step)}. Rolling ${site.name} back.`);
-	const { failed: undo } = await runSteps(context, `${each.name} rollback`, rollback, saved);
-	if (undo !== null) {
-		await failed(site, `it is live, \`${step.run}\` failed, and so did rolling it back (\`${undo.run}\`).`);
-		return {
-			problem: `!! ${site.name} may still be LIVE with the new version: ${howItEnded(step)}, and rolling it back failed too: ${howItEnded(undo)}.${hint}`,
-			stopped: wasStopped(undo),
-		};
-	}
-
-	await recordRollback(context, each, head);
-	await failed(site, `\`${step.run}\` failed once it was live, so it was rolled back.`);
-	return {
-		problem: `${site.name} was rolled back to the version before, because ${howItEnded(step)}.`,
-		stopped: false,
-	};
-}
-
-/**
- * Checks every live environment, also after one failed: each may need its own
- * rollback. Throws what went wrong. One stopped by hand stops the rest.
- */
-async function verifySites(
-	context: Context,
-	live: readonly LiveEnvironment[],
-	options: { readonly failed: ReportFailure; readonly head: string },
-): Promise<void> {
-	const check = async (index: number, found: readonly string[]): Promise<readonly string[]> => {
-		const each = live[index];
-		if (each === undefined) {
-			return found;
-		}
-
-		const { problem, stopped } = await verifySite(context, each, options);
-		const all = problem === null ? found : [...found, problem];
-		return stopped ? all : check(index + 1, all);
-	};
-
-	const problems = await check(0, []);
-	if (problems.length > 0) {
-		throw new CommandError(problems.join('\n'));
 	}
 }
 
@@ -441,7 +346,6 @@ export async function deploy(context: Context, commandArguments: readonly string
 		return {
 			deploy: await readySteps(each.deploy, read),
 			name,
-			rollback: await readySteps(each.rollback, read),
 			site: each,
 			sync: prepared.get(name)?.sync ?? null,
 			verify: await readySteps(each.afterDeploy, read),
@@ -469,7 +373,7 @@ export async function deploy(context: Context, commandArguments: readonly string
 	const failed = async (failedAt: Environment, reason: string): Promise<void> =>
 		postFailure(context, slack, { config, failedAt: failedAt.name, reason, site });
 	const live = await shipSites(context, { failed, head, ready, site });
-	await verifySites(context, live, { failed, head });
+	await verifySites(context, live, failed);
 	if (slack !== null) {
 		try {
 			const post = await lastDeployPost(context, config, key, site);

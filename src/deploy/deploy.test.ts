@@ -405,13 +405,8 @@ describe('where a deploy stops', () => {
 	});
 });
 
-describe('checking before it goes live, and rolling back', () => {
+describe('checking before it goes live', () => {
 	const steps = `deploy: [{ run: 'echo https://new.acme.app', saveAs: 'URL' }, { run: 'echo check', env: { MODE: 'smoke' } }, 'echo promote']`;
-	const tagged = () =>
-		repo
-			.sh('tag', '--list', 'deploy/app/*')
-			.split('\n')
-			.map((tag) => `${tag.slice('deploy/app/'.length)} ${repo.sh('log', '-1', '--format=%s', tag)}`);
 
 	it('gives later steps what a command printed, and stops before going live when a check fails', async () => {
 		useEnvironments(
@@ -438,105 +433,12 @@ describe('checking before it goes live, and rolling back', () => {
 		expect(repo.environments.at(-1)).toStrictEqual({ URL: 'mine' });
 	});
 
-	it('rolls back when a check of the live site fails, and records the version before as live', async () => {
-		useEnvironments(
-			`{ app: { ${steps}, afterDeploy: 'fail live', rollback: 'echo undo', rollbackHint: 'by hand', notify: true } }`,
-		);
-		await main(['record', 'app'], repo.context());
-		repo.write('page.txt', 'new');
-		repo.commit('Add a page');
-		repo.sh('push', '--quiet', 'origin', 'main');
-		const texts: string[] = [];
-		const run = repo.context({
-			env: { SLACK_BOT_TOKEN: 'xoxb-test' },
-			fetch: async (_url, init) => {
-				texts.push(init?.body instanceof URLSearchParams ? (init.body.get('text') ?? '') : '');
-				return Response.json({ channel: 'C1', ok: true, ts: '1.2' });
-			},
-			now: new Date('2026-12-14T10:00:59Z'),
-		});
-		repo.environments.length = 0;
-		expect(await main(['deploy', 'app', '--yes'], run)).toBe(1);
-		expect(repo.commands.at(-1)).toBe('echo undo');
-		expect(repo.environments.at(-1)).toStrictEqual({ URL: 'https://new.acme.app' });
-		expect(run.errors).toStrictEqual([
-			'!! `fail live` exited with 3. Rolling app back.',
-			'app was rolled back to the version before, because `fail live` exited with 3.',
-		]);
-		expect(texts).toHaveLength(1);
-		expect(texts[0]).toContain('`fail live` failed once it was live, so it was rolled back.');
-		const first = repo.sh('log', '-1', '--format=%s', 'HEAD~1');
-		expect(tagged()).toStrictEqual([
-			`2026-12-13-102030 ${first}`,
-			'2026-12-14-100059 Add a page',
-			`2026-12-14-100100 ${first}`,
-		]);
-		expect(repo.sh('rev-parse', 'deploy/app/2026-12-14-100100^0')).toBe(repo.sh('rev-parse', 'HEAD~1'));
-
-		// What was rolled back is waiting again.
-		await main(['pending', 'app'], run);
-		expect(run.output.at(-1)).toContain('1 commit without a pull request:');
-	});
-
-	it('says so when the rollback fails, or there is no earlier deploy to record', async () => {
-		useEnvironments(
-			`{ app: { deploy: 'echo a', afterDeploy: 'fail live', rollback: ['fail undo', 'echo never'], rollbackHint: 'by hand' }, first: { deploy: 'echo b', afterDeploy: 'fail live', rollback: 'echo undo' } }`,
-		);
-		const run = repo.context();
-		expect(await main(['deploy', 'app', '--yes'], run)).toBe(1);
-		expect(run.errors.at(-1)).toBe(
-			'!! app may still be LIVE with the new version: `fail live` exited with 3, and rolling it back failed too: `fail undo` exited with 3. To undo it: by hand',
-		);
-		expect(repo.commands).not.toContain('echo never');
-		expect(tagged()).toHaveLength(1);
-
-		expect(await main(['deploy', 'first', '--yes'], run)).toBe(1);
-		expect(run.errors.at(-2)).toBe(
-			"!! first was rolled back, but that isn't recorded: no deploy before it is recorded.\nRecord the commit that is live now: owvy-ship record first <commit>",
-		);
-	});
-
-	it('checks every environment, but rolls nothing back when someone stops a check', async () => {
-		useEnvironments(
-			`{ demo: { deploy: 'echo demo', afterDeploy: 'fail demo', rollback: 'echo undo demo' }, app: { dependsOn: ['demo'], deploy: 'echo app', afterDeploy: 'fail app', rollback: 'echo undo app' } }`,
-		);
-		const run = repo.context();
-		expect(await main(['deploy', 'app', '--yes'], run)).toBe(1);
-		expect(repo.commands.slice(2)).toStrictEqual(['fail demo', 'echo undo demo', 'fail app', 'echo undo app']);
-		expect(run.errors.at(-1)).toBe(
-			[
-				'demo was rolled back to the version before, because `fail demo` exited with 3.',
-				'app was rolled back to the version before, because `fail app` exited with 3.',
-			].join('\n'),
-		);
-
-		repo.commands.length = 0;
-		const later = repo.context({ now: new Date('2026-12-15T10:00:00Z') });
-		const stopped = {
-			...later,
-			runCommand: async (command: string) => {
-				repo.commands.push(command);
-				return command.startsWith('fail') ? 130 : 0;
-			},
-		};
-		expect(await main(['deploy', 'app', '--yes'], stopped)).toBe(1);
-		expect(repo.commands).toStrictEqual(['echo demo', 'echo app', 'fail demo']);
-		expect(later.errors.at(-1)).toBe('!! demo is LIVE, but `fail demo` was stopped with Ctrl-C.');
-	});
-
-	it('shows what is kept and the rollback in the plan', async () => {
-		useEnvironments(
-			`{ app: { ${steps}, afterDeploy: 'echo live', rollback: { run: 'vercel rollback', env: { TOKEN: 'env:UNDO' } }, rollbackHint: 'by hand' } }`,
-		);
+	it('shows what is kept in the plan', async () => {
+		useEnvironments(`{ app: { ${steps}, afterDeploy: 'echo live', rollbackHint: 'by hand' } }`);
 		const run = repo.context();
 		expect(await main(['deploy', 'app', '--dry-run'], run)).toBe(0);
 		const plan = run.output.at(-1);
-		expect(plan).toContain(
-			'  check the Vercel CLI sign-in: vercel whoami\n  read TOKEN for `vercel rollback` from env:UNDO\n',
-		);
 		expect(plan).toContain('  1. echo https://new.acme.app (keeps what it prints as URL)\n  2. echo check\n');
-		expect(plan).toContain(
-			'After deploy of app:\n  1. echo live\n\nIf one of those fails, roll app back:\n  1. vercel rollback\n',
-		);
+		expect(plan).toContain('After deploy of app (if one fails: by hand):\n  1. echo live\n');
 	});
 });

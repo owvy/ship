@@ -82,7 +82,7 @@ A deploy goes like this:
 3. **It asks.** Answer yes, or type the environment's name when it has `confirmByTyping`.
 4. **It runs `beforeDeploy`,** such as your test suite, for this environment and the ones it depends on.
 5. **It deploys.** First each `dependsOn` environment, then this one. For each: copy its keys to the host, run the `deploy` commands in order, and tag the commit `deploy/<env>/<time>`.
-6. **It checks the live site** with `afterDeploy`. When a check fails it runs your `rollback`, or, without one, says loudly that the site is live and shows your `rollbackHint`.
+6. **It checks the live site** with `afterDeploy`. A failure there can't undo the deploy, so it says so loudly and shows your `rollbackHint`.
 7. **It posts to Slack** when the environment has `notify: true`.
 
 Steps 1 to 3 take seconds, so after you answer you can walk away while the tests run. Nothing changes before step 5. Slack problems only warn; they never fail a deploy.
@@ -116,7 +116,7 @@ const seedCheck: StepOption = {
 
 Ship checks a command step before anything changes, such as that you are signed in to its tool. It can't read code, so a code step that runs commands names them: `commands: ['vercel deploy']`.
 
-**Check before it goes live, and roll back.** Two options that work with any host whose commands can build, promote and roll back:
+**Check before it goes live.** With a host that can build a version without showing it, test that build first and only then promote it:
 
 ```ts
 production: {
@@ -126,11 +126,11 @@ production: {
     'vercel promote "$DEPLOYMENT_URL"',
   ],
   afterDeploy: 'npm run test:smoke -- https://acme.app',
-  rollback: 'vercel rollback', // runs when an afterDeploy step fails
+  rollbackHint: 'vercel rollback',
 },
 ```
 
-`saveAs` keeps the last line a command prints as an environment variable for the steps after it, `afterDeploy` and `rollback` included. What the command prints still shows, so don't use it for a secret. `rollback` runs only when an `afterDeploy` step fails by itself, never when you press Ctrl-C or a CI job is cancelled. The deploy still ends as failed, and the commit before gets a new deploy tag, so `pending` lists what was rolled back as waiting again. A rollback puts back your app, not your database: keep migrations working with the version before. Try the `rollback` command by hand once before you rely on it.
+`saveAs` keeps the last line a command prints as an environment variable for the steps after it, `afterDeploy` included. What the command prints still shows, so don't use it for a secret. Ship never rolls back by itself: a check can fail for reasons that have nothing to do with the deploy, such as a timeout, so undoing a live site stays your call.
 
 **Deploying on another branch.** Some hosts tell deployments apart by their Git branch, such as a Vercel preview deployment of a `preview` branch. The `onBranch` step plugin runs a command with that branch checked out at the commit you are shipping:
 
@@ -387,7 +387,6 @@ Not part of ship, and all optional. These are what we use with it; pick what fit
 | `dependsOn`        | Environments deployed first with the same commit, such as preview before production.                                                                      | none                    |
 | `beforeDeploy`     | Commands that must pass before anything changes, such as the test suite. They run after the question.                                                     | none                    |
 | `afterDeploy`      | Commands that check the live site, such as read-only smoke tests.                                                                                         | none                    |
-| `rollback`         | Commands that put the version before back, run when an `afterDeploy` step fails ([Deploy](#deploy)).                                                      | none                    |
 | `rollbackHint`     | The command shown (never run) when `afterDeploy` fails.                                                                                                   | none                    |
 | `confirmByTyping`  | Type the environment's name instead of answering yes.                                                                                                     | `false`                 |
 | `anyBranch`        | Deploy from whatever branch is checked out, such as a preview. Without it, deploy needs the default branch, up to date with origin.                       | `false`                 |

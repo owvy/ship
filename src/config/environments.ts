@@ -82,7 +82,7 @@ export type StepOption =
 			/**
 			 * In `deploy` only: keeps the last line the command prints, such as
 			 * the address of what it deployed, as this environment variable for
-			 * the steps after it, `afterDeploy` and `rollback` included.
+			 * the steps after it, `afterDeploy` included.
 			 */
 			readonly saveAs?: string;
 	  };
@@ -130,8 +130,6 @@ export interface Environment {
 	readonly name: string;
 	/** Whether its deploys are posted to the channels in `notify`. */
 	readonly notify: boolean;
-	/** Commands that put the version before back, run when an `afterDeploy` step fails. */
-	readonly rollback: readonly Step[];
 	/** How to undo a deploy, shown (never run) when `afterDeploy` fails, such as `vercel rollback`. */
 	readonly rollbackHint: string | null;
 	/** Which keys `deploy` writes to `syncKeysTo`; `env sync` always writes them all. */
@@ -156,8 +154,6 @@ export interface EnvironmentOptions {
 	/** The keys of the place it reads, such as `keys.Live` from `onePasswordKeys({ ... })`. */
 	readonly keys?: KeyPlace;
 	readonly notify?: boolean;
-	/** Commands that put the version before back, run when an `afterDeploy` step fails, such as `vercel rollback`. */
-	readonly rollback?: StepOption | readonly StepOption[];
 	readonly rollbackHint?: string;
 	/**
 	 * Which keys `deploy` writes to `syncKeysTo`: `'changed'` (the default) the
@@ -191,7 +187,7 @@ function keyProblem(keys: KeyPlace | null, step: { readonly env: Readonly<Record
 
 /** Checks what each step needs beyond its schema: it reads only this environment's keys, and `saveAs` is in `deploy`. */
 function checkSteps(key: string, each: CheckedEnvironment): void {
-	for (const field of ['beforeDeploy', 'deploy', 'afterDeploy', 'rollback'] as const) {
+	for (const field of ['beforeDeploy', 'deploy', 'afterDeploy'] as const) {
 		const fieldSteps = each[field];
 		for (const [index, step] of fieldSteps.entries()) {
 			const problem = keyProblem(each.keys, step);
@@ -324,7 +320,6 @@ const environment = options(
 		disabled,
 		keys: z._default(z.nullable(keyPlace), null),
 		notify: flag(),
-		rollback: steps,
 		rollbackHint: optionalText(),
 		syncKeysOnDeploy: z._default(
 			z.enum(['changed', 'all', 'never'], { error: "must be 'changed', 'all' or 'never'" }),
@@ -398,10 +393,6 @@ function checkEnvironment(
 	}
 
 	checkSteps(key, each);
-	if (each.rollback.length > 0 && each.afterDeploy.length === 0) {
-		throw configProblem(['environments', key, 'rollback'], 'needs afterDeploy: it runs when one of those steps fails');
-	}
-
 	if (each.syncKeysTo !== null && each.keys === null) {
 		throw configProblem(
 			['environments', key, 'syncKeysTo'],
