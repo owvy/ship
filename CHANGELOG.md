@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.10.0](https://github.com/owvy/ship/compare/ship-v0.9.0...ship-v0.10.0) (2026-12-19)
+
+
+### Features
+
+* envKeys plugin reads deploy keys from environment variables, for CI ([#51](https://github.com/owvy/ship/issues/51)) ([385e96a](https://github.com/owvy/ship/commit/385e96ac201d3769ed42bd2ed27793aae5ad3f40))
+* rollback puts an earlier deploy back ([#49](https://github.com/owvy/ship/issues/49)) ([da179c5](https://github.com/owvy/ship/commit/da179c59cfbd4c250a0a75e6b4734a588fa55bd1))
+
 ## [0.9.0](https://github.com/owvy/ship/compare/ship-v0.8.0...ship-v0.9.0) (2026-12-18)
 
 
