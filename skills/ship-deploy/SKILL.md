@@ -1,6 +1,6 @@
 ---
 name: ship-deploy
-description: Deploy an environment of an app that uses @owvy/ship and post what shipped to Slack, or preview what the next deploy ships. Use when asked to deploy, ship, release or publish the app, to say what is waiting to deploy, or to redo or fix a release post.
+description: Deploy an environment of an app that uses @owvy/ship and post what shipped to Slack, or preview what the next deploy ships. Use when asked to deploy, ship, release or publish the app, to say what is waiting to deploy, to roll a deploy back, or to redo or fix a release post.
 ---
 
 # Deploying with @owvy/ship
@@ -41,6 +41,15 @@ Nothing changes before step 4. When a command fails it posts one line saying so 
 - Reporters never fail a deploy. A missing token or a failed post is a warning: report it and offer `notify` (below).
 - A failed deploy command may leave the environment half deployed. Read its output, tell the person what failed and where, and don't retry on your own.
 - If the repository's own deploy script already tags and posts (read it first), run that script instead. Don't record or post twice.
+
+## Roll back
+
+```bash
+npx owvy-ship rollback <env> --dry-run   # which deploy comes back, and what goes offline
+npx owvy-ship rollback <env>             # put the deploy before back; add a deploy tag or commit to pick another
+```
+
+Only when the person asks to roll back that environment. Show them the dry run first, with any `warnWhenChanged` files it lists: the database isn't rolled back, so old code may meet a newer schema. `--yes` and `--confirm <env>` follow the same rule as for a deploy. An environment without `rollback` commands can't be rolled back this way: quote its `rollbackHint`. Afterwards, say that the default branch still has the change, so it must be reverted or fixed there before the next deploy.
 
 ## Environment variables
 

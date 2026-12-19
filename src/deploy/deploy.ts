@@ -55,7 +55,7 @@ function deployChain(config: ShipConfig, key: string, site: Environment): Chain 
 }
 
 /** Reads a step's values: keys from what the checks read from the environment's keys, the rest as secrets. */
-function stepReaders(context: Context, prepared: PreparedEnvironment | undefined): StepReaders {
+export function stepReaders(context: Context, prepared: PreparedEnvironment | undefined): StepReaders {
 	return {
 		key: ({ key }) => {
 			const value = prepared?.values.get(key);
@@ -108,7 +108,7 @@ function deploySummary(options: {
 }
 
 /** Asks to go on: a yes, or the environment's key typed out when one says `confirmByTyping`. */
-async function confirmDeploy(
+export async function confirmDeploy(
 	context: Context,
 	options: {
 		readonly chain: Chain;
@@ -192,7 +192,7 @@ async function shipSites(
 
 		// It is live now: a tag origin refuses must not stop the rest of the deploy.
 		try {
-			await recordDeploy(context, each.name, each.site, head);
+			await recordDeploy(context, each.name, each.site, head, saved);
 		} catch (error) {
 			context.error(
 				`!! ${each.site.name} is live, but its deploy wasn't recorded: ${errorText(error).trim()}\nRecord it once origin takes the tag: owvy-ship record ${each.name} ${head}`,

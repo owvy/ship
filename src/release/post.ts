@@ -6,6 +6,7 @@
 
 import type { ShippedAction } from '../changelog/actions.js';
 import type { ReleaseNote } from '../changelog/media.js';
+import type { Rollback } from './reporter.js';
 
 import { plural } from '../lib/text.js';
 
@@ -89,6 +90,16 @@ export function failureMessage(options: {
 			? `to ${siteName} failed`
 			: `to ${siteName} failed on ${failedAt}, first, so ${siteName} wasn't changed`;
 	return `:warning: Deploying ${commitLink(repositoryUrl, commit)} ${where}: ${slackText(firstLine.trim().slice(0, 300))}`;
+}
+
+/** The line posted when `siteName` is back on an earlier deploy. */
+export function rollbackMessage(
+	options: Rollback & { readonly repositoryUrl: string; readonly siteName: string },
+): string {
+	const { commit, from, pullRequests, repositoryUrl, siteName } = options;
+	const gone = pullRequests.map(({ number }) => `<${repositoryUrl}/pull/${number}|#${number}>`).join(', ');
+	const header = `:rewind: *${siteName} is back on an earlier deploy*: ${commitLink(repositoryUrl, commit)}, instead of ${commitLink(repositoryUrl, from)}`;
+	return gone === '' ? header : `${header} · no longer live: ${gone}`;
 }
 
 function headerText(input: ReleaseInput, features: readonly ShippedPullRequest[], others: number): string {

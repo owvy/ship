@@ -73,6 +73,15 @@ export async function automaticChecks(
 		throw new CommandError(`Stopped before anything changed: ${problem}`);
 	}
 
+	await checkSignIns(context, commands);
+	const withKeys = chain.filter(([, each]) => each.keys !== null);
+	return new Map(
+		await inOrder(withKeys, async ([key]) => [key, await prepareForDeploy(context, config, key)] as const),
+	);
+}
+
+/** Stops when a CLI the commands call isn't installed or signed in. */
+export async function checkSignIns(context: Context, commands: readonly string[]): Promise<void> {
 	await inOrder(signInChecks(commands), async (check) => {
 		context.print(`\n==> Signed in to the ${check.tool}?`);
 		const code = await context.runCommand(check.command);
@@ -86,8 +95,4 @@ export async function automaticChecks(
 			throw new CommandError(`Stopped before anything changed: the ${check.tool} isn't signed in. ${check.fix}`);
 		}
 	});
-	const withKeys = chain.filter(([, each]) => each.keys !== null);
-	return new Map(
-		await inOrder(withKeys, async ([key]) => [key, await prepareForDeploy(context, config, key)] as const),
-	);
 }

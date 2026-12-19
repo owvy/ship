@@ -2,7 +2,7 @@
 
 import type { Reporter, TokenSource } from '../release/reporter.js';
 
-import { failureMessage, formatReleasePreview, releasePost } from '../release/post.js';
+import { failureMessage, formatReleasePreview, releasePost, rollbackMessage } from '../release/post.js';
 import { postLine, postRelease, type SlackClient } from '../release/slack.js';
 import { checkToken } from './token.js';
 
@@ -44,6 +44,10 @@ export function slack({ channel = '#release', token = 'env:SLACK_BOT_TOKEN' }: S
 				);
 			};
 			return {
+				rolledBack: async (rollback) => {
+					const repositoryUrl = `https://github.com/${context.repository}`;
+					await postLine(client, rollbackMessage({ ...rollback, repositoryUrl, siteName: context.siteName }));
+				},
 				shipped: async (release) => {
 					await context.waitFor(`Posting to ${channel}`, async () => postRelease(client, releasePost(release)));
 					context.print(`Posted the release to ${channel}.`);

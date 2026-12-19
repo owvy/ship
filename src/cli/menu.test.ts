@@ -23,7 +23,14 @@ const config = () =>
 	parseConfig(
 		{
 			environments: {
-				app: { deploy: 'echo app', keys: keys.app, reportTo: [slack()], syncKeysTo: host, url: 'https://acme.app' },
+				app: {
+					rollback: 'echo undo',
+					deploy: 'echo app',
+					keys: keys.app,
+					reportTo: [slack()],
+					syncKeysTo: host,
+					url: 'https://acme.app',
+				},
 				demo: { deploy: 'echo demo', keys: keys.local, reportTo: [slack()] },
 				local: { deploy: null, keys: keys.local },
 				old: { deploy: 'echo old', disabled: 'moved to app' },
@@ -61,6 +68,13 @@ describe('the menu without a command', () => {
 		}
 	});
 
+	it('rolls back the only environment that can be', async () => {
+		const { asked, run } = menuRun(['rollback']);
+		expect(await main([], run)).toBe(1);
+		expect(asked).toHaveLength(1);
+		expect(run.output.join('')).toContain('$ owvy-ship rollback app');
+	});
+
 	it('offers what a person runs by hand, and runs the pick as if typed', async () => {
 		const { asked, run } = menuRun(['plan', 'app']);
 		expect(await main([], run)).toBe(0);
@@ -71,6 +85,7 @@ describe('the menu without a command', () => {
 					'plan | See what a deploy would do | deploy --dry-run',
 					"pending | What's not deployed yet | merged since the last deploy",
 					'keys | Keys | check, sync to the host, or write .env.local',
+					'rollback | Roll back | put the deploy before back',
 					"notify | Post the release again | send the last deploy's release post again",
 					'help | Show every command',
 				],

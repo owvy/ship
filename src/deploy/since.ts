@@ -88,6 +88,15 @@ const parseCommits = (output: string): Commit[] =>
 			return { date, sha, subject: subject.join('\t'), ...(body !== '' && { body }) };
 		});
 
+/** Files under the config's `warnWhenChanged` paths that differ across `range`. */
+export const watchedChanges = async (git: Git, { warnWhenChanged }: ShipConfig, range: string): Promise<string[]> =>
+	// With no paths, `git diff -- ` would list every changed file.
+	warnWhenChanged.length === 0 ? [] : lines(await git('diff', '--name-only', range, '--', ...warnWhenChanged));
+
+/** The first-parent commits of `range`, newest first. */
+export const commitsIn = async (git: Git, range: string): Promise<Commit[]> =>
+	parseCommits(await git('log', '--first-parent', ...commitFormat, range));
+
 /**
  * What `site`'s next deploy ships up to `head`, after fetching the default
  * branch and that site's deploy tags. With `before` (a deploy tag), the last
@@ -111,14 +120,10 @@ export async function readSinceLastDeploy(
 	const range = `${tag}..${head}`;
 	const [deployed = null] = parseCommits(await git('log', '-1', ...commitFormat, `${tag}^0`));
 	return {
-		commits: parseCommits(await git('log', '--first-parent', ...commitFormat, range)),
+		commits: await commitsIn(git, range),
 		deployed,
 		onMain: await gitSaysYes(git, 'merge-base', '--is-ancestor', tag, head),
 		tag,
-		// With no paths, `git diff -- ` would list every changed file.
-		watchedChanges:
-			config.warnWhenChanged.length === 0
-				? []
-				: lines(await git('diff', '--name-only', range, '--', ...config.warnWhenChanged)),
+		watchedChanges: await watchedChanges(git, config, range),
 	};
 }

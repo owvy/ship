@@ -1,14 +1,32 @@
 import type { Context } from '../cli/context.js';
+import type { Saved } from './steps.js';
 
 import { parseArguments, revision } from '../cli/arguments.js';
 import { type Environment, pickEnvironment } from '../config/config.js';
 import { prepareReporting, releaseOf } from '../release/report.js';
-import { deployTagName } from './tags.js';
+import { deployTagMessage, deployTagName } from './tags.js';
 
-/** Tags `sha` as deployed to the environment `key` and pushes the tag; resolves to the tag. */
-export async function recordDeploy(context: Context, key: string, site: Environment, sha: string): Promise<string> {
+/**
+ * Tags `sha` as deployed to the environment `key` and pushes the tag;
+ * resolves to the tag. For an environment with `rollback`, the tag keeps what
+ * the deploy `saved`, so a rollback can find that deploy again.
+ */
+export async function recordDeploy(
+	context: Context,
+	key: string,
+	site: Environment,
+	sha: string,
+	saved: Saved = {},
+): Promise<string> {
 	const tag = deployTagName(key, context.now());
-	await context.git('tag', '--annotate', '--message', `Deployed to ${site.name}`, tag, sha);
+	await context.git(
+		'tag',
+		'--annotate',
+		'--message',
+		deployTagMessage(site.name, site.rollback.length === 0 ? {} : saved),
+		tag,
+		sha,
+	);
 	await context.git('push', '--quiet', 'origin', tag);
 	context.print(`Recorded the deploy of ${site.name} as ${tag}.`);
 	return tag;

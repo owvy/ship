@@ -193,6 +193,17 @@ export interface PreparedEnvironment {
 	readonly values: ReadonlyMap<string, string>;
 }
 
+/** Every key's value of the environment `key`, for steps that read keys, without planning a sync. */
+export async function readForSteps(context: Context, config: ShipConfig, key: string): Promise<PreparedEnvironment> {
+	const env = pickEnv(config, [key], '');
+	const { values } = await readValues(context, env);
+	return {
+		source: describe(env),
+		sync: null,
+		values: new Map(values.map(({ value, variable }) => [variable.key, value])),
+	};
+}
+
 /**
  * What `deploy` does for each environment it ships that has keys, before
  * anything changes: the same as `env check`, so a missing required key (or

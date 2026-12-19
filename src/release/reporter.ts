@@ -24,6 +24,16 @@ export interface DeployFailure {
 	readonly reason: string;
 }
 
+/** An environment put back on an earlier deploy by `owvy-ship rollback`. */
+export interface Rollback {
+	/** The commit that is live again, short. */
+	readonly commit: string;
+	/** The commit that was live before, short. */
+	readonly from: string;
+	/** The pull requests that are no longer live, newest first. */
+	readonly pullRequests: readonly { readonly number: number; readonly title: string }[];
+}
+
 /** How a started deploy ends: live, then maybe failed if `afterDeploy` fails; or failed. */
 export interface DeployOutcome {
 	readonly failed?: (failure: DeployFailure) => Promise<void>;
@@ -32,6 +42,8 @@ export interface DeployOutcome {
 
 /** What a reporter does for one deploy of one environment. Leave out what it ignores. */
 export interface DeployReport {
+	/** An earlier deploy is live again and `afterDeploy` passed. `started` and its outcome hear a rollback too. */
+	readonly rolledBack?: (rollback: Rollback) => Promise<void>;
 	/** Live, `afterDeploy` passed and the deploy is recorded: what shipped. */
 	readonly shipped?: (release: Release) => Promise<void>;
 	/** The environment's deploy begins; what it returns (or resolves to) hears how it ends. */

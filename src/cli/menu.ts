@@ -8,13 +8,14 @@ import type { Choice, Context } from './context.js';
 import { CommandError } from '../lib/errors.js';
 import { postsReleases } from '../release/reporter.js';
 
-type Task = 'deploy' | 'help' | 'keys' | 'notify' | 'pending' | 'plan';
+type Task = 'deploy' | 'help' | 'keys' | 'notify' | 'pending' | 'plan' | 'rollback';
 
 const tasks: readonly Choice<Task>[] = [
 	{ hint: 'check, deploy, tag and post', label: 'Deploy', value: 'deploy' },
 	{ hint: 'deploy --dry-run', label: 'See what a deploy would do', value: 'plan' },
 	{ hint: 'merged since the last deploy', label: "What's not deployed yet", value: 'pending' },
 	{ hint: 'check, sync to the host, or write .env.local', label: 'Keys', value: 'keys' },
+	{ hint: 'put the deploy before back', label: 'Roll back', value: 'rollback' },
 	{ hint: "send the last deploy's release post again", label: 'Post the release again', value: 'notify' },
 	{ label: 'Show every command', value: 'help' },
 ];
@@ -132,6 +133,17 @@ const commands: Readonly<
 			key,
 			'--dry-run',
 		]),
+	rollback: async (context, config) =>
+		withEnvironment(
+			context,
+			config,
+			{
+				fits: ({ disabled, rollback }) => disabled === null && rollback.length > 0,
+				none: 'No environment can be rolled back: none has rollback commands in ship.config.ts.',
+				question: 'Roll back which environment?',
+			},
+			(key) => ['rollback', key],
+		),
 };
 
 /**
