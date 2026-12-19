@@ -1,4 +1,4 @@
-import { deployTagName, deployTagTime, latestDeployTag } from './tags.js';
+import { deployTagMessage, deployTagName, deployTagTime, latestDeployTag, savedInTag } from './tags.js';
 
 describe('deploy tags', () => {
 	it('names and reads a tag in UTC', () => {
@@ -24,5 +24,12 @@ describe('deploy tags', () => {
 			),
 		).toBe('deploy/app/2026-11-16-000000');
 		expect(latestDeployTag([], 'app')).toBeNull();
+	});
+
+	it('keeps what a deploy saved in its message, one NAME: value a line, and reads it back', () => {
+		const message = deployTagMessage('acme.app', { DEPLOYMENT_URL: 'https://a.vercel.app', ID: 'x: y' });
+		expect(message).toBe('Deployed to acme.app\n\nDEPLOYMENT_URL: https://a.vercel.app\nID: x: y');
+		expect(savedInTag(message)).toStrictEqual({ DEPLOYMENT_URL: 'https://a.vercel.app', ID: 'x: y' });
+		expect(savedInTag('Deployed to a: b.app\n\nnote URL: x\n1A: x\nEMPTY: ')).toStrictEqual({});
 	});
 });

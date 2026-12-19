@@ -5,12 +5,12 @@ import { type Environment, pickEnvironment, type ShipConfig } from '../config/co
 import { readForSteps } from '../keys/env.js';
 import { CommandError } from '../lib/errors.js';
 import { type Git, gitSaysYes } from '../lib/git.js';
-import { errorText, lines, plural } from '../lib/text.js';
+import { errorText, lines } from '../lib/text.js';
 import { prepareReporting } from '../release/report.js';
 import { checkSignIns } from './checks.js';
 import { confirmDeploy, stepReaders } from './deploy.js';
 import { recordDeploy } from './record.js';
-import { type Commit, commitsIn, sortCommitsSinceDeploy } from './since.js';
+import { type Commit, commitsIn, sortCommitsSinceDeploy, watchedChanges } from './since.js';
 import { howItEnded, readsKeys, readySteps, runSteps, type Saved } from './steps.js';
 import { deployTagTime, fetchDeployTags, latestDeployTag, savedInTag } from './tags.js';
 
@@ -21,13 +21,22 @@ interface RecordedDeploy {
 	readonly tag: string;
 }
 
-/** The recorded deploys of `key`, newest first. */
+/** The recorded deploys of `key`, newest first, read with one git call however many there are. */
 async function recordedDeploys(git: Git, key: string): Promise<readonly RecordedDeploy[]> {
-	const tags = (await fetchDeployTags(git, key)).filter((tag) => latestDeployTag([tag], key) !== null);
-	const commits = await Promise.all(tags.map(async (tag) => git('rev-parse', `${tag}^0`)));
-	return tags
-		.map((tag, index) => ({ commit: commits[index] ?? '', tag }))
-		.toSorted((a, b) => b.tag.localeCompare(a.tag));
+	await fetchDeployTags(git, key);
+	const refs = await git(
+		'for-each-ref',
+		'--sort=-refname',
+		// An annotated tag's commit, or a plain tag's.
+		'--format=%(refname:strip=2) %(if)%(*objectname)%(then)%(*objectname)%(else)%(objectname)%(end)',
+		`refs/tags/deploy/${key}/`,
+	);
+	return lines(refs)
+		.map((line) => {
+			const [tag = '', commit = ''] = line.split(' ', 2);
+			return { commit, tag };
+		})
+		.filter(({ tag }) => latestDeployTag([tag], key) !== null);
 }
 
 /**
@@ -50,13 +59,8 @@ async function deployBefore(
 	return older ? next : deployBefore(git, live, others);
 }
 
-/** The recorded deploy `wanted` names, by its tag or its commit; the newest of that commit. */
+/** The newest recorded deploy of the commit `wanted` names, such as a deploy tag. */
 async function namedDeploy(git: Git, wanted: string, deploys: readonly RecordedDeploy[]): Promise<RecordedDeploy> {
-	const byTag = deploys.find(({ tag }) => tag === wanted);
-	if (byTag !== undefined) {
-		return byTag;
-	}
-
 	const name = revision(wanted, 'What to roll back to');
 	const commit = (await gitSaysYes(git, 'rev-parse', '--verify', '--quiet', `${name}^0`))
 		? await git('rev-parse', `${name}^0`)
@@ -152,7 +156,7 @@ function formatRollback(options: {
 			? []
 			: [
 					'',
-					`!! ${plural(watched.length, 'file', 'files')} from warnWhenChanged ${watched.length === 1 ? 'differs' : 'differ'}. A rollback doesn't undo what they did, such as a database migration:`,
+					"!! These files from warnWhenChanged differ. A rollback doesn't undo what they did, such as a database migration:",
 					...watched.map((file) => `  ${file}`),
 				]),
 	].join('\n');
@@ -221,10 +225,7 @@ export async function rollback(context: Context, commandArguments: readonly stri
 	const { live, target } = await pickDeploys(context, key, site, positional[1]);
 	const saved = await savedBy(context.git, site, target);
 	const gone = await commitsIn(context.git, `${target.commit}..${live.commit}`);
-	const watched =
-		config.warnWhenChanged.length === 0
-			? []
-			: lines(await context.git('diff', '--name-only', target.commit, live.commit, '--', ...config.warnWhenChanged));
+	const watched = await watchedChanges(context.git, config, `${target.commit}..${live.commit}`);
 	const back = await commitsIn(context.git, `${live.commit}..${target.commit}`);
 	context.print(formatRollback({ back, gone, live, siteName: site.name, target, watched }));
 	if (flags.has('--dry-run')) {

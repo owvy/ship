@@ -44,6 +44,9 @@ const newestTag = (): string => repo.sh('tag', '--list', 'deploy/app/*', '--sort
 describe('rollback', () => {
 	it('puts the deploy before back with what that deploy kept, records it and checks the site', async () => {
 		const one = await ship('One (#1)', 1);
+		repo.write('db/two.sql', 'two');
+		repo.commit('Tidy');
+		const tidy = repo.sh('rev-parse', '--short', 'HEAD');
 		const two = await ship('Two (#2)', 2, 'db/one.sql');
 		forget();
 		const run = repo.context({ config: config(), now: at(3) });
@@ -52,13 +55,29 @@ describe('rollback', () => {
 		expect(repo.commands).toStrictEqual(['promote "$DEPLOYMENT_URL"', 'smoke']);
 		const given = { DEPLOYMENT_URL: 'https://build.example/1', SHIP_COMMIT: one };
 		expect(repo.environments).toStrictEqual([given, given]);
+		expect(run.output).toContain(
+			[
+				`acme.app is on ${two.slice(0, 7)}, deployed 2026-12-13 10:02 UTC.`,
+				`It goes back to ${one.slice(0, 7)}, deployed 2026-12-13 10:01 UTC (tag deploy/app/2026-12-13-100100).`,
+				'',
+				'No longer live:',
+				'  #2  Two',
+				`  ${tidy}  Tidy`,
+				'',
+				"!! These files from warnWhenChanged differ. A rollback doesn't undo what they did, such as a database migration:",
+				'  db/one.sql',
+				'  db/two.sql',
+			].join('\n'),
+		);
 		const output = run.output.join('\n');
-		expect(output).toContain(`acme.app is on ${two.slice(0, 7)}, deployed 2026-12-13 10:02 UTC.`);
-		expect(output).toContain(`It goes back to ${one.slice(0, 7)}, deployed 2026-12-13 10:01 UTC`);
-		expect(output).toContain('No longer live:\n  #2  Two');
-		expect(output).toContain('1 file from warnWhenChanged differs.');
-		expect(output).toContain('  db/one.sql');
-		expect(output).toContain('main still has what went offline');
+		expect(output).toContain('==> app rollback 1/1: promote "$DEPLOYMENT_URL"');
+		expect(output).toContain('==> app after rollback 1/1: smoke');
+		expect(run.output.at(-1)).toBe(
+			`\nDone: acme.app is back on ${one.slice(0, 7)}. main still has what went offline: revert or fix it there, or the next deploy brings it back.`,
+		);
+		expect(repo.sh('tag', '--list', '--format=%(contents)', newestTag())).toBe(
+			'Deployed to acme.app\n\nDEPLOYMENT_URL: https://build.example/1',
+		);
 		expect(newestTag()).toBe('deploy/app/2026-12-13-100300');
 		expect(repo.sh('rev-parse', `${newestTag()}^0`)).toBe(one);
 		expect(repo.sh('ls-remote', 'origin', `refs/tags/${newestTag()}`)).not.toBe('');
@@ -83,7 +102,8 @@ describe('rollback', () => {
 		const forward = repo.context({ config: config(), now: at(7) });
 		expect(await main(['rollback', 'app', three.slice(0, 8), '--yes'], forward)).toBe(0);
 		expect(forward.output.join('\n')).toContain('Live again:\n  #3  Three\n  #2  Two');
-		expect(forward.output.join('\n')).not.toContain('main still has');
+		expect(forward.output.join('\n')).not.toContain('warnWhenChanged');
+		expect(forward.output.at(-1)).toBe(`\nDone: acme.app is back on ${three.slice(0, 7)}.`);
 		expect(repo.environments[0]?.['DEPLOYMENT_URL']).toBe('https://build.example/3');
 	});
 
@@ -91,8 +111,21 @@ describe('rollback', () => {
 		await ship('One (#1)', 1);
 		await ship('Two (#2)', 2);
 		const start = repo.sh('rev-list', '--max-parents=0', 'HEAD');
+		// Ten more, older ones, and a tag that isn't a deploy's.
+		for (const second of [10, 11, 12, 13, 14, 15, 16, 17, 18, 19]) {
+			repo.sh('tag', `deploy/app/2026-12-12-0000${second}`, 'HEAD~1');
+		}
+		repo.sh('tag', 'deploy/app/notes', start);
+		// The ten newest: two real deploys and the eight newest of the ten more.
+		const newest = [
+			'deploy/app/2026-12-13-100200',
+			'deploy/app/2026-12-13-100100',
+			...[19, 18, 17, 16, 15, 14, 13, 12].map((second) => `deploy/app/2026-12-12-0000${second}`),
+		];
+		const list = newest.map((tag) => `  ${tag}`).join('\n');
 		const refused = {
-			[start]: `${start} was never deployed there. Name one of these:\n  deploy/app/2026-12-13-100200\n  deploy/app/2026-12-13-100100`,
+			[start]: `${start} was never deployed there. Name one of these:\n${list}`,
+			'': 'What to roll back to must be a commit, branch or tag, not "".',
 			'deploy/app/2026-12-13-100200': 'acme.app is on deploy/app/2026-12-13-100200 already.',
 			nothing: 'nothing was never deployed there.',
 		};
@@ -100,6 +133,7 @@ describe('rollback', () => {
 			const run = repo.context({ config: config() });
 			expect(await main(['rollback', 'app', wanted, '--yes'], run)).toBe(1);
 			expect(run.errors.join('')).toContain(message);
+			expect(run.errors.join('')).not.toContain('000011');
 		}
 
 		const run = repo.context({ config: config(), now: at(3) });
@@ -121,13 +155,23 @@ describe('rollback', () => {
 		await ship('One (#1)', 1);
 		await ship('Two (#2)', 2);
 		forget();
-		const run = repo.context({ config: config() });
+		const asked: string[] = [];
+		const run = {
+			...repo.context({ config: config() }),
+			confirm: async (question: string) => {
+				asked.push(question);
+				return false;
+			},
+		};
 		expect(await main(['rollback', 'app'], run)).toBe(1);
+		expect(asked).toStrictEqual([`\nRoll acme.app back to ${repo.sh('rev-parse', '--short', 'HEAD~1')}\nGo on?`]);
 		expect(run.errors.join('')).toContain('Stopped. Nothing was changed.');
 		const typed = repo.context({ config: config({ confirmByTyping: true }) });
 		expect(await main(['rollback', 'app', '--yes'], typed)).toBe(1);
 		expect(typed.errors.join('')).toContain('pass --confirm app');
 		expect(repo.commands).toStrictEqual([]);
+		const confirmed = repo.context({ config: config({ confirmByTyping: true }), now: at(3) });
+		expect(await main(['rollback', 'app', '--confirm', 'app'], confirmed)).toBe(0);
 	});
 
 	it('prints the plan of a dry run and changes nothing', async () => {
@@ -136,22 +180,41 @@ describe('rollback', () => {
 		forget();
 		const run = repo.context({ config: config() });
 		expect(await main(['rollback', 'app', '--dry-run'], run)).toBe(0);
-		const output = run.output.join('\n');
-		expect(output).toContain('Roll back acme.app:\n  1. promote "$DEPLOYMENT_URL"\n  then tag the commit');
-		expect(output).toContain('Then check it:\n  1. smoke');
+		expect(run.output.at(-1)).toBe(
+			[
+				'',
+				'Dry run: no command ran, no secret was read and nothing was changed.',
+				'',
+				'Roll back acme.app:',
+				'  1. promote "$DEPLOYMENT_URL"',
+				'  then tag the commit deploy/app/<time>',
+				'',
+				'Then check it:',
+				'  1. smoke',
+			].join('\n'),
+		);
+		const unchecked = repo.context({ config: config({ afterDeploy: [] }) });
+		expect(await main(['rollback', 'app', '--dry-run'], unchecked)).toBe(0);
+		expect(unchecked.output.at(-1)).toMatch(/then tag the commit deploy\/app\/<time>$/);
 		expect(repo.commands).toStrictEqual([]);
 		expect(newestTag()).toBe('deploy/app/2026-12-13-100200');
 	});
 
 	it("stops before anything changes when the old deploy didn't keep what rollback needs", async () => {
 		await main(['record', 'app'], repo.context({ config: config(), now: at(0) }));
+		const recorded = repo.sh('rev-parse', '--short', 'HEAD');
 		await ship('One (#1)', 1);
 		forget();
-		const run = repo.context({ config: config() });
+		const two = config({
+			deploy: ['build', { run: 'echo url', saveAs: 'DEPLOYMENT_URL' }, { run: 'echo id', saveAs: 'ID' }],
+			rollback: ['promote "$DEPLOYMENT_URL" $ID'],
+		});
+		const run = repo.context({ config: two });
 		expect(await main(['rollback', 'app', '--yes'], run)).toBe(1);
 		expect(run.errors.join('')).toContain(
-			"Nothing was changed: deploy/app/2026-12-13-100000 doesn't say its DEPLOYMENT_URL",
+			`Nothing was changed: deploy/app/2026-12-13-100000 doesn't say its DEPLOYMENT_URL, ID, which rollback needs. It was recorded without it, such as before rollback was set up. Roll back by hand, then record it: owvy-ship record <env> ${recorded}`,
 		);
+		expect(run.errors.join('')).toMatch(new RegExp(String.raw`record <env> ${recorded}\s*$`));
 		expect(repo.commands).toStrictEqual([]);
 		// A host that finds the old version by its commit needs nothing kept.
 		const byCommit = config({ rollback: 'redeploy "$SHIP_COMMIT"' });
@@ -215,6 +278,8 @@ describe('rollback', () => {
 		repo.sh('tag', 'deploy/app/2026-12-13-100002', one);
 		const run = repo.context({ config: config(), now: new Date(Date.UTC(2026, 11, 13, 10, 0, 2)) });
 		expect(await main(['rollback', 'app', '--yes'], run)).toBe(0);
-		expect(run.errors.join('')).toContain(`Record it once origin takes the tag: owvy-ship record app ${one}`);
+		expect(run.errors.join('')).toMatch(
+			new RegExp(String.raw`already exists\nRecord it once origin takes the tag: owvy-ship record app ${one}$`),
+		);
 	});
 });
